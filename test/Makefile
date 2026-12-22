@@ -191,6 +191,10 @@ $(B)/one_outline_test: one_outline_test.c $(ONE) ../base/src/common/dsc.c $(ONE_
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_outline_test.c $(ONE_LINK)
 $(B)/one_change_test: one_change_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_change_test.c $(ONE_LINK)
+$(B)/one_copy_mutate_test: one_copy_mutate_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_copy_mutate_test.c $(ONE_LINK)
+$(B)/one_level_mutate_test: one_level_mutate_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_level_mutate_test.c $(ONE_LINK)
 $(B)/one_set_text: one_set_text.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
 	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ one_set_text.c $(ONE_LINK)
 $(B)/one_toc_test: one_toc_test.c $(ONE) ../base/src/common/dsc.c $(ONE_HDR) $(VMSRT_REST) $(B)/movc_san.o | $(B)
@@ -326,8 +330,55 @@ check-one-outline: check-one-page $(B)/one_outline_test $(B)/one_html
 # ink taken away and three strokes drawn, then one of them moved - each
 # request made on the section the one before left (its cobalt answer),
 # applied as a host does, and the page read back by the server's own view
-# (one_change_check.py).
-check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
+# (one_change_check.py). And a page copied (onepkg.c, one_pkg_copy_page;
+# one_copy_check.py): into a section just made and into its own, a page
+# with ink, a page with versions, a page named by a GUID with that GUID and
+# with a new one - and as the service has the worker do it
+# (one_copy_worker_check.py); and with the section the page is in or the
+# one it goes to damaged, 3000 times each of three pairs
+# (one_copy_mutate_test: no crash, no sanitizer report). And pages made
+# subpages and pages again (onepkg.c, one_pkg_page_level;
+# one_level_check.py), in a section of five pages the writer itself made -
+# a page added four times to the one-page section of check-one-page, as the
+# sample has no copies of its pages' metadata -: each request on the section
+# the one before left; what the writer refuses, with its reason; the same
+# in the sample as a section SharePoint keeps (one_pack.py --kept), where
+# a page series lists two copies of a page's metadata and a copy of a page
+# it names no more; refused where two pages of a series, or a page and a
+# copy the series before it lists, have one GUID. And a page taken out of
+# a series it shares (onepkg.c, one_pkg_page_out; one_pageout_check.py): a
+# page with subpages, which the series before takes; subpages, one after
+# the other down to a section of one page; a subpage whose series lists two
+# copies of its metadata; and what is refused. With the section damaged,
+# 3000 times each of three sections, a level changed or a page taken out in
+# turn (one_level_mutate_test).
+APPLY_OF    = python3 -I -c 'import sys; sys.path.insert(0, "."); import one_pack; how, new = one_pack.cobalt_apply(open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()); how == "applied" or sys.exit("not applied: " + how); open(sys.argv[3], "wb").write(new)'
+# $(call LEVEL,<section before>,<section after>,<page>,<in|out>,<the levels afterwards>):
+# a page of one-change/<before>.one a level deeper or less deep, checked
+LEVEL       = $(COBALT_OF) $(B)/one-change/$(1).one $(B)/one-change/$(1)-answer.bin && \
+	./$(B)/one_change_test --in $(B)/one-change/$(1)-answer.bin --out $(B)/one-change/$(2).bin --op level --page $(3) $(if $(filter out,$(4)),--back) && \
+	python3 -I one_level_check.py ./$(B)/lokworker $(B)/one-change/$(1).one $(B)/one-change/$(2).bin $(3) $(4) $(5) $(B)/one-change/$(2).one
+# $(call NO_LEVEL,<section>,<page>,<in|out>,<the writer's reason, a part of it>):
+# the request refused, nothing made, for that reason
+NO_LEVEL    = ./$(B)/one_change_test --in $(B)/one-change/$(1)-answer.bin --out $(B)/one-change/level-none.bin --op level --page $(2) $(if $(filter out,$(3)),--back) > $(B)/one-change/level-none.txt; \
+	grep -q "level status 2: .*$(4)" $(B)/one-change/level-none.txt && grep -q "ALL CHECKS PASSED" $(B)/one-change/level-none.txt && \
+	echo "  ok   page $(2) of $(1) $(3): refused ($(4))"
+# $(call PAGEOUT,<section before>,<section after>,<page>,<the levels afterwards>):
+# a page of one-change/<before>.one taken out of the page series it shares,
+# checked (one_pageout_check.py)
+PAGEOUT     = $(COBALT_OF) $(B)/one-change/$(1).one $(B)/one-change/$(1)-answer.bin && \
+	./$(B)/one_change_test --in $(B)/one-change/$(1)-answer.bin --out $(B)/one-change/$(2).bin --op pageout --page $(3) && \
+	python3 -I one_pageout_check.py ./$(B)/lokworker $(B)/one-change/$(1).one $(B)/one-change/$(2).bin $(3) $(4) $(B)/one-change/$(2).one
+# $(call NO_PAGEOUT,<section>,<page>,<the writer's reason, a part of it>):
+# the request refused, nothing made, for that reason
+NO_PAGEOUT  = ./$(B)/one_change_test --in $(B)/one-change/$(1)-answer.bin --out $(B)/one-change/pageout-none.bin --op pageout --page $(2) > $(B)/one-change/pageout-none.txt; \
+	grep -q "pageout status 2: .*$(3)" $(B)/one-change/pageout-none.txt && grep -q "ALL CHECKS PASSED" $(B)/one-change/pageout-none.txt && \
+	echo "  ok   page $(2) of $(1): not taken out ($(3))"
+# $(SWAP_GUID) in.one out.one <text> <text>: the sample's GUID made of the
+# first text (one_pack.py: hashlib.md5) replaced by the one of the second -
+# two pages, or a page and a copy, under one GUID
+SWAP_GUID   = python3 -I -c 'import sys, hashlib; d = open(sys.argv[1], "rb").read(); a, b = (hashlib.md5(t.encode()).digest() for t in sys.argv[3:5]); a in d or sys.exit("no such GUID in " + sys.argv[1]); open(sys.argv[2], "wb").write(d.replace(a, b))'
+check-one-change: check-one-page $(B)/one_change_test $(B)/one_copy_mutate_test $(B)/one_level_mutate_test $(B)/lokworker
 	@mkdir -p $(B)/one-change
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/rich.bin --op rich --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/rich.bin rich 1 $(B)/one-change/rich.one
@@ -342,6 +393,19 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/rewrite.one $(B)/one-change/picture-in.bin picture-in 1 $(B)/one-change/picture-in.one
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/align.bin --op align --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/align.bin align 1 $(B)/one-change/align.one
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/space.bin --op space --page 1
+	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/space.bin space 1 $(B)/one-change/space.one
+	$(COBALT_OF) $(B)/one-page/after.one $(B)/one-change/paged-answer.bin
+	python3 -I one_pack.py --sample --history --shuffle --extras $(B)/one-change/history.one
+	python3 -I one_version_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/history.one
+	$(COBALT_OF) $(B)/one-change/history.one $(B)/one-change/history-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/history-answer.bin --out $(B)/one-change/unversion.bin --op unversion --page 1 --version 1
+	python3 -I one_unversion_check.py ./$(B)/lokworker $(B)/one-change/history.one $(B)/one-change/unversion.bin 1 1 $(B)/one-change/unversion.one
+	$(COBALT_OF) $(B)/one-change/unversion.one $(B)/one-change/unversion-answer.bin
+	./$(B)/one_change_test --in $(B)/one-change/unversion-answer.bin --out $(B)/one-change/unversion-last.bin --op unversion --page 1 --version 0
+	python3 -I one_unversion_check.py ./$(B)/lokworker $(B)/one-change/unversion.one $(B)/one-change/unversion-last.bin 1 0 $(B)/one-change/unversion-last.one
+	./$(B)/one_change_test --in $(B)/one-change/paged-answer.bin --out $(B)/one-change/unpage.bin --op unpage --page 3
+	python3 -I one_unpage_check.py ./$(B)/one_html $(B)/one-page/after.one $(B)/one-change/unpage.bin 3 $(B)/one-change/unpage.one
 	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/tags.bin --op tags --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/tags.bin tags 1 $(B)/one-change/tags.one
 	$(COBALT_OF) $(B)/one-change/tags.one $(B)/one-change/tags-answer.bin
@@ -388,9 +452,79 @@ check-one-change: check-one-page $(B)/one_change_test $(B)/lokworker
 	$(COBALT_OF) $(B)/one-change/table.one $(B)/one-change/table-answer.bin
 	./$(B)/one_change_test --in $(B)/one-change/table-answer.bin --out $(B)/one-change/table-keep.bin --op table-keep --page 1
 	python3 -I one_change_check.py ./$(B)/lokworker $(B)/one-change/table.one $(B)/one-change/table-keep.bin table-keep 1 $(B)/one-change/table-keep.one
-	@echo "check-one-change: a formatted outline added, rewritten, a picture added (in an outline of its own, and in the outline) and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved, the ink sent to the back; an outline with a table, rewritten with the table kept; links of both forms, and a paragraph's text changed with its runs following; a picture OneNote for Windows does not find repaired; paragraphs centred and at the right; note tags written, read back, ticked and kept; a paragraph before those below it, one two levels in; the longest paragraph a change may say"
+	./$(B)/one_change_test --in $(B)/one-page/new-answer.bin --from $(B)/one-change/picture.one --out $(B)/one-change/copy.bin --op copy --page 1
+	python3 -I one_copy_check.py ./$(B)/one_html $(B)/one-new/section.one $(B)/one-change/copy.bin $(B)/one-change/picture.one 1 $(B)/one-change/copy.one new
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --out $(B)/one-change/copy-same.bin --op copy --page 1
+	python3 -I one_copy_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-change/copy-same.bin $(B)/one-page/section.one 1 $(B)/one-change/copy-same.one new
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --from $(B)/one-change/ink-answer.bin --out $(B)/one-change/copy-ink.bin --op copy --page 2
+	python3 -I one_copy_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-change/copy-ink.bin $(B)/one-change/ink.one 2 $(B)/one-change/copy-ink.one new
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --from $(B)/one-change/history.one --out $(B)/one-change/copy-history.bin --op copy --page 1
+	python3 -I one_copy_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-change/copy-history.bin $(B)/one-change/history.one 1 $(B)/one-change/copy-history.one new
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --from $(B)/one-page/after.one --out $(B)/one-change/copy-keep.bin --op copy --page 3 --keep
+	python3 -I one_copy_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-change/copy-keep.bin $(B)/one-page/after.one 3 $(B)/one-change/copy-keep.one kept
+	./$(B)/one_change_test --in $(B)/one-page/answer.bin --from $(B)/one-change/paged-answer.bin --out $(B)/one-change/copy-new.bin --op copy --page 3
+	python3 -I one_copy_check.py ./$(B)/one_html $(B)/one-page/section.one $(B)/one-change/copy-new.bin $(B)/one-page/after.one 3 $(B)/one-change/copy-new.one new
+	python3 -I one_copy_worker_check.py ./$(B)/lokworker $(B)/one-page/section.one $(B)/one-change/picture.one
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_copy_mutate_test $(B)/one-change/rich-answer.bin $(B)/one-page/answer.bin 3000
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_copy_mutate_test $(B)/one-page/answer.bin $(B)/one-change/rich.one 3000
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_copy_mutate_test $(B)/one-page/answer.bin $(B)/one-change/ink-answer.bin 3000
+	cp $(B)/one-page/new-after.one $(B)/one-change/pages1.one
+	for i in 2 3 4 5; do p=$$((i - 1)); \
+	    $(COBALT_OF) $(B)/one-change/pages$$p.one $(B)/one-change/pages$$p-answer.bin && \
+	    ./$(B)/one_change_test --in $(B)/one-change/pages$$p-answer.bin --out $(B)/one-change/pages$$i.bin --op newpage --title "Page $$i" > /dev/null && \
+	    $(APPLY_OF) $(B)/one-change/pages$$p.one $(B)/one-change/pages$$i.bin $(B)/one-change/pages$$i.one || exit 1; \
+	done
+	$(call LEVEL,pages5,level1,2,in,12111)
+	$(call LEVEL,level1,level2,3,in,12211)
+	$(call LEVEL,level2,level3,3,in,12311)
+	$(call LEVEL,level3,level4,3,out,12211)
+	$(call LEVEL,level4,level5,2,out,11211)
+	$(call LEVEL,level5,level6,5,in,11212)
+	$(call LEVEL,level6,level7,4,in,11222)
+	$(call LEVEL,level7,level8,5,in,11223)
+	$(call LEVEL,level8,level9,2,in,12223)
+	$(call LEVEL,level9,level10,3,out,12123)
+	$(COBALT_OF) $(B)/one-change/level10.one $(B)/one-change/level10-answer.bin
+	@$(call NO_LEVEL,level8,1,in,first page has no page before it)
+	@$(call NO_LEVEL,level8,1,out,cannot go further)
+	@$(call NO_LEVEL,level8,5,in,cannot go further)
+	@$(call NO_LEVEL,level8,3,in,two levels below the page before it)
+	@$(call NO_LEVEL,level8,4,out,the page after it would be two levels below it)
+	@$(call NO_LEVEL,level10,4,in,two levels below the page before it)
+	@$(call NO_LEVEL,paged,2,in,where this writer changes it)
+	python3 -I one_pack.py --sample --kept $(B)/one-change/kept.one
+	$(call LEVEL,kept,kept1,3,in,123)
+	$(call LEVEL,kept1,kept2,3,out,122)
+	$(call LEVEL,kept2,kept3,3,out,121)
+	$(call LEVEL,kept3,kept4,3,in,122)
+	$(call LEVEL,kept4,kept5,2,out,112)
+	$(call LEVEL,kept5,kept6,2,in,122)
+	$(SWAP_GUID) $(B)/one-change/kept.one $(B)/one-change/twice.one "entity three" "entity two"
+	$(SWAP_GUID) $(B)/one-change/kept.one $(B)/one-change/clash.one "entity three" "entity one"
+	$(SWAP_GUID) $(B)/one-change/kept5.one $(B)/one-change/stale.one "entity gone" "entity two"
+	for s in twice clash stale; do $(COBALT_OF) $(B)/one-change/$$s.one $(B)/one-change/$$s-answer.bin || exit 1; done
+	@$(call NO_LEVEL,twice,3,in,whose level a copy says cannot be told)
+	@$(call NO_LEVEL,twice,2,out,whose level a copy says cannot be told)
+	@$(call NO_LEVEL,clash,2,out,is not one this writer declares anew)
+	@$(call NO_LEVEL,stale,2,in,whose level a copy says cannot be told)
+	$(call PAGEOUT,level8,out1,2,1223)
+	$(call PAGEOUT,out1,out2,3,123)
+	$(call PAGEOUT,out2,out3,3,12)
+	$(call PAGEOUT,out3,out4,2,1)
+	$(call PAGEOUT,level3,out5,3,1211)
+	$(call PAGEOUT,kept,out6,3,12)
+	$(call PAGEOUT,kept,out7,2,12)
+	@$(call NO_PAGEOUT,level3,2,would be two levels below the page before it)
+	@$(call NO_PAGEOUT,level3,1,first page has subpages)
+	@$(call NO_PAGEOUT,level3,4,alone in its page series)
+	@$(call NO_PAGEOUT,twice,3,cannot be told)
+	@$(call NO_PAGEOUT,paged,2,does not say its GUID)
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_level_mutate_test $(B)/one-change/level8-answer.bin 3000
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_level_mutate_test $(B)/one-change/level3-answer.bin 3000
+	UBSAN_OPTIONS=halt_on_error=1 ./$(B)/one_level_mutate_test $(B)/one-change/kept4-answer.bin 3000
+	@echo "check-one-change: a formatted outline added, rewritten, a picture added (in an outline of its own, and in the outline) and taken away again, the picture and the outline moved; the sample's outline rewritten; ink drawn in place of the sample's, a stroke moved, the ink sent to the back; an outline with a table, rewritten with the table kept; links of both forms, and a paragraph's text changed with its runs following; a picture OneNote for Windows does not find repaired; paragraphs centred and at the right, and with room around their lines; a page taken out of the section; a page's versions listed and each read, and taken off the page's history, the older and then the last; a page copied into another section and into its own, with its pictures, its ink, without its versions, under the GUID it is named by or a new one, and by the worker as the service asks for it; pages made subpages and pages again, level by level, with their page series and the section's copies of their metadata, and what is refused; a subpage and a page with subpages taken out of the section, the series written anew without them; note tags written, read back, ticked and kept; a paragraph before those below it, one two levels in; the longest paragraph a change may say"
 
-one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test
+one-tools: $(B)/one_dump $(B)/one_html $(B)/one_model_test $(B)/one_edit_test $(B)/one_crc_test $(B)/one_rev_test $(B)/one_mutate_test $(B)/one_toc_test $(B)/one_pkg_edit_test $(B)/one_set_text $(B)/one_new_test $(B)/one_page_test $(B)/one_outline_test $(B)/one_change_test $(B)/one_copy_mutate_test $(B)/one_level_mutate_test
 
 # Product code (src/common, src/worker, src/one, and the base library's
 # modules in base/src/common) calls nothing of the C library but the few

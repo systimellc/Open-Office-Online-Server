@@ -495,7 +495,7 @@ int main(int argc, char **argv)
     printf("-- refusals (one_pkg_append called directly)\n");
     {
         static seenset ss;
-        one_pkg_sink sink = { s_space, s_object };
+        one_pkg_sink sink = { s_space, s_object, NULL };
         one_doc *d = one_doc_open(new_zone("PKGREFUSE"), T64(buf, len), &err);
         one_node *t = d ? (title ? utitle(d, ti) : target(d, pi, 1)) : NULL;
         const seen *sv;

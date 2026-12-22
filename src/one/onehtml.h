@@ -50,7 +50,8 @@
  * section's colour, if it has one, as a first line "<!--colour rrggbb-->"
  * (the service draws the section's tab in it), the page list (<nav
  * class="plist">, a link to each page by its title, a subpage's with
- * class="l2" or "l3"), the
+ * class="l2" or "l3"; data-i and data-d on the link of a page that may be
+ * made a level deeper or less deep, onemodel.h, one_doc_page_may_level), the
  * pages (<article class="page" id="{{@}}-n">, n from 1, each holding its
  * canvas <div class="cv">: the title block <div class="ttl">, the outlines
  * <div class="el"> and the ink <svg class="ink">), and a style rule that
@@ -59,5 +60,22 @@
  * section's name from the host, the worker that calls this has only the
  * file. Returns 1, or 0 if out failed (it is sticky: out->failed). */
 int one_html_pages(const one_doc *doc, buf *out);
+
+/* The name the page list gives page i of doc (from 0): the text of the
+ * first run of its title a reader would see, without the blanks at its end
+ * - UTF-8, a view of the document's own text in *name, which lives as long
+ * as doc. Empty for a page without a title (the list then says so in the
+ * reader's language) and for a page the section does not have. A copy of
+ * the page is listed by it (from 1.0.1700: lokworker.c, run_onecopy). */
+void one_html_page_name(const one_doc *doc, size_t i, struct dsc64$descriptor *name);
+
+/* A version of a page as an article of the section's page (from 1.0.1690):
+ * doc is the version read as a document of its own (onemodel.h,
+ * one_doc_open_version), page the place among the section's pages of the
+ * page it is a version of (from 1), ver its number (from 1, the oldest) -
+ * the article's address is "{{@}}-<page>v<ver>", its class "page ver".
+ * Nothing in it names an object: it cannot be changed. 1; 0 if doc has no
+ * page or out failed. */
+int one_html_version(const one_doc *doc, size_t page, size_t ver, buf *out);
 
 #endif

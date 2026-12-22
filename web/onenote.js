@@ -47,7 +47,17 @@
  * page column's "Page" is a button too (id onepage): the same box, with
  * the title of a new page; Enter adds the page at the end of the section
  * (POST onepage: app.c, h_onenote_page), and the page is read again with
- * the new page shown.
+ * the new page shown. A right click on a page of that column - or the menu
+ * key - opens a menu, as Microsoft's Office Online Server has one there,
+ * with what this server can do: New Page, and Delete for a page the view
+ * marks as one that can be taken out of its section (data-x: onehtml.c);
+ * Delete asks, and sends a change of its own (POST onechange, "unpage");
+ * Increase Indent and Decrease Indent for a page the view marks as one
+ * whose level may change that way (data-i, data-d), a change too
+ * ("level");
+ * Show Versions for a page that has earlier states in the section: they
+ * are listed under it, and one is read from the server when it is chosen
+ * (GET onever: app.c, h_onenote_version) and shown, read-only.
  *
  * The outlines. Where the view marks an outline as one the page may
  * rebuild (data-o: onehtml.c, outline_simple), the whole outline is edited
@@ -155,6 +165,34 @@
   *
   */
   function T(key) { return typeof TEXTS[key] === 'string' ? TEXTS[key] : key; }
+  /*
+  * Function: named
+  *
+  * Description: The text of key (T) with name in its place for a value ({1}) -
+  *              taken as it is: a name is a person's, a page's title or a
+  *              section's, and may hold what String.replace would read as a
+  *              pattern of its own ("$&", "$1") if it were given as the
+  *              replacement itself.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       key        string    IN
+  *       name       string    IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page moved or copied: the section's name)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function named(key, name) {
+    return T(key).replace('{1}', function () { return name; });
+  }
   /* why the server did not save, as its answer names it, and the text that
    * says so; anything not named is "failed" */
   var WHY = {
@@ -401,13 +439,16 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       The class el among others (an outline has "el w" now)
   *
   * Copyright: (C) Bruli, 2026
   *
   */
   function boxOf(el) {
     var a = el;
-    while (a && a.nodeType === 1 && !(a.className === 'el' && a.getAttribute('data-o'))) a = a.parentNode;
+    while (a && a.nodeType === 1 && !(/(^| )el( |$)/.test(a.className || '') && a.getAttribute('data-o'))) {
+      a = a.parentNode;
+    }
     return a && a.nodeType === 1 ? a : null;
   }
   /*
@@ -537,6 +578,11 @@
   /* ---- saving --------------------------------------------------------------- */
   var queue = [];         /* {el}: the runs changed and not yet sent (send)   */
   var busy = false;       /* a request that saves runs is underway           */
+  var sentNo = 0;         /* how many requests that change the section were
+                           * sent so far - runs saved (send), changes to a
+                           * page (sendChange): a page that is moved is taken
+                           * out of its section only if none was sent since
+                           * it was copied (pageCopy)                         */
 
   /*
   * Function: onLeave
@@ -613,7 +659,7 @@
   *
   *       None
   *
-  * Side effects: Changes busy and queue.
+  * Side effects: Changes busy, queue and sentNo.
   *               Sends the request. Says how it went (say). Then sends what waits
   *               (send) and lets Save's promise settle (settle).
   *
@@ -621,6 +667,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       Counts what it sends (sentNo): a move asks whether anything was
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -642,6 +689,7 @@
     if (!n) return;
     form.push(enc('n', n));
     busy = true;
+    sentNo++;
     say(T('js.one.saving'), false);
     var x = new XMLHttpRequest();
     x.open('POST', '/oo/s/' + SID + '/onesave', true);
@@ -947,6 +995,60 @@
     return t.length <= 255 && !/[\u0000-\u001f\u007f]/.test(t);
   }
   /*
+  * Function: pageLinks
+  *
+  * Description: The links of the section's pages in the page list, in their order
+  *              - without the entries of the pages' versions, which stand between
+  *              them (onehtml.c: the class pv). A page's address is built from
+  *              its place among these (onehtml.c: "#s<section>-<n>", from 1), so
+  *              whatever counts pages counts these.
+  *
+  * Parameters:
+  *
+  *       None
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New: a new page's place, a deleted page's, a copied one's
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageLinks() {
+    return document.querySelectorAll('.plist a:not(.pv)');
+  }
+  /*
+  * Function: pageNo
+  *
+  * Description: The place among the section's pages (from 1) of the page the
+  *              address id names - an article's id or a link's address, as the
+  *              view writes them (onehtml.c: "s<section>-<n>", and for a version
+  *              of that page "s<section>-<n>v<k>": the version's page then). 0
+  *              for an address that names no page.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       id         string    IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New: a page's place read from its address, not counted
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageNo(id) {
+    var m = /-([0-9]+)(v[0-9]+)?$/.exec(String(id || ''));
+    return m ? Number(m[1]) : 0;
+  }
+  /*
   * Function: makePage
   *
   * Description: Adds a page with the title title at the end of the section (POST
@@ -974,6 +1076,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       The new page's place counts pages, not their versions (pageLinks)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -997,7 +1100,7 @@
          * list has now (onehtml.c: "#s<section>-<n>", from 1); the server
          * reads the section again, so the page is loaded anew with the
          * address naming it */
-        n = document.querySelectorAll('.plist a').length + 1;
+        n = pageLinks().length + 1;
         if (window.history && history.replaceState) history.replaceState(null, '', '#s' + SEC + '-' + n);
         location.reload();
       } else {
@@ -1007,6 +1110,1248 @@
     x.send('s=' + SEC + '&name=' + encodeURIComponent(title));
   }
   if (addPage) addPage.addEventListener('click', function () { nameBox(addPage, T('js.one.newpage'), makePage); });
+
+  /* ---- the page list's menu (POST onechange: "unpage") ----------------- */
+  /* In the editing view a right click on a page of the page column - or the
+   * menu key, or Shift+F10, with the focus on it - opens a menu, as
+   * Microsoft's Office Online Server has one there. It holds what this
+   * server can do with a page: New Page, Delete for a page that can be taken
+   * out of its section, Move or Copy, Increase Indent and Decrease Indent,
+   * and the page's versions. The view says which page can be taken out
+   * (onehtml.c, data-x): in a section that keeps another page, a page
+   * without subpages, a subpage, and a page whose subpages the page before
+   * it can take - and which page may become a subpage or go a level deeper
+   * (data-i) and which a level less deep (data-d). What the
+   * server cannot do is not in the menu, not even greyed: copy and paste, a
+   * link to the page. On the column's empty part the menu has New Page
+   * alone. */
+  /* the page list's menu, or the question Delete asks, while it is open;
+   * null: none */
+  var pageMenu = null;
+  /* the link of the page list the menu was opened on; null: on no page */
+  var pageMenuOn = null;
+  /* what is done with a page once everything changed is saved - it is taken
+   * out of the section (pageDelete), copied or moved (pageCopy) -, for
+   * flush to call (pageOutNow): a function called with true where something
+   * could not be saved, which then only says why nothing is done; null:
+   * nothing waits */
+  var pageOut = null;
+  /*
+  * Function: pageMenuClose
+  *
+  * Description: Closes the page list's menu, or the question Delete asks. With
+  *              back the page it was opened on has the focus again, as before it
+  *              opened.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       back       boolean   IN
+  *
+  * Side effects: Changes pageMenu and pageMenuOn.
+  *               Takes the menu out of the page. Moves the focus.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageMenuClose(back) {
+    var on = pageMenuOn;
+    if (pageMenu && pageMenu.parentNode) pageMenu.parentNode.removeChild(pageMenu);
+    pageMenu = null;
+    pageMenuOn = null;
+    if (back && on) on.focus();
+  }
+  /*
+  * Function: pageMenuBox
+  *
+  * Description: Makes the box of the page list's menu, empty, in the place of the
+  *              one that was open: role is what it is to a screen reader ("menu",
+  *              or "alertdialog" for the question), link the page it is for
+  *              (null: none). Returns it. Where it stands is set once it is
+  *              filled (pageMenuPlace).
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype         Input/Output/Both
+  *       link       Element or null  IN
+  *       role       string           IN
+  *
+  * Side effects: Changes document, pageMenu and pageMenuOn.
+  *               Adds the box to the page.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageMenuBox(link, role) {
+    var m = document.createElement('div');
+    pageMenuClose(false);
+    m.className = 'pmenu';
+    m.setAttribute('role', role);
+    m.setAttribute('aria-label', T('js.one.pmenu'));
+    document.body.appendChild(m);
+    pageMenu = m;
+    pageMenuOn = link;
+    return m;
+  }
+  /*
+  * Function: pageMenuPlace
+  *
+  * Description: Puts the menu m where the pointer was (x, y, in the window),
+  *              moved as far as it must be to lie inside the window - a menu
+  *              opened at the window's edge would be cut off.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       m          Element   IN/OUT
+  *       x          number    IN
+  *       y          number    IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageMenuPlace(m, x, y) {
+    m.style.left = Math.max(0, Math.min(x, window.innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = Math.max(0, Math.min(y, window.innerHeight - m.offsetHeight - 4)) + 'px';
+  }
+  /*
+  * Function: pageMenuButton
+  *
+  * Description: Adds a button to parent - the menu, or the row of the question's
+  *              buttons - with the text of key in the page's language; a click
+  *              calls act. role is "menuitem" in the menu and empty in the
+  *              question, whose buttons are buttons. Returns it.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       parent     Element   IN/OUT
+  *       key        string    IN
+  *       role       string    IN
+  *       act        function  IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageMenuButton(parent, key, role, act) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    if (role) b.setAttribute('role', role);
+    b.textContent = T(key);
+    b.addEventListener('click', act);
+    parent.appendChild(b);
+    return b;
+  }
+  /*
+  * Function: pageMenuOpen
+  *
+  * Description: Opens the page list's menu at x, y for the page whose link in the
+  *              list is link - null on the list's empty part. New Page does what
+  *              the page column's button does. Delete is there only for a page
+  *              the view marks as one that can be taken out (data-x), and asks
+  *              first (pageAsk). Move or Copy is there for a page the section
+  *              names by an identity, and asks where to (moveAsk). Increase
+  *              Indent and Decrease Indent are there for a page the view marks as
+  *              one whose level may change that way (data-i, data-d), and change
+  *              it at once (pageLevel). Show Versions is there only for a page
+  *              that has versions, and is Hide Versions while they are listed
+  *              (versionsShow, versionsHide).
+  *
+  *              The first entry has the focus; the arrow keys, Home and End move
+  *              it, Escape and Tab close the menu and give the page its focus
+  *              back.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype         Input/Output/Both
+  *       link       Element or null  IN
+  *       x          number           IN
+  *       y          number           IN
+  *
+  * Side effects: Changes addPage.
+  *               Opens the menu (pageMenuBox) and moves the focus into it.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *   2026-12-22  Bruli       Claude       Show Versions, Hide Versions for a page with versions
+  *   2026-12-22  Bruli       Claude       Move or Copy for a page with an identity (moveAsk)
+  *   2026-12-22  Bruli       Claude       Increase Indent, Decrease Indent where the level may change
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageMenuOpen(link, x, y) {
+    var m = pageMenuBox(link, 'menu');
+    pageMenuButton(m, 'js.one.pmenu.new', 'menuitem', function () {
+      pageMenuClose(false);
+      addPage.click();
+    });
+    if (link && link.getAttribute('data-x') === '1') {
+      pageMenuButton(m, 'js.one.pmenu.delete', 'menuitem', function () { pageAsk(link, x, y); });
+    }
+    if (link && pageKey(document.getElementById(String(link.getAttribute('href') || '').slice(1)))) {
+      pageMenuButton(m, 'js.one.pmenu.move', 'menuitem', function () { moveAsk(link, x, y); });
+    }
+    if (link && link.getAttribute('data-i') === '1') {
+      pageMenuButton(m, 'js.one.pmenu.indent', 'menuitem', function () {
+        pageMenuClose(true);
+        pageLevel(link, true);
+      });
+    }
+    if (link && link.getAttribute('data-d') === '1') {
+      pageMenuButton(m, 'js.one.pmenu.outdent', 'menuitem', function () {
+        pageMenuClose(true);
+        pageLevel(link, false);
+      });
+    }
+    if (link && versionsOf(link).length) {
+      pageMenuButton(m, versionsShown(link) ? 'js.one.pmenu.noversions' : 'js.one.pmenu.versions', 'menuitem',
+                     function () {
+                       var shown = versionsShown(link);
+                       pageMenuClose(true);
+                       if (shown) versionsHide(link);
+                       else versionsShow(link);
+                     });
+    }
+    m.addEventListener('keydown', function (e) {
+      var bs = m.querySelectorAll('button'), at = [].indexOf.call(bs, document.activeElement), to = -1;
+      if (e.keyCode === 40) to = (at + 1) % bs.length;
+      else if (e.keyCode === 38) to = (at + bs.length - 1) % bs.length;
+      else if (e.keyCode === 36) to = 0;
+      else if (e.keyCode === 35) to = bs.length - 1;
+      if (to >= 0) {
+        e.preventDefault();
+        bs[to].focus();
+      } else if (e.keyCode === 27 || e.keyCode === 9) {
+        e.preventDefault();
+        pageMenuClose(true);
+      }
+    });
+    pageMenuPlace(m, x, y);
+    m.querySelector('button').focus();
+  }
+  /*
+  * Function: pageHasSubs
+  *
+  * Description: Whether the page whose link in the page list is link has
+  *              subpages: it is a page, not a subpage itself, and the link after
+  *              its own is that of a subpage of the second level (the classes l2
+  *              and l3 of a link are the levels: onehtml.c). What Delete and Move
+  *              say of such a page: its subpages stay, under the page before it
+  *              (lokworker.c, "unpage").
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page with subpages deleted or moved)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageHasSubs(link) {
+    var links = pageLinks(), at = [].indexOf.call(links, link), next = at >= 0 && at + 1 < links.length ? links[at + 1] : null;
+    return !/(^| )l[23]( |$)/.test(link.className) && !!next && /(^| )l2( |$)/.test(next.className);
+  }
+  /*
+  * Function: pageAsk
+  *
+  * Description: Asks, in the place of the menu, whether the page whose link is
+  *              link is to be deleted: its title, what deleting means here - the
+  *              page does not go to the notebook's recycle bin, as it does in
+  *              OneNote, and this server cannot bring it back -, for a page that
+  *              has subpages that these stay, as subpages of the page before it
+  *              (lokworker.c, "unpage"), Delete and Cancel. Cancel has the focus,
+  *              so that Enter pressed by habit deletes nothing; Escape is Cancel.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *       x          number    IN
+  *       y          number    IN
+  *
+  * Side effects: Opens the question (pageMenuBox) and moves the focus into it.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *   2026-12-22  Bruli       Claude       A page with subpages: that they stay, under the page before it
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageAsk(link, x, y) {
+    var m = pageMenuBox(link, 'alertdialog'), title = document.createElement('div'), ask = document.createElement('div'),
+      row = document.createElement('div'), sub, no;
+    m.className = 'pmenu pmdlg';
+    title.className = 'pmttl';
+    title.textContent = link.textContent;
+    ask.className = 'pmask';
+    ask.textContent = T('js.one.pmenu.ask');
+    row.className = 'pmrow';
+    m.appendChild(title);
+    m.appendChild(ask);
+    /* a page with subpages: they stay, under the page before it */
+    if (pageHasSubs(link)) {
+      sub = document.createElement('div');
+      sub.className = 'pmask';
+      sub.textContent = T('js.one.pmenu.asksub');
+      m.appendChild(sub);
+    }
+    m.appendChild(row);
+    pageMenuButton(row, 'js.one.pmenu.yes', '', function () {
+      pageMenuClose(false);
+      pageDelete(link);
+    });
+    no = pageMenuButton(row, 'js.one.ink.cancel', '', function () { pageMenuClose(true); });
+    m.addEventListener('keydown', function (e) {
+      if (e.keyCode === 27) {
+        e.preventDefault();
+        pageMenuClose(true);
+      }
+    });
+    pageMenuPlace(m, x, y);
+    no.focus();
+  }
+  /*
+  * Function: pageDelete
+  *
+  * Description: Takes the page whose link in the list is link out of the section
+  *              (POST onechange, "unpage": lokworker.c). What is changed and not
+  *              saved yet is sent first (saveNow), and the page goes only once
+  *              all of it is saved (flush, pageOutNow): a change of the page sent
+  *              after the page is gone would be refused, and the page would wait
+  *              for it for ever.
+  *
+  *              Gone, the section is read again (sendChange, reload) with the
+  *              address naming the page that is shown then. Pages are named by
+  *              their place in the list (onehtml.c: "#s<section>-<n>", from 1):
+  *              the page shown keeps its place if it stands before the one that
+  *              went, moves up by one if it stands after it, and where it is the
+  *              one that went the page before it is shown - the next one, where
+  *              it was the first.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *
+  * Side effects: Changes pageOut.
+  *               Sends requests (saveNow, flush). Says how it went (say). Changes
+  *               the address; the page is loaded anew (settle).
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *   2026-12-22  Bruli       Claude       The page's place counts pages, not their versions (pageLinks)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageDelete(link) {
+    var art = document.getElementById(String(link.getAttribute('href') || '').slice(1)), g = pageKey(art);
+    var gone = pageNo(link.getAttribute('href')), shown = pageNo(shownPage() ? shownPage().id : '');
+    /*
+    * Function: pageOut
+    *
+    * Description: Sends the page's removal ("unpage" with the page's identity),
+    *              when flush comes to it (pageOutNow). Gone, that is said, and the
+    *              address is set to the page that is shown once the section is read
+    *              again (pageDelete says which); the page is loaded anew when
+    *              nothing waits any more (sendChange, reload). Not gone, why not is
+    *              said where a save's outcome is (sendChange). With left - a change
+    *              could not be saved - nothing is sent, and that is said.
+    *
+    * Parameters:
+    *
+    *       Parameter  Datatype  Input/Output/Both
+    *       left       boolean   IN
+    *
+    * Side effects: Sends the request (sendChange). Says how it went (say). Sets the
+    *               address.
+    *
+    * Change history:
+    *
+    *   Date        Designer    Coder        What was changed
+    *   2026-12-22  Bruli       Claude       New (the page list's menu)
+    *   2026-12-22  Bruli       Claude       Told whether a change is left unsaved; then it only says so
+    *
+    * Copyright: (C) Bruli, 2026
+    *
+    */
+    pageOut = function (left) {
+      if (left) {
+        say(T('js.one.pmenu.unsaved'), true);
+        return;
+      }
+      sendChange('unpage ' + g + '\n', function (ok) {
+        var to = shown > gone ? shown - 1 : shown === gone ? Math.max(1, gone - 1) : shown;
+        if (ok) {
+          say(T('js.one.pagedeleted'), false);
+          if (window.history && history.replaceState) history.replaceState(null, '', '#s' + SEC + '-' + to);
+        }
+      }, true);
+    };
+    if (unsaved()) saveNow();
+    else flush();
+  }
+  /*
+  * Function: pageLevel
+  *
+  * Description: Makes the page whose link in the page list is link a level deeper
+  *              (deeper: Increase Indent - a page becomes a subpage of the page
+  *              before it, a subpage one of the subpage before it) or a level
+  *              less deep (Decrease Indent), POST onechange, "level" with the
+  *              page's identity and "in" or "out" (lokworker.c). Only this page's
+  *              level changes; its place in the list and what is on it stay.
+  *
+  *              The view offers the change only where the list stays one a reader
+  *              expects (onehtml.c, data-i and data-d), and the server decides
+  *              anew from the section as the host has it then: someone may have
+  *              changed it meanwhile. Made, that is said and the section is read
+  *              again (sendChange, reload) - the list is the server's to write,
+  *              with the levels as they are then. Not made, why not is said where
+  *              a save's outcome is (sendChange).
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *       deeper     boolean   IN
+  *
+  * Side effects: Sends the request (sendChange). Says how it went (say). The page
+  *               is loaded anew (settle).
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page made a subpage, or a subpage a page)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageLevel(link, deeper) {
+    var g = pageKey(document.getElementById(String(link.getAttribute('href') || '').slice(1)));
+    sendChange('level ' + g + (deeper ? ' in' : ' out') + '\n', function (ok) {
+      if (ok) say(T(deeper ? 'js.one.pmenu.indented' : 'js.one.pmenu.outdented'), false);
+    }, true);
+  }
+  /*
+  * Function: pageOutNow
+  *
+  * Description: Called by flush when nothing waits to be sent any more and
+  *              something is to be done with a page (pageOut): does it - and
+  *              tells it whether something is still not saved, a change the
+  *              server refused: then it does nothing but say so. Either way
+  *              nothing waits afterwards: a removal or a copy left waiting would
+  *              happen at some later save, when nobody expects it.
+  *
+  * Parameters:
+  *
+  *       None
+  *
+  * Side effects: Changes pageOut.
+  *               Through pageOut: sends the request, or says why not (say).
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the page list's menu)
+  *   2026-12-22  Bruli       Claude       What waits is told what is left unsaved, and says it itself
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageOutNow() {
+    var go = pageOut;
+    pageOut = null;
+    go(unsaved());
+  }
+  /* ---- a page moved or copied (POST onecopy) --------------------------- */
+  /* Move/Copy in the page list's menu opens a box, as Microsoft's Office
+   * Online Server has one: the notebook's sections with their groups, as the
+   * tabs column lists them, and Move, Copy, Cancel. The page goes to the end
+   * of the section chosen - the one it is in is among them: a copy beside
+   * the page.
+   *
+   * A copy is one request (POST onecopy: app.c, h_onenote_copy). The server
+   * takes the page as the document library holds it, so what is changed
+   * here and not saved yet is sent first, as before a page is deleted
+   * (pageOut). A move is that request - the copy is then the page for the
+   * notebook, named as it was - and, once it is answered, the page's removal
+   * from this section (POST onechange, "unpage"), as Delete sends it; so
+   * Move is in the box only for a page Delete is in the menu for (data-x).
+   * The two are two changes of two files, and the second can fail after the
+   * first was made: the page is then in both sections, and that is said. */
+  /* why the server did not copy the page, as its answer names it */
+  var COPYWHY = {
+    denied: 'js.one.move.denied', unsupported: 'js.one.move.unsupported', conflict: 'js.one.move.conflict',
+    failed: 'js.one.move.failed'
+  };
+  /*
+  * Function: moveSections
+  *
+  * Description: The notebook's sections and section groups, in the order of the
+  *              tabs column, which the server writes into every section's page
+  *              (app.c, nb_tabs: a group is a summary, a section a link to
+  *              "s<n>.html", each with its depth as the class d<depth>): for each
+  *              its name, its depth and, for a section, its number as the server
+  *              counts it - null for a group.
+  *
+  * Parameters:
+  *
+  *       None
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page moved or copied)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function moveSections() {
+    var out = [], els = document.querySelectorAll('.tabs summary, .tabs a'), k, d, m;
+    for (k = 0; k < els.length; k++) {
+      d = /(^| )d([0-9]+)( |$)/.exec(els[k].className || '');
+      m = els[k].nodeName === 'A' ? /^s([0-9]+)\.html$/.exec(els[k].getAttribute('href') || '') : null;
+      /* a link that names no section is none of the notebook's */
+      if (els[k].nodeName !== 'A' || m) {
+        out.push({ name: els[k].textContent, depth: d ? Number(d[2]) : 0, sec: m ? m[1] : null });
+      }
+    }
+    return out;
+  }
+  /*
+  * Function: movePick
+  *
+  * Description: Makes the entry o the one chosen in the list of sections list:
+  *              the entry chosen before is not any more, the list names o as its
+  *              active entry - it keeps the focus itself, so that a screen reader
+  *              follows the choice -, and the list is scrolled as far as it must
+  *              be for o to be seen.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       list       Element   IN/OUT
+  *       o          Element   IN/OUT
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page moved or copied)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function movePick(list, o) {
+    var was = list.querySelector('[aria-selected="true"]');
+    if (was) was.setAttribute('aria-selected', 'false');
+    o.setAttribute('aria-selected', 'true');
+    list.setAttribute('aria-activedescendant', o.id);
+    if (o.offsetTop < list.scrollTop) list.scrollTop = o.offsetTop;
+    else if (o.offsetTop + o.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = o.offsetTop + o.offsetHeight - list.clientHeight;
+    }
+  }
+  /*
+  * Function: pageCopy
+  *
+  * Description: Copies the page whose link in the page list is link to the end of
+  *              section to (its number as the server counts it; name, its name,
+  *              for what is said) - and, with move, takes it out of this section
+  *              afterwards. What is changed and not saved yet is sent first
+  *              (saveNow), and the page is copied only once all of it is saved
+  *              (flush, pageOutNow): the server copies the page as the document
+  *              library holds it.
+  *
+  *              Copied into this section, the section is read again (stale,
+  *              settle) and shows the page that was shown. Moved, the address
+  *              names the page that is shown once the section is read again: the
+  *              page before the one that went where that one was shown - or,
+  *              moved within this section, the page itself, now the last -, else
+  *              the page that was shown, one place up where it stood after the
+  *              one that went.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *       to         string    IN
+  *       name       string    IN
+  *       move       boolean   IN
+  *
+  * Side effects: Changes pageOut.
+  *               Sends requests (saveNow, flush). Says how it went (say). Changes
+  *               the address; the page is loaded anew (settle).
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page moved or copied)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function pageCopy(link, to, name, move) {
+    var g = pageKey(document.getElementById(String(link.getAttribute('href') || '').slice(1)));
+    var at = pageNo(link.getAttribute('href')), shown = pageNo(shownPage() ? shownPage().id : '');
+    /*
+    * Function: pageOut
+    *
+    * Description: Sends the page's copy, when flush comes to it (pageOutNow).
+    *              Copied, that is said - and, for a move, the page's removal from
+    *              this section is sent ("unpage", as pageDelete sends it): gone,
+    *              the move is said and the address set (pageCopy says to which
+    *              page); not gone, it is said that the page is in both sections
+    *              now. A page that was changed here while it was copied - a change
+    *              sent since, underway or waiting - is not taken away: the copy
+    *              does not have the change, and that is said. Not copied, why not
+    *              is said. With left - a change could not be saved - nothing is
+    *              sent, and that is said.
+    *
+    * Parameters:
+    *
+    *       Parameter  Datatype  Input/Output/Both
+    *       left       boolean   IN
+    *
+    * Side effects: Changes stale.
+    *               Sends the requests. Says how it went (say). Sets the address.
+    *
+    * Change history:
+    *
+    *   Date        Designer    Coder        What was changed
+    *   2026-12-22  Bruli       Claude       New (a page moved or copied)
+    *
+    * Copyright: (C) Bruli, 2026
+    *
+    */
+    pageOut = function (left) {
+      var x = new XMLHttpRequest(), mark = sentNo;
+      if (left) {
+        say(T('js.one.move.unsaved'), true);
+        return;
+      }
+      say(T(move ? 'js.one.move.moving' : 'js.one.move.copying'), false);
+      x.open('POST', '/oo/s/' + SID + '/onecopy', true);
+      x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+      x.onreadystatechange = function () {
+        var a = null;
+        if (x.readyState !== 4) return;
+        try { a = JSON.parse(x.responseText); } catch (e) { a = null; }
+        if (!(x.status === 200 && a && a.ok === true)) {
+          say(whyText(x, a, COPYWHY), true);
+        } else if (!move) {
+          say(named(to === SEC ? 'js.one.move.copied' : 'js.one.move.copiedto', name), false);
+          /* a copy in this section: its page list has one page more */
+          stale = stale || to === SEC;
+          flush();
+        } else if (sentNo !== mark || sending || unsaved()) {
+          /* something was changed here while the page was copied: the copy
+           * does not have it, so the page is not taken away */
+          say(named('js.one.move.changed', name), true);
+        } else {
+          sendChange('unpage ' + g + '\n', function (ok) {
+            var then = shown > at ? shown - 1 : shown === at ? Math.max(1, at - 1) : shown;
+            /* moved within this section, the page is its last now */
+            if (to === SEC && shown === at) then = pageLinks().length;
+            if (ok) {
+              say(named('js.one.move.movedto', name), false);
+              if (window.history && history.replaceState) history.replaceState(null, '', '#s' + SEC + '-' + then);
+            } else {
+              say(named('js.one.move.half', name), true);
+            }
+          }, true);
+        }
+      };
+      x.send('s=' + SEC + '&t=' + to + '&m=' + (move ? '1' : '0') + '&p=' + encodeURIComponent(g));
+    };
+    if (unsaved()) saveNow();
+    else flush();
+  }
+  /*
+  * Function: moveAsk
+  *
+  * Description: Asks, in the place of the menu, where the page whose link is link
+  *              is to go: what the box is for, the page's title, the notebook's
+  *              sections under their groups (moveSections) as a list of which one
+  *              is chosen - at first the section the page is in -, and Move,
+  *              Copy, Cancel. Move is there only for a page that can be taken out
+  *              of its section (data-x). For a page that has versions the box
+  *              says that they are not copied, for one that has subpages that
+  *              these stay where they are when it is moved. In the list a click
+  *              or the arrow keys, Home and End choose; Move and Copy send the
+  *              page to the section chosen (pageCopy); Escape is Cancel.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *       x          number    IN
+  *       y          number    IN
+  *
+  * Side effects: Opens the box (pageMenuBox) and moves the focus into it.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a page moved or copied)
+  *   2026-12-22  Bruli       Claude       Says that a moved page leaves its subpages here
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function moveAsk(link, x, y) {
+    var m = pageMenuBox(link, 'dialog'), title = document.createElement('div'), ask = document.createElement('div'),
+      list = document.createElement('div'), row = document.createElement('div'), secs = moveSections(), k, o;
+    /*
+    * Function: go
+    *
+    * Description: Sends the page to the section chosen in the list, moved or
+    *              copied, and closes the box; with no section chosen it does
+    *              nothing.
+    *
+    * Parameters:
+    *
+    *       Parameter  Datatype  Input/Output/Both
+    *       move       boolean   IN
+    *
+    * Side effects: Closes the box. Through pageCopy: sends requests.
+    *
+    * Change history:
+    *
+    *   Date        Designer    Coder        What was changed
+    *   2026-12-22  Bruli       Claude       New (a page moved or copied)
+    *
+    * Copyright: (C) Bruli, 2026
+    *
+    */
+    function go(move) {
+      var on = list.querySelector('[aria-selected="true"]');
+      if (on) {
+        pageMenuClose(false);
+        pageCopy(link, on.getAttribute('data-s'), on.textContent, move);
+      }
+    }
+    m.className = 'pmenu pmdlg pmmove';
+    m.setAttribute('aria-label', T('js.one.move.title'));
+    title.className = 'pmttl';
+    title.textContent = T('js.one.move.title');
+    ask.className = 'pmask';
+    ask.textContent = named('js.one.move.ask', link.textContent);
+    list.className = 'pmlist';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', T('js.one.move.sections'));
+    list.tabIndex = 0;
+    row.className = 'pmrow';
+    for (k = 0; k < secs.length; k++) {
+      o = document.createElement('div');
+      o.textContent = secs[k].name;
+      o.style.paddingLeft = (10 + 14 * secs[k].depth) + 'px';
+      if (secs[k].sec === null) {
+        o.className = 'pmgrp';
+      } else {
+        o.id = 'pmsec' + secs[k].sec;
+        o.setAttribute('role', 'option');
+        o.setAttribute('aria-selected', 'false');
+        o.setAttribute('data-s', secs[k].sec);
+      }
+      list.appendChild(o);
+    }
+    m.appendChild(title);
+    m.appendChild(ask);
+    m.appendChild(list);
+    /* a page's versions are its own section's: said before it is moved */
+    if (versionsOf(link).length) {
+      o = document.createElement('div');
+      o.className = 'pmask pmnote';
+      o.textContent = T('js.one.move.versions');
+      m.appendChild(o);
+    }
+    /* ... and so are its subpages, where it can be moved at all: they stay
+     * here, under the page before it */
+    if (link.getAttribute('data-x') === '1' && pageHasSubs(link)) {
+      o = document.createElement('div');
+      o.className = 'pmask pmnote';
+      o.textContent = T('js.one.move.subs');
+      m.appendChild(o);
+    }
+    m.appendChild(row);
+    list.addEventListener('click', function (e) {
+      if (e.target.getAttribute && e.target.getAttribute('role') === 'option') movePick(list, e.target);
+    });
+    list.addEventListener('keydown', function (e) {
+      var os = list.querySelectorAll('[role="option"]'), to = -1;
+      var at = [].indexOf.call(os, list.querySelector('[aria-selected="true"]'));
+      if (e.keyCode === 40) to = Math.min(os.length - 1, at + 1);
+      else if (e.keyCode === 38) to = Math.max(0, at - 1);
+      else if (e.keyCode === 36) to = 0;
+      else if (e.keyCode === 35) to = os.length - 1;
+      if (to >= 0 && os.length) {
+        e.preventDefault();
+        movePick(list, os[to]);
+      }
+    });
+    if (link.getAttribute('data-x') === '1') pageMenuButton(row, 'js.one.move.move', '', function () { go(true); });
+    pageMenuButton(row, 'js.one.move.copy', '', function () { go(false); });
+    pageMenuButton(row, 'js.one.ink.cancel', '', function () { pageMenuClose(true); });
+    m.addEventListener('keydown', function (e) {
+      if (e.keyCode === 27) {
+        e.preventDefault();
+        pageMenuClose(true);
+      }
+    });
+    pageMenuPlace(m, x, y);
+    o = document.getElementById('pmsec' + SEC) || list.querySelector('[role="option"]');
+    if (o) movePick(list, o);
+    list.focus();
+  }
+  if (addPage && document.querySelector('.plist')) {
+    document.querySelector('.plist').addEventListener('contextmenu', function (e) {
+      var a = e.target, r;
+      while (a && a.nodeName !== 'A' && a !== e.currentTarget) a = a.parentNode;
+      if (!a || a.nodeName !== 'A') a = null;
+      e.preventDefault();
+      /* opened by the keyboard there is no pointer: under the page's
+       * link then (a browser gives 0, 0 or the link's middle) */
+      r = a && e.button !== 2 ? a.getBoundingClientRect() : null;
+      pageMenuOpen(a, r ? r.left + 16 : e.clientX, r ? r.bottom : e.clientY);
+    });
+    /* a click anywhere else closes it, and so does anything that moves
+     * what it belongs to from under it */
+    document.addEventListener('mousedown', function (e) {
+      if (pageMenu && !pageMenu.contains(e.target)) pageMenuClose(false);
+    });
+    document.querySelector('.plist').addEventListener('scroll', function () { pageMenuClose(false); });
+    window.addEventListener('resize', function () { pageMenuClose(false); });
+    window.addEventListener('blur', function () { pageMenuClose(false); });
+  }
+
+  /* ---- the versions of a page (GET onever) ------------------------------ */
+  /* A section keeps earlier states of its pages, and Microsoft's Office
+   * Online Server lists them under their page: Show Versions in the page
+   * list's menu, each version an entry with the day it was made and who
+   * made it, shown read-only when it is chosen. The view writes the entries
+   * after their page's, hidden (onehtml.c: the class pv, the page's link
+   * with their number, data-v): Show Versions shows them, Hide Versions
+   * hides them again. A version's page is not in the section's page - it is
+   * as large as the page itself - and is asked of the server when its entry
+   * is chosen (app.c, h_onenote_version); it comes as an article with the
+   * entry's address, is put after its page, and the address names it, so
+   * that the style sheet shows it as it shows a page. Nothing in it names
+   * an object, so nothing of it can be changed; a bar over it says what it
+   * is and has Delete, which takes the version off its page's history
+   * (versionDelete). Restoring a version is not offered: the server cannot
+   * do it. */
+  /*
+  * Function: versionsOf
+  *
+  * Description: The entries of the versions of the page whose link in the page
+  *              list is link: the links of the class pv that follow it, up to the
+  *              next page's link, in their order - the newest first.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the versions of a page)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionsOf(link) {
+    var out = [], a = link.nextElementSibling;
+    while (a && /(^| )pv( |$)/.test(a.className || '')) {
+      out.push(a);
+      a = a.nextElementSibling;
+    }
+    return out;
+  }
+  /*
+  * Function: versionsShown
+  *
+  * Description: True if the versions of the page whose link is link are listed:
+  *              its first entry is not hidden. False for a page without versions.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the versions of a page)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionsShown(link) {
+    var vs = versionsOf(link);
+    return vs.length > 0 && !vs[0].hasAttribute('hidden');
+  }
+  /*
+  * Function: versionsShow
+  *
+  * Description: Lists the versions of the page whose link is link under it, as
+  *              Office Online Server does: each entry says the day the version
+  *              was made, in the page's language and the browser's time zone, and
+  *              who made it. The view gives the time in seconds since 1970
+  *              (data-t; 0: not known - the name alone then) and the name as the
+  *              entry's text, which is kept (data-w) so that the day is written
+  *              once.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *
+  * Side effects: Shows the entries and writes their texts.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the versions of a page)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionsShow(link) {
+    var vs = versionsOf(link), k, t, day, who;
+    for (k = 0; k < vs.length; k++) {
+      if (!vs[k].hasAttribute('data-w')) {
+        who = vs[k].textContent;
+        t = parseInt(vs[k].getAttribute('data-t') || '0', 10) || 0;
+        day = '';
+        if (t > 0) {
+          try {
+            day = new Date(t * 1000).toLocaleDateString(document.documentElement.getAttribute('lang') || undefined,
+                                                        { day: '2-digit', month: '2-digit', year: 'numeric' });
+          } catch (e) { day = new Date(t * 1000).toLocaleDateString(); }
+        }
+        vs[k].setAttribute('data-w', who);
+        vs[k].textContent = day && who ? day + ' ' + who : day || who;
+      }
+      vs[k].removeAttribute('hidden');
+    }
+  }
+  /*
+  * Function: versionsHide
+  *
+  * Description: Hides the versions of the page whose link is link again. A
+  *              version of that page that is shown gives way to the page itself,
+  *              and the versions that were read are taken out of the page: each
+  *              is as large as its page, and is read again when it is asked for
+  *              again.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       link       Element   IN
+  *
+  * Side effects: Changes location.
+  *               Hides the entries, removes the versions' articles and changes
+  *               the address.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the versions of a page)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionsHide(link) {
+    var vs = versionsOf(link), k, art, shown = shownPage();
+    for (k = 0; k < vs.length; k++) {
+      vs[k].setAttribute('hidden', '');
+      vs[k].className = 'pv';
+      art = document.getElementById(String(vs[k].getAttribute('href') || '').slice(1));
+      if (art && art === shown) location.hash = link.getAttribute('href');
+      if (art && art.parentNode) art.parentNode.removeChild(art);
+    }
+  }
+  /*
+  * Function: versionBar
+  *
+  * Description: Puts the bar over the version's article art that says what it is
+  *              - the version's number and that it cannot be changed - with Hide
+  *              Versions on it, which lists the page's versions no more
+  *              (versionsHide), and Delete, which asks first (versionAsk) and is
+  *              there for a version whose entry names it (data-c); link is the
+  *              page's link, n the version's number, entry the version's entry in
+  *              the page list.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       art        Element   IN/OUT
+  *       link       Element   IN
+  *       n          string    IN
+  *       entry      Element   IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the versions of a page)
+  *   2026-12-22  Bruli       Claude       Delete on the bar, for a version its entry names (versionAsk)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionBar(art, link, n, entry) {
+    var bar = document.createElement('div'), text = document.createElement('span'), hide = document.createElement('button');
+    var del = document.createElement('button');
+    bar.className = 'vbar';
+    bar.setAttribute('role', 'note');
+    text.textContent = T('js.one.ver.name') + ' ' + n + ' ' + T('js.one.ver.note');
+    hide.type = 'button';
+    hide.textContent = T('js.one.pmenu.noversions');
+    hide.addEventListener('click', function () { versionsHide(link); });
+    bar.appendChild(text);
+    bar.appendChild(hide);
+    /* Delete, for a version its entry names by the context its page is
+     * in: the question opens under the button */
+    if (entry.getAttribute('data-c')) {
+      del.type = 'button';
+      del.textContent = T('js.one.ver.delete');
+      del.addEventListener('click', function () {
+        var r = del.getBoundingClientRect();
+        versionAsk(entry, link, n, r.left, r.bottom);
+      });
+      bar.appendChild(del);
+    }
+    art.insertBefore(bar, art.firstChild);
+  }
+  /*
+  * Function: versionAsk
+  *
+  * Description: Asks, at x, y, whether the version whose entry in the page list
+  *              is entry is to be deleted: which version it is - its number n,
+  *              its day and who made it, as its entry says -, that it cannot be
+  *              brought back here, Delete and Cancel. Cancel has the focus, so
+  *              that Enter pressed by habit deletes nothing; Escape is Cancel.
+  *              link is the link of the version's page.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       entry      Element   IN
+  *       link       Element   IN
+  *       n          string    IN
+  *       x          number    IN
+  *       y          number    IN
+  *
+  * Side effects: Opens the question (pageMenuBox) and moves the focus into it.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a version of a page deleted)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionAsk(entry, link, n, x, y) {
+    var m = pageMenuBox(link, 'alertdialog'), title = document.createElement('div'), ask = document.createElement('div'),
+      row = document.createElement('div'), no;
+    m.className = 'pmenu pmdlg';
+    title.className = 'pmttl';
+    title.textContent = T('js.one.ver.name') + ' ' + n + ': ' + entry.textContent;
+    ask.className = 'pmask';
+    ask.textContent = T('js.one.ver.ask');
+    row.className = 'pmrow';
+    m.appendChild(title);
+    m.appendChild(ask);
+    m.appendChild(row);
+    pageMenuButton(row, 'js.one.pmenu.yes', '', function () {
+      pageMenuClose(false);
+      versionDelete(entry, link);
+    });
+    no = pageMenuButton(row, 'js.one.ink.cancel', '', function () { pageMenuClose(false); });
+    m.addEventListener('keydown', function (e) {
+      if (e.keyCode === 27) {
+        e.preventDefault();
+        pageMenuClose(false);
+      }
+    });
+    pageMenuPlace(m, x, y);
+    no.focus();
+  }
+  /*
+  * Function: versionDelete
+  *
+  * Description: Takes the version whose entry in the page list is entry off its
+  *              page's history (POST onechange, "unversion": lokworker.c), named
+  *              by its page's identity and the context its own page is in, as the
+  *              entry says it (data-c) - not by its number, which changes when a
+  *              version before it goes. The page itself is not changed.
+  *
+  *              Gone, that is said, the address goes to the page - link is its
+  *              link - and the section is read again (sendChange, reload): the
+  *              versions that are left are numbered anew. Not gone, why not is
+  *              said where a save's outcome is (sendChange).
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       entry      Element   IN
+  *       link       Element   IN
+  *
+  * Side effects: Sends the request (sendChange). Says how it went (say). Sets the
+  *               address; the page is loaded anew (settle).
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (a version of a page deleted)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionDelete(entry, link) {
+    var g = pageKey(document.getElementById(String(link.getAttribute('href') || '').slice(1)));
+    sendChange('unversion ' + g + ' ' + entry.getAttribute('data-c') + '\n', function (ok) {
+      if (ok) {
+        say(T('js.one.ver.deleted'), false);
+        if (window.history && history.replaceState) history.replaceState(null, '', link.getAttribute('href'));
+      }
+    }, true);
+  }
+  /*
+  * Function: versionOpen
+  *
+  * Description: Shows the version whose entry in the page list is entry. Read
+  *              already, the address goes to it. Else it is asked of the server
+  *              (GET onever: the section, the page's identity, its place in the
+  *              list and the version's number - the entry's address says the last
+  *              two) and, when it has come, put after its page with its bar
+  *              (versionBar), and the address goes to it.
+  *
+  *              What comes is taken only if it is what was asked for: one article
+  *              of the class ver with the entry's address. Why a version is not
+  *              shown is said where a save's outcome is: it is not in the section
+  *              any more (404: someone changed the section meanwhile), or the
+  *              server could not read it.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       entry      Element   IN
+  *
+  * Side effects: Changes location.
+  *               Sends the request. Says how it went (say). Adds the article to
+  *               the page and changes the address.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the versions of a page)
+  *   2026-12-22  Bruli       Claude       The entry handed to the bar: it names the version for Delete
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function versionOpen(entry) {
+    var id = String(entry.getAttribute('href') || '').slice(1), m = /^(s\d+-(\d+))v(\d+)$/.exec(id);
+    var page = m ? document.getElementById(m[1]) : null, link = m ? document.querySelector('.plist a[href="#' + m[1] + '"]') : null;
+    var x;
+    if (!page || !link || !pageKey(page)) return;
+    if (document.getElementById(id)) {
+      location.hash = '#' + id;
+      return;
+    }
+    say(T('js.one.ver.reading'), false);
+    x = new XMLHttpRequest();
+    x.open('GET', '/oo/s/' + SID + '/onever?s=' + SEC + '&p=' + encodeURIComponent(pageKey(page)) + '&n=' + m[2] +
+           '&v=' + m[3], true);
+    x.onreadystatechange = function () {
+      var box, art;
+      if (x.readyState !== 4) return;
+      box = document.createElement('div');
+      if (x.status === 200) box.innerHTML = x.responseText;
+      art = box.children.length === 1 ? box.children[0] : null;
+      if (art && art.nodeName === 'ARTICLE' && art.id === id && /(^| )ver( |$)/.test(art.className)) {
+        if (!document.getElementById(id)) {
+          versionBar(art, link, m[3], entry);
+          page.parentNode.insertBefore(art, page.nextSibling);
+        }
+        say('', false);
+        location.hash = '#' + id;
+      } else {
+        say(T(x.status === 404 ? 'js.one.ver.gone' : 'js.one.ver.failed'), true);
+      }
+    };
+    x.send(null);
+  }
+  if (document.querySelector('.plist')) {
+    document.querySelector('.plist').addEventListener('click', function (e) {
+      var a = e.target;
+      while (a && a.nodeName !== 'A' && a !== e.currentTarget) a = a.parentNode;
+      if (a && a.nodeName === 'A' && /(^| )pv( |$)/.test(a.className || '')) {
+        e.preventDefault();
+        versionOpen(a);
+      }
+    });
+    /* the entry of the version shown is marked, as the style sheet marks
+     * the link of the page shown - which it cannot do for an article that
+     * was not there when the page was written */
+    window.addEventListener('hashchange', function () {
+      var vs = document.querySelectorAll('.plist a.pv'), k;
+      for (k = 0; k < vs.length; k++)
+        vs[k].className = vs[k].getAttribute('href') === location.hash ? 'pv on' : 'pv';
+    });
+  }
 
   /* ==== the editor: the ribbon, the outlines, pictures ===================== */
 
@@ -4556,39 +5901,92 @@
   rib.className = 'rib';
   rib.setAttribute('role', 'toolbar');
   ribBody.className = 'ribb';
-  /* a small drawing for a button: SVG paths in a 20 x 20 box, in the
-   * button's colour */
+  var ACCENT = '#7719aa';   /* the ribbon's accent: the colour of its chosen tab */
+  /* A small drawing for a button, in a 20 x 20 box: its layers, one after
+   * the other with "|" between them, each an SVG path. A layer by itself is
+   * an outline in the button's colour; one that begins with a letter and a
+   * colon is something else - "a:" an outline in the ribbon's accent, "t:" a
+   * shape filled with a tint of the accent (what gives a drawing a body),
+   * "f:" one filled with the accent, "d:" one filled with the button's
+   * colour (a dot), "b:" a heavier outline (a letter). The outlines are 1.5
+   * wide with round ends and corners, the shapes' corners rounded, as the
+   * icons of today's Office are drawn (icon). A shape of the Draw tab is a
+   * drawing of one layer (shapeButton). */
   var ICONS = {
-    undo: 'M7 5L3 9l4 4M3 9h9a4 4 0 010 8H8', redo: 'M13 5l4 4-4 4M17 9H8a4 4 0 000 8h4',
-    cut: 'M6 3l8 11M14 3L6 14M6 17a2 2 0 100-.1M14 17a2 2 0 100-.1',
-    copy: 'M7 6h9v11H7zM4 3h9v3M4 3v11h3', painter: 'M4 3h10v5H4zM14 5h2v5H9v3M8 13h2v5H8z',
-    paste: 'M5 4h10v14H5zM8 2h4v3H8zM8 9h4M8 12h4',
-    bullets: 'M4 5h1M4 10h1M4 15h1M8 5h9M8 10h9M8 15h9', numbers: 'M3 4h2v3M3 9h2l-2 3h2M8 5h9M8 10h9M8 15h9',
-    clear: 'M5 4h10M10 4L7 16M4 16l12-12', outdent: 'M8 5h9M8 10h9M8 15h9M5 7L2 10l3 3',
-    indent: 'M8 5h9M8 10h9M8 15h9M2 7l3 3-3 3', align: 'M3 5h14M3 10h9M3 15h14',
-    alignc: 'M3 5h14M5.5 10h9M3 15h14', alignr: 'M3 5h14M8 10h9M3 15h14',
-    tag: 'M3 3h7l7 7-7 7-7-7zM7 7h.1', spell: 'M3 15l3-10 3 10M4 12h4M11 11l3 3 5-7',
-    picture: 'M3 4h14v12H3zM3 13l4-4 4 4 2-2 4 4M13 7h.1', table: 'M3 4h14v12H3zM3 8h14M3 12h14M8 4v12M12 4v12',
-    link: 'M8 12l4-4M7 9l-2 2a2.5 2.5 0 004 4l2-2M13 11l2-2a2.5 2.5 0 00-4-4l-2 2',
-    pen: 'M4 16l2-6 8-8 4 4-8 8zM4 16l4-2',
-    collapse: 'M5 12l5-5 5 5', save: 'M4 3h10l3 3v11H4zM7 3v4h6V3M7 17v-5h7v5',
-    print: 'M6 8V3h8v5M6 14H3V8h14v6h-3M6 11h8v6H6z',
-    authors: 'M5 7a3 3 0 106 0 3 3 0 10-6 0M2 17c0-3 3-5 6-5s6 2 6 5M16 4v13',
-    type: 'M7 4h6M10 4v12M7 16h6', lasso: 'M10 4c4 0 7 2 7 5s-3 5-7 5-7-2-7-5 3-5 7-5M6 13c-1 1-2 2-2 4',
+    undo: 'M7.5 4L4 7.5 7.5 11M4 7.5h7.5a4.75 4.75 0 010 9.5H9',
+    redo: 'M12.5 4L16 7.5 12.5 11M16 7.5H8.5a4.75 4.75 0 000 9.5H11',
+    cut: 'M7.4 12.9L14 3.5M12.6 12.9L6 3.5|a:M3.75 15a2.25 2.25 0 104.5 0 2.25 2.25 0 10-4.5 0' +
+         'M11.75 15a2.25 2.25 0 104.5 0 2.25 2.25 0 10-4.5 0',
+    copy: 't:M8 6.5h7A1.5 1.5 0 0116.5 8v8a1.5 1.5 0 01-1.5 1.5H8A1.5 1.5 0 016.5 16V8A1.5 1.5 0 018 6.5z' +
+          '|M8 6.5h7A1.5 1.5 0 0116.5 8v8a1.5 1.5 0 01-1.5 1.5H8A1.5 1.5 0 016.5 16V8A1.5 1.5 0 018 6.5z' +
+          '|a:M13.5 4V4A1.5 1.5 0 0012 2.5H5A1.5 1.5 0 003.5 4v8A1.5 1.5 0 005 13.5',
+    painter: 't:M4.5 3.5h8.5a1 1 0 011 1v3a1 1 0 01-1 1H4.5a1 1 0 01-1-1v-3a1 1 0 011-1z' +
+             '|M4.5 3.5h8.5a1 1 0 011 1v3a1 1 0 01-1 1H4.5a1 1 0 01-1-1v-3a1 1 0 011-1z' +
+             '|M14 6h1.5a1 1 0 011 1v3a1 1 0 01-1 1H10a1 1 0 00-1 1v1|a:M8 13h2v3.5a1 1 0 01-2 0z',
+    paste: 't:M6 4.5h8A1.5 1.5 0 0115.5 6v10a1.5 1.5 0 01-1.5 1.5H6A1.5 1.5 0 014.5 16V6A1.5 1.5 0 016 4.5z' +
+           '|M7 4.5H6A1.5 1.5 0 004.5 6v10A1.5 1.5 0 006 17.5h8a1.5 1.5 0 001.5-1.5V6A1.5 1.5 0 0014 4.5h-1' +
+           '|a:M8 3h4a1 1 0 011 1v1a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1z|M7.5 10h5M7.5 13h3',
+    bullets: 'f:M2.75 5a1.25 1.25 0 102.5 0 1.25 1.25 0 10-2.5 0M2.75 10a1.25 1.25 0 102.5 0 1.25 1.25 0 10-2.5 0' +
+             'M2.75 15a1.25 1.25 0 102.5 0 1.25 1.25 0 10-2.5 0|M8.5 5h8.5M8.5 10h8.5M8.5 15h8.5',
+    numbers: 'a:M3 5l1.4-1v4.2M2.8 12.4a1.3 1.3 0 012.5.5c0 1-2.5 1.6-2.5 3h2.6|M8.5 6h8.5M8.5 14h8.5',
+    clear: 'M3.5 15.5L7.5 4.5l4 11M4.9 11.8h5.2|a:M13 12.5l4 4M17 12.5l-4 4',
+    outdent: 'M9 5h8M9 10h8M9 15h8|a:M5.5 7.5L3 10l2.5 2.5',
+    indent: 'M9 5h8M9 10h8M9 15h8|a:M3 7.5L5.5 10 3 12.5',
+    align: 'M3 5h14M3 15h14|a:M3 10h9', alignc: 'M3 5h14M3 15h14|a:M5.5 10h9', alignr: 'M3 5h14M3 15h14|a:M8 10h9',
+    tag: 't:M3.5 4.5a1 1 0 011-1h5.1a1 1 0 01.7.3l6 6a1 1 0 010 1.4l-5.1 5.1a1 1 0 01-1.4 0l-6-6a1 1 0 01-.3-.7z' +
+         '|M3.5 4.5a1 1 0 011-1h5.1a1 1 0 01.7.3l6 6a1 1 0 010 1.4l-5.1 5.1a1 1 0 01-1.4 0l-6-6a1 1 0 01-.3-.7z' +
+         '|f:M6 7.1a1.1 1.1 0 102.2 0 1.1 1.1 0 10-2.2 0',
+    spell: 'M2.5 14L6 4.5 9.5 14M3.8 10.6h4.4|a:M10.5 13l2.6 2.6L18 9',
+    picture: 't:M3.5 13.8l3.8-3.9a1 1 0 011.4 0L12 13.1l1.2-1.2a1 1 0 011.4 0l1.9 1.9V15a1.5 1.5 0 01-1.5 1.5H5' +
+             'A1.5 1.5 0 013.5 15z|M5 3.5h10A1.5 1.5 0 0116.5 5v10a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 15V5' +
+             'A1.5 1.5 0 015 3.5z|a:M3.6 13.7l3.7-3.8a1 1 0 011.4 0L13 14.2M11.9 13.1l1.3-1.2a1 1 0 011.4 0l1.8 1.8' +
+             '|f:M11.5 7.4a1.3 1.3 0 102.6 0 1.3 1.3 0 10-2.6 0',
+    table: 't:M4.5 3.5h11A1.5 1.5 0 0117 5v3H3V5a1.5 1.5 0 011.5-1.5z' +
+           '|M4.5 3.5h11A1.5 1.5 0 0117 5v10a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 013 15V5a1.5 1.5 0 011.5-1.5z' +
+           '|M3 8h14M3 12.2h14M7.7 8v8.5M12.3 8v8.5',
+    link: 'M8 12l4-4|M9 6.6l1.5-1.5a3.2 3.2 0 014.5 4.5L13.5 11|a:M11 13.4l-1.5 1.5a3.2 3.2 0 01-4.5-4.5L6.5 9',
+    pen: 't:M13.2 3.6a1.6 1.6 0 012.3 0l.9.9a1.6 1.6 0 010 2.3L7.5 15.7l-4 1 1-4z' +
+         '|M13.2 3.6a1.6 1.6 0 012.3 0l.9.9a1.6 1.6 0 010 2.3L7.5 15.7l-4 1 1-4z|M11.8 5l3.2 3.2',
+    collapse: 'M5 12.5l5-5 5 5', chev: 'M5.5 7.5L10 12l4.5-4.5',
+    save: 'M4.5 3h8.6a1 1 0 01.7.3l2.9 2.9a1 1 0 01.3.7v8.6a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 013 15.5v-11' +
+          'A1.5 1.5 0 014.5 3z|M6.5 3.2v3.3a.5.5 0 00.5.5h5a.5.5 0 00.5-.5V3.2' +
+          '|t:M6 17v-5a1 1 0 011-1h6a1 1 0 011 1v5z|a:M6 17v-5a1 1 0 011-1h6a1 1 0 011 1v5',
+    print: 'M6 7V4a1 1 0 011-1h6a1 1 0 011 1v3|M6 14.5H4a1 1 0 01-1-1v-5A1.5 1.5 0 014.5 7h11A1.5 1.5 0 0117 8.5v5' +
+           'a1 1 0 01-1 1h-2|t:M6 11.5h8V16a1 1 0 01-1 1H7a1 1 0 01-1-1z|a:M6 11.5h8V16a1 1 0 01-1 1H7a1 1 0 01-1-1z',
+    authors: 't:M4.5 7a3 3 0 106 0 3 3 0 10-6 0|M4.5 7a3 3 0 106 0 3 3 0 10-6 0' +
+             '|M2 16.5c0-2.6 2.5-4.3 5.5-4.3s5.5 1.7 5.5 4.3|a:M16.5 4v12.5',
+    type: 'M6.5 3.5c1.9 0 3.5.9 3.5 2.6 0-1.7 1.6-2.6 3.5-2.6M6.5 16.5c1.9 0 3.5-.9 3.5-2.6 0 1.7 1.6 2.6 3.5 2.6' +
+          'M10 6.1v7.8|a:M8.2 10h3.6',
+    lasso: 't:M10 3.5c4 0 7 2.1 7 4.9s-3 4.9-7 4.9-7-2.1-7-4.9 3-4.9 7-4.9z' +
+           '|M10 3.5c4 0 7 2.1 7 4.9s-3 4.9-7 4.9-7-2.1-7-4.9 3-4.9 7-4.9z|a:M6.2 12.6c-.2 1.7-1.6 2.3-1.9 4.2',
     hand: 'M7 10V5.5a1 1 0 012 0V9M9 9V4a1 1 0 012 0v5M11 9V5a1 1 0 012 0v4M13 9.5V7a1 1 0 012 0v5c0 3-2 5-5 5-2 ' +
           '0-3-1-4-2l-3-4a1 1 0 012-1.5l1 1',
-    eraser: 'M4 13l7-7 5 5-6 6H7zM7.5 9.5l5 5M10 17h7',
-    colourwidth: 'M10 3a7 7 0 100 14c1 0 1.5-.8 1.5-1.6s.7-1.9 2-1.9H15a2 2 0 002-2c0-4.5-3-8.5-7-8.5M6 10h.1' +
-                 'M8 6.5h.1M12 6.5h.1',
-    inspace: 'M3 10h14M10 3v4M8 5l2 2 2-2M10 17v-4M8 15l2-2 2 2', del: 'M5 5l10 10M15 5L5 15',
-    arrange: 'M3 3h9v9H3zM8 8h9v9H8z', rotate: 'M15.5 7.5A6 6 0 1016 12M16 3v4.5h-4.5'
+    eraser: 't:M4.3 12.2L8 8.5l5 5-2.9 3H7.3l-3-3a.9.9 0 010-1.3z|M4.3 12.2l6.4-6.4a1.5 1.5 0 012.1 0l3.4 3.4a1.5 ' +
+            '1.5 0 010 2.1L10.6 17H7.3l-3-3a1.3 1.3 0 010-1.8z|M8 8.5l5 5|a:M11.5 17H17',
+    colourwidth: 't:M10 3a7 7 0 100 14c1 0 1.5-.8 1.5-1.6s.7-1.9 2-1.9H15a2 2 0 002-2c0-4.5-3-8.5-7-8.5z' +
+                 '|M10 3a7 7 0 100 14c1 0 1.5-.8 1.5-1.6s.7-1.9 2-1.9H15a2 2 0 002-2c0-4.5-3-8.5-7-8.5z' +
+                 '|#d13438:M5 10a1.1 1.1 0 102.2 0 1.1 1.1 0 10-2.2 0|#f2a82f:M7 6.6a1.1 1.1 0 102.2 0 1.1 1.1 0 10-2.2 0' +
+                 '|#0f6cbd:M11 6.6a1.1 1.1 0 102.2 0 1.1 1.1 0 10-2.2 0',
+    inspace: 'M3 10h14|a:M10 7.5V3M7.8 5.2L10 3l2.2 2.2M10 12.5V17M7.8 14.8L10 17l2.2-2.2',
+    del: 'M4 5.5h12M8 5.5V4.3a1 1 0 011-1h2a1 1 0 011 1v1.2M5.5 5.5l.7 10.1A1.5 1.5 0 007.7 17h4.6a1.5 1.5 0 001.5-1.4' +
+         'l.7-10.1|a:M8.5 8.5V14M11.5 8.5V14',
+    arrange: 'M4.5 3.5h6a1 1 0 011 1v6a1 1 0 01-1 1h-6a1 1 0 01-1-1v-6a1 1 0 011-1z' +
+             '|t:M9.5 8.5h6a1 1 0 011 1v6a1 1 0 01-1 1h-6a1 1 0 01-1-1v-6a1 1 0 011-1z' +
+             '|a:M9.5 8.5h6a1 1 0 011 1v6a1 1 0 01-1 1h-6a1 1 0 01-1-1v-6a1 1 0 011-1z',
+    rotate: 'M15.7 7.3A6 6 0 1016 11.5|a:M16.3 3.5v4h-4'
   };
   /*
   * Function: icon
   *
-  * Description: The small drawing of a button: the paths ICONS has under name, in
-  *              a box of 20 by 20, drawn in the button's colour. Returns the SVG
-  *              element - an empty drawing for a name ICONS does not have.
+  * Description: The small drawing of a button: the layers ICONS has under name
+  *              (see there), each a path in a box of 20 by 20 - an outline in the
+  *              button's colour or in the accent, or a shape filled with a tint
+  *              of the accent, with the accent, with the button's colour or with
+  *              a colour the layer names. What has a colour of its own says it as
+  *              an attribute (#rrggbb), by which the page's style draws it in the
+  *              button's colour where the button cannot be used (app.c:
+  *              .rbtn:disabled .ric). Returns the SVG element, of the class ric -
+  *              an empty drawing for a name ICONS does not have.
   *
   * Parameters:
   *
@@ -4601,24 +5999,64 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       Layers: outlines, the accent, tinted shapes (today's look)
   *
   * Copyright: (C) Bruli, 2026
   *
   */
   function icon(name) {
-    var svg = document.createElementNS(SVGNS, 'svg'), path;
+    var svg = document.createElementNS(SVGNS, 'svg'), layers = String(ICONS[name] || '').split('|'), k, at, kind, path;
     svg.setAttribute('viewBox', '0 0 20 20');
     svg.setAttribute('width', '20');
     svg.setAttribute('height', '20');
     svg.setAttribute('aria-hidden', 'true');
-    path = document.createElementNS(SVGNS, 'path');
-    path.setAttribute('d', ICONS[name] || '');
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.4');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
+    svg.setAttribute('class', 'ric');
+    for (k = 0; k < layers.length; k++) {
+      /* a path has no colon: one before it ends the layer's kind */
+      at = layers[k].indexOf(':');
+      kind = at > 0 ? layers[k].slice(0, at) : '';
+      path = document.createElementNS(SVGNS, 'path');
+      path.setAttribute('d', at > 0 ? layers[k].slice(at + 1) : layers[k]);
+      if (kind === 't' || kind === 'f' || kind === 'd' || kind.charAt(0) === '#') {
+        path.setAttribute('stroke', 'none');
+        path.setAttribute('fill', kind === 'd' ? 'currentColor' : kind.charAt(0) === '#' ? kind : ACCENT);
+        if (kind === 't') path.setAttribute('fill-opacity', '.16');
+      } else {
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', kind === 'a' ? ACCENT : 'currentColor');
+        path.setAttribute('stroke-width', kind === 'b' ? '2.2' : '1.5');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-linejoin', 'round');
+      }
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+  /*
+  * Function: chevron
+  *
+  * Description: The small arrow that says a button opens a menu - a chevron, as
+  *              today's ribbons draw it, in place of a filled triangle. Returns
+  *              the SVG element (icon), with the class rchev by which the page's
+  *              style sizes it.
+  *
+  * Parameters:
+  *
+  *       None
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the ribbon's drawings in today's look)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function chevron() {
+    var svg = icon('chev');
+    svg.setAttribute('class', 'ric rchev');
     return svg;
   }
   /*
@@ -4835,8 +6273,9 @@
         menu.appendChild(sw);
       })(PALETTE[k]);
     }
-    var more = button(wrap, key, null, '\u25be', function () { menuToggle(menu); });
+    var more = button(wrap, key, null, null, function () { menuToggle(menu); });
     more.className = 'rbtn rdrop';
+    more.appendChild(chevron());
     wrap.appendChild(menu);
     parent.appendChild(wrap);
     return b;
@@ -4983,7 +6422,9 @@
     more.className = 'rmenu rstyles';
     for (k = 5; k < STYLES.length; k++) styleTile(more, k);
     r1.appendChild(more);
-    button(r1, 'js.one.rib.morestyles', null, '\u25be', function () { menuToggle(more); }).className = 'rbtn rmore';
+    var moreStyles = button(r1, 'js.one.rib.morestyles', null, null, function () { menuToggle(more); });
+    moreStyles.className = 'rbtn rmore';
+    moreStyles.appendChild(chevron());
     /* Tags, as OneNote has them: its built-in ones, those the page has
      * besides, and Remove Tag (tagMenu) */
     g = group(b, 'js.one.rib.gtags');
@@ -4996,7 +6437,7 @@
       menuToggle(more);
     }, true);
     controls.tag.title = T('js.one.rib.tagtip').replace('{1}', keyOf('1'));
-    controls.tag.lastChild.textContent += ' \u25be';
+    controls.tag.lastChild.appendChild(chevron());
     r1.insertBefore(controls.tag, more);
     g = group(b, 'js.one.rib.gspell');
     controls.spell = button(g, 'js.one.rib.spelling', 'spell', true, toggleSpelling, true);
@@ -5192,7 +6633,7 @@
     menu = dropMenu(wrap, cls);
     b = button(wrap, key, draw, bare ? null : true, function () { menuToggle(menu); });
     wrap.insertBefore(b, menu);
-    b.appendChild(document.createTextNode('\u25be'));
+    b.appendChild(chevron());
     b.oneItems = [];
     for (k = 0; k < items.length; k++) {
       (function (v, drawn) {
@@ -5251,7 +6692,9 @@
     inkCtl.eraser = button(wrap, 'js.one.rib.eraser', 'eraser', true, function () { inkTool('erase'); });
     menu = dropMenu(wrap, 'rerase');
     (function (m) {
-      button(wrap, 'js.one.rib.erasers', null, '\u25be', function () { menuToggle(m); }).className = 'rbtn rdrop';
+      var drop = button(wrap, 'js.one.rib.erasers', null, null, function () { menuToggle(m); });
+      drop.className = 'rbtn rdrop';
+      drop.appendChild(chevron());
     })(menu);
     for (k = 0; k < ERASER_KEYS.length; k += 2) {
       (function (kind, key) {
@@ -5284,7 +6727,9 @@
     menu.appendChild(grid);
     for (k = 0; k < INK_BUILTIN.length; k++) penButton(grid, INK_BUILTIN[k]);
     (function (m) {
-      button(gal, 'js.one.rib.morepens', null, '\u25be', function () { menuToggle(m); }).className = 'rbtn rmore';
+      var drop = button(gal, 'js.one.rib.morepens', null, null, function () { menuToggle(m); });
+      drop.className = 'rbtn rmore';
+      drop.appendChild(chevron());
     })(menu);
     cw = button(r1, 'js.one.rib.colourwidth', 'colourwidth', true, function () { inkDialog(cw); }, true);
     /* shapes: two rows of them, and the menu with their kinds' names and
@@ -5316,7 +6761,9 @@
       inkUi();
     });
     (function (m) {
-      button(gal, 'js.one.rib.moreshapes', null, '\u25be', function () { menuToggle(m); }).className = 'rbtn rmore';
+      var drop = button(gal, 'js.one.rib.moreshapes', null, null, function () { menuToggle(m); });
+      drop.className = 'rbtn rmore';
+      drop.appendChild(chevron());
     })(menu);
     g = group(b, 'js.one.rib.gedit');
     r1 = row(g);
@@ -7317,6 +8764,41 @@
     return out;
   }
   /*
+  * Function: spaceOf
+  *
+  * Description: The room around the lines of the paragraph p as the view wrote it
+  *              (onehtml.c, gap_attr: data-sp - the space before it, the space
+  *              after it and the height of a line, each the 32 bits of the
+  *              section's float as a decimal number, or "-" for none), in the
+  *              form a change takes it; '' where the paragraph has none, or the
+  *              attribute is not of that form.
+  *
+  *              The page does not change it and has no control for it: it is sent
+  *              back so that a paragraph whose text changed keeps the room it had
+  *              - the server writes a changed paragraph anew - and the paragraph
+  *              Enter makes of it has it too, as in OneNote: the browser gives
+  *              the new one the old one's attributes.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       p          Element   IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the room around a paragraph's lines)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function spaceOf(p) {
+    var s = p.getAttribute('data-sp') || '';
+    return /^(\d{1,10}|-)( (\d{1,10}|-)){2}$/.test(s) && /\d/.test(s) ? s : '';
+  }
+  /*
   * Function: contentOf
   *
   * Description: What the paragraph p holds, as one string: its style, its
@@ -8096,8 +9578,8 @@
   *              with its level and what insertPicture noted of it. A picture, and
   *              a paragraph that is as it was shown, go by their identity, which
   *              keeps them as they are. Any other paragraph goes with its level,
-  *              style and list, its alignment, its tags and its runs, whose
-  *              formats are added to c's.
+  *              style and list, its alignment, the room around its lines
+  *              (spaceOf), its tags and its runs, whose formats are added to c's.
   *
   *              A changed paragraph that had an identity names it (was): the
   *              writer then keeps who wrote it first and when - also for the
@@ -8117,6 +9599,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       The room around a paragraph's lines goes back (space)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -8148,6 +9631,7 @@
        * the browser gives the first half's attributes */
       c.paras.push(key ? head + ' was ' + key : head);
       if (alignOf(p)) c.paras.push('align ' + alignOf(p));
+      if (spaceOf(p)) c.paras.push('space ' + spaceOf(p));
       describeTags(p, c);
       r = runsOf(p);
       for (j = 0; j < r.length; j++) {
@@ -8363,7 +9847,9 @@
   * Description: Sends what waits, one request after another: a request that
   *              waited for the last one, then the outlines that changed, the
   *              moves, the ink - an outline's text before its place: both are
-  *              made on the section as the host has it. With nothing left the
+  *              made on the section as the host has it. With nothing left a page
+  *              that is to go is taken out of the section (pageOutNow: last, as a
+  *              change of that page sent after it would be refused), and then the
   *              page is read again where it has to be (settle). Each request's
   *              end calls it again; while one is underway it does nothing but
   *              stop the timer of the typing.
@@ -8379,6 +9865,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       A page that is to go is taken out last (pageOutNow)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -8390,6 +9877,7 @@
       else if (dirty.length) sendOutline(dirty.shift());
       else if (moves.length) sendMove(moves.shift());
       else if (inkQ.length && !inkTimer) sendInk();
+      else if (pageOut) pageOutNow();
       else settle();
     }
   }
@@ -8562,7 +10050,7 @@
   *       done       function            IN
   *       reload     boolean             IN
   *
-  * Side effects: Changes later, sending and stale.
+  * Side effects: Changes later, sending, sentNo and stale.
   *               Sends the request. Says how it went (say). Then sends what waits
   *               (flush).
   *
@@ -8570,6 +10058,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       Counts what it sends (sentNo): a move asks whether anything was
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -8588,6 +10077,7 @@
       return;
     }
     sending = true;
+    sentNo++;
     say(T('js.one.saving'), false);
     x.open('POST', '/oo/s/' + SID + '/onechange?s=' + SEC, true);
     x.setRequestHeader('Content-Type', 'text/plain; charset=utf-8');

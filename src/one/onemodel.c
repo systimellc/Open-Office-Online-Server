@@ -121,6 +121,9 @@
                                          * element stands below its parent, one byte */
 #define PRID_PARA_ALIGN   0x0C003477u   /* ParagraphAlignment: a text's, ONE_ALIGN_*
                                          * in one byte ([MS-ONE] 2.2.23)      */
+#define PRID_SPACE_BEFORE 0x1400342Eu   /* ParagraphSpaceBefore, ParagraphSpaceAfter,     */
+#define PRID_SPACE_AFTER  0x1400342Fu   /* ParagraphLineSpacingExact: a text's, each a   */
+#define PRID_LINE_SPACING 0x14003430u   /* float of half-inches (onepkg.h, ONE_SPACE_*)  */
 #define PRID_ALIGN_PARENT 0x14001C3Eu   /* LayoutAlignmentInParent: a picture's in its
                                          * paragraph: its three low bits 1 left, 2
                                          * centre, 3 right ([MS-ONE] 2.3.27, 2.3.2) */
@@ -171,6 +174,67 @@
 
 /* an object identity: its GUID and n (an ExtendedGUID, [MS-ONESTORE] 2.5.1) */
 typedef struct { uint8_t guid[16]; uint32_t n; } eguid;
+
+/* A page's version history ([MS-ONE] 2.1.8). The page's object space has,
+ * beside its cell in the default context, one in the history's own context:
+ * its root is a jcidVersionHistoryContent whose children are the versions,
+ * newest first, each a jcidVersionProxy that says when the version was made
+ * (a FILETIME: the date Office Online Server lists it under), who made it
+ * (AuthorMostRecent, an author object of that context) and which context
+ * holds its page (a context of the same space: one entry of the proxy's
+ * cells). The objects of that context are not put into the object table:
+ * the history's root has the same identity on every page, so the table,
+ * which is keyed by identity alone, could hold one history only. They are
+ * collected in tables of their own while they come (pkg_history) and made
+ * the page's versions when the next cell begins (history_end). */
+static const uint8_t HISTORY_CTX_[16] = { 0x7F, 0x49, 0x11, 0x71, 0x6B, 0x1B, 0x09, 0x42,
+                                          0x94, 0x91, 0xC9, 0x8B, 0x04, 0xCF, 0x4C, 0x5A };
+/* ... {7111497F-1B6B-4209-9491-C98B04CF4C5A}, as its bytes are stored; n 1 */
+#define JCID_VERSIONS      0x0006003Cu   /* jcidVersionHistoryContent           */
+#define JCID_VERSION       0x0006003Du   /* jcidVersionProxy                    */
+#define PRID_VERSION_TIME  0x18001D77u   /* when the version was made, a FILETIME */
+#define HISTORY_MAX        1024u         /* versions of one page, at most        */
+
+/* a version proxy as it came: its identity, its author object, the context
+ * its page is in (has_ctx 0: it names none of the page's own space) */
+typedef struct {
+    eguid    key, author, ctx;
+    uint64_t when;
+    int      has_author, has_ctx;
+} hproxy;
+
+/* an author object of a history: its identity, and its name as bytes
+ * at..at+len of the builder's names (UTF-8) */
+typedef struct {
+    eguid  key;
+    size_t at, len;
+} hauthor;
+
+/* a version of a page, kept with the document: the page's object space (as
+ * src_space), the context its page is in, when it was made and who made it
+ * - the name as bytes at..at+len of the document's names, len 0: unknown */
+typedef struct {
+    uint32_t space;
+    eguid    ctx;
+    uint64_t when;
+    size_t   who_at, who_len;
+    eguid    root, proxy;        /* what lists it: the history's root and, a
+                                  * child of that, the version's proxy - for
+                                  * the writer that takes it off the list     */
+} bversion;
+
+/* The page series that lists a page (section_pages): its identity, and how
+ * many pages it names - a page and those that were made its subpages share
+ * one. pages 0: no series is known for the page (a file without the
+ * section's own objects). kept: the series has what a change of a page's
+ * level writes anew with it (onepkg.c, one_pkg_page_level) - its
+ * NotebookManagementEntityGuid, and a copy of the metadata of each of its
+ * pages at least, as every series of a section SharePoint keeps has. */
+typedef struct {
+    eguid    key;
+    uint32_t pages;
+    uint32_t kept;
+} bseries;
 typedef struct { uint32_t index; uint8_t guid[16]; } gident;
 /* a file data object's bytes, by its GUID. In a desktop file blob is a
  * FileDataStoreObject, whose file follows a 36-byte header; in the server
@@ -272,6 +336,8 @@ typedef struct {
     int      link_prot;           /*   ... HyperlinkProtected                   */
     uint32_t style_id;            /* a style: ONE_STYLE_* plus 1; 0 none of these */
     uint32_t align;               /* a text or a picture: ONE_ALIGN_*           */
+    uint32_t gap_has;             /* a text: which of the three the file gives  */
+    uint32_t gap_before, gap_after, gap_line; /* ... the bits of each float     */
     uint32_t step;                /* an element: OutlineElementChildLevel, 0 not given */
     uint32_t list_kind;           /* a list item: ONE_LIST_BULLET or _NUMBER    */
     uint32_t list_char;           /*   ... its bullet (a UTF-16 code unit)       */
@@ -384,6 +450,23 @@ typedef struct {
     int depth;
     int oom;          /* sticky: a zalloc failed, the parse is abandoned */
     one_doc_info info;   /* what the reading met (one_doc_info_get)      */
+    /* the version histories (pkg_context, pkg_history, history_end) */
+    uint32_t history;         /* the space whose history context is being
+                               * read (as space); 0: none                    */
+    struct dsc$descriptor_a hkids; size_t nhkid;   /* eguid: its versions, in
+                                                    * the history's order    */
+    eguid    hroot;           /* the history's root, which lists them         */
+    struct dsc$descriptor_a hprox; size_t nhprox;  /* hproxy: its proxies     */
+    struct dsc$descriptor_a hauth; size_t nhauth;  /* hauthor: its authors    */
+    uint64_t h_when;          /* the FILETIME of the proxy being read (history_cb) */
+    size_t   h_at, h_len;     /* the name of the author object being read     */
+    struct dsc$descriptor_a vers; size_t nver;     /* bversion: every page's
+                                                    * versions, for the document */
+    struct dsc$descriptor_a names; size_t nname;   /* bytes: the authors' names */
+    /* one version read as a document of its own (one_doc_open_version) */
+    int      only;            /* 1: only the cell of want_ctx in want_osid counts */
+    int      mute;            /* 1: the objects that come are not that cell's */
+    eguid    want_osid, want_ctx;
 } builder;
 #define builder_BID BLK$K_BUILDER
 
@@ -404,6 +487,19 @@ struct one_doc {
     struct dsc$descriptor_a levels; /* uint8_t elements: each page's level, 1
                                      * a page, 2 and 3 subpages (as many as
                                      * pages)                                */
+    struct dsc$descriptor_a series; /* bseries elements: the series that
+                                     * lists each page (as many as pages)    */
+    struct dsc$descriptor_a vers;   /* bversion elements: the pages' versions,
+                                     * each page's together and newest first */
+    size_t         nver;            /*   ... of which in use                 */
+    struct dsc$descriptor_a names;  /* bytes: the names of who made them      */
+    eguid          section;       /* the section node, which lists the series */
+    uint32_t       section_space; /*   ... its object space, as src_space:
+                                   * 0 where no section node was found       */
+    uint32_t       section_cells; /*   ... and how many object spaces the
+                                   * node itself references: a node that
+                                   * references one is not written anew
+                                   * (onepkg.c, w_set_children)              */
     uint32_t       colour;   /* the section's colour, ONE_NO_COLOUR if none     */
     one_doc_info   info;     /* what the reading met                            */
 };
@@ -1611,6 +1707,7 @@ static void look_tag(builder *b, bobj *o, uint32_t id, uint32_t t, const struct 
 *   2026-12-22  Bruli       Claude       A text's and a picture's alignment
 *   2026-12-22  Bruli       Claude       Note tags (look_tag) and their definitions
 *   2026-12-22  Bruli       Claude       How many levels an element stands below its parent
+*   2026-12-22  Bruli       Claude       A text's room around its lines (ParagraphSpaceBefore, -After, line)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1662,6 +1759,17 @@ static int look_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *v
         o->tag_type = rd_le16(value, 0);
     } else if (id == PRID_PARA_ALIGN && t == ONE_PT_1BYTE && len == 1u && o->jcid == JCID_RICH_TEXT) {
         if (rd_u8(value, 0) <= ONE_ALIGN_RIGHT) o->align = rd_u8(value, 0);
+    } else if (id == PRID_SPACE_BEFORE && t == ONE_PT_4BYTES && len == 4u && o->jcid == JCID_RICH_TEXT) {
+        /* the room around a text's lines: the bits as they are - what they
+         * are worth is for who uses them */
+        o->gap_before = rd_le32(value, 0);
+        o->gap_has |= 1u << ONE_SPACE_BEFORE;
+    } else if (id == PRID_SPACE_AFTER && t == ONE_PT_4BYTES && len == 4u && o->jcid == JCID_RICH_TEXT) {
+        o->gap_after = rd_le32(value, 0);
+        o->gap_has |= 1u << ONE_SPACE_AFTER;
+    } else if (id == PRID_LINE_SPACING && t == ONE_PT_4BYTES && len == 4u && o->jcid == JCID_RICH_TEXT) {
+        o->gap_line = rd_le32(value, 0);
+        o->gap_has |= 1u << ONE_SPACE_LINE;
     } else if (id == PRID_CHILD_LEVEL && t == ONE_PT_1BYTE && len == 1u && o->jcid == JCID_OUTLINE_ELEM) {
         o->step = rd_u8(value, 0);
     } else if (id == PRID_ALIGN_PARENT && t == ONE_PT_4BYTES && len == 4u && o->jcid == JCID_IMAGE) {
@@ -2451,12 +2559,334 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
  * the writer appends revisions to a revision store, not to a package. */
 
 /*
+* Function: tab_room
+*
+* Description: 1 if the table a of the builder b, used elements of which are in
+*              use, has room for one more - made larger where it has not. 0 if
+*              memory ran out (b->oom is set).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       b          builder *           -               IN/OUT
+*       a          dsc$descriptor_a *  -               IN/OUT
+*       used       size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int tab_room(builder *b, struct dsc$descriptor_a *a, size_t used)
+{
+    BLK_IN(b, builder);
+    size_t room = arr_count(a);
+    int ok = used < room || $VMS_STATUS_SUCCESS(arr_grow(a, room ? room * 2u : 16u, b->zone));
+    if (!ok) b->oom = 1;
+    return ok;
+}
+
+/*
+* Function: history_cb
+*
+* Description: A property of an object of a page's history context, for
+*              pkg_history: a version proxy's time (a FILETIME) into b->h_when;
+*              an author object's name - UTF-16, with its null - as UTF-8 at
+*              the end of the builder's names, where b->h_at and b->h_len say
+*              it is. Always 1: the sweep goes on.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       prid       uint32_t            -               IN
+*       type       uint8_t             -               IN
+*       value      dsc64$descriptor *  const           IN
+*       at         size_t              -               IN
+*       user       void *              -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if value is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int history_cb(uint32_t prid, uint8_t type, const struct dsc64$descriptor *value, size_t at, void *user)
+{
+    DSC64_IN(value);
+    builder *b = (builder *) user;
+    BLK_IN(b, builder);
+    uint32_t t = type & 0x1Fu, id = prid & 0x7FFFFFFFu;
+    uint64_t len = value->dsc64$pq_pointer ? value->dsc64$q_length : 0;
+    struct dsc64$descriptor chars, name, all;
+    size_t room = arr_count(&b->names);
+    (void) at;
+    if (type & ONE_PT_NESTED) {
+        /* a property of a property: none of a history's */
+    } else if (id == PRID_VERSION_TIME && t == ONE_PT_8BYTES && len == 8u) {
+        b->h_when = rd_le64(value, 0);
+    } else if (id == PRID_AUTHOR && t == ONE_PT_LEN_DATA && len >= 2u) {
+        /* without the null where the value ends with one */
+        if (rd_le16(value, len - 2u) == 0) len -= 2u;
+        dsc64_part(&chars, value, 0, len);
+        if (utf16_utf8(b, &chars, &name)) {
+            /* into the names, made larger for it where they must be */
+            size_t n = (size_t) name.dsc64$q_length, need = b->nname + n;
+            if (need > room && !$VMS_STATUS_SUCCESS(arr_grow(&b->names, need > room * 2u ? need : room * 2u, b->zone))) {
+                b->oom = 1;
+            } else {
+                arr_bytes(&all, &b->names);
+                dsc64_put(&all, b->nname, &name);
+                b->h_at = b->nname;
+                b->h_len = n;
+                b->nname = need;
+            }
+            dsc64_free1(&name, b->zone);
+        }
+    }
+    return 1;
+}
+
+/*
+* Function: pkg_history
+*
+* Description: An object of the history context of the page whose space is
+*              being read (b->history), into the history's tables instead of
+*              the object table (which is keyed by identity alone, and a
+*              history's root has the same identity on every page): the
+*              history's root (jcidVersionHistoryContent) gives the versions in
+*              their order, a later declaration of it replacing the list; a
+*              version proxy its time, its author object - the first object it
+*              references - and, among the cells it names, the context of the
+*              page's own space, where the version's page is; an author object
+*              its name. Anything else of that context is passed over. 1, or 0
+*              if memory ran out.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       b          builder *         -               IN/OUT
+*       po         one_pkg_object *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder or po is not a valid one_pkg_object.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*   2026-12-22  Bruli       Claude       The history's root noted: it lists the versions (one_doc_version_ids)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pkg_history(builder *b, const one_pkg_object *po)
+{
+    BLK_IN(b, builder);
+    BLK_IN(po, one_pkg_object);
+    size_t k, nrefs = arr_count(&po->refs), ncells = arr_count(&po->spaces);
+    one_xguid x, c;
+    eguid key;
+    hproxy p;
+    hauthor a;
+    bspace sp;
+    mem_move(key.guid, po->key.guid, sizeof key.guid);
+    key.n = po->key.n;
+    if (po->jcid == JCID_VERSIONS) {
+        b->nhkid = 0;
+        b->hroot = key;
+        for (k = 0; k < nrefs && k < HISTORY_MAX && tab_room(b, &b->hkids, b->nhkid); k++) {
+            eguid kid;
+            arr_get(&x, sizeof x, &po->refs, k);
+            mem_move(kid.guid, x.guid, sizeof kid.guid);
+            kid.n = x.n;
+            arr_put(&b->hkids, b->nhkid++, &kid, sizeof kid);
+        }
+    } else if (po->jcid == JCID_VERSION && b->nhprox < HISTORY_MAX && tab_room(b, &b->hprox, b->nhprox)) {
+        mem_fill(&p, 0, sizeof p);
+        p.key = key;
+        b->h_when = 0;
+        one_propset_walk(b->s, po->pset, history_cb, b, (const struct dsc$descriptor **) 0);
+        p.when = b->h_when;
+        if (nrefs) {
+            arr_get(&x, sizeof x, &po->refs, 0);
+            mem_move(p.author.guid, x.guid, sizeof p.author.guid);
+            p.author.n = x.n;
+            p.has_author = 1;
+        }
+        arr_get(&sp, sizeof sp, &b->spaces, b->history - 1u);
+        for (k = 0; !p.has_ctx && k < ncells; k++) {
+            arr_get(&x, sizeof x, &po->spaces, k);
+            arr_get(&c, sizeof c, &po->ctxs, k);
+            if (x.n == sp.osid.n && mem_eq(x.guid, sp.osid.guid, sizeof x.guid)) {
+                mem_move(p.ctx.guid, c.guid, sizeof p.ctx.guid);
+                p.ctx.n = c.n;
+                p.has_ctx = 1;
+            }
+        }
+        arr_put(&b->hprox, b->nhprox++, &p, sizeof p);
+    } else if (po->jcid == JCID_AUTHOR && b->nhauth < HISTORY_MAX && tab_room(b, &b->hauth, b->nhauth)) {
+        b->h_at = b->nname;
+        b->h_len = 0;
+        one_propset_walk(b->s, po->pset, history_cb, b, (const struct dsc$descriptor **) 0);
+        a.key = key;
+        a.at = b->h_at;
+        a.len = b->h_len;
+        arr_put(&b->hauth, b->nhauth++, &a, sizeof a);
+    }
+    return !b->oom;
+}
+
+/*
+* Function: history_end
+*
+* Description: The history that was being read (b->history) is complete: its
+*              versions, in the history's order - newest first -, are added to
+*              the builder's versions, each with its page's space, the context
+*              its page is in, its time and its author's name. A version whose
+*              proxy did not come, or names no context of the page's space, is
+*              left out: there is no page to show for it. Then no history is
+*              being read, and its tables are empty for the next. Nothing where
+*              none was being read.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       b          builder *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid builder.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*   2026-12-22  Bruli       Claude       A version keeps what lists it: the history's root and its proxy
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void history_end(builder *b)
+{
+    BLK_IN(b, builder);
+    size_t k, j, at;
+    eguid kid;
+    hproxy p;
+    hauthor a;
+    bversion v;
+    for (k = 0; b->history && k < b->nhkid; k++) {
+        arr_get(&kid, sizeof kid, &b->hkids, k);
+        at = b->nhprox;
+        for (j = 0; at == b->nhprox && j < b->nhprox; j++) {
+            arr_get(&p, sizeof p, &b->hprox, j);
+            if (p.key.n == kid.n && mem_eq(p.key.guid, kid.guid, sizeof kid.guid)) at = j;
+        }
+        if (at < b->nhprox && p.has_ctx && tab_room(b, &b->vers, b->nver)) {
+            mem_fill(&v, 0, sizeof v);
+            v.space = b->history;
+            v.ctx = p.ctx;
+            v.when = p.when;
+            v.root = b->hroot;
+            v.proxy = p.key;
+            for (j = 0; p.has_author && !v.who_len && j < b->nhauth; j++) {
+                arr_get(&a, sizeof a, &b->hauth, j);
+                if (a.key.n == p.author.n && mem_eq(a.key.guid, p.author.guid, sizeof a.key.guid)) {
+                    v.who_at = a.at;
+                    v.who_len = a.len;
+                }
+            }
+            arr_put(&b->vers, b->nver++, &v, sizeof v);
+        }
+    }
+    b->history = 0;
+    b->nhkid = 0;
+    b->nhprox = 0;
+    b->nhauth = 0;
+}
+
+/*
+* Function: pkg_context
+*
+* Description: onepkg's context: a cell of the space osid that is not its
+*              default context's begins, and its objects are wanted or not.
+*              Reading a section, the history's context of the space just read
+*              is wanted - its objects go to the history's tables (pkg_history)
+*              -, and no other: a version's page is read when it is asked for.
+*              Reading one version (one_doc_open_version), the cell asked for
+*              is wanted, as the one space of the document, and no other.
+*              ONE_CTX_READ or ONE_CTX_SKIP; 0 if memory ran out.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       user       void *       -               IN/OUT
+*       osid       one_xguid *  const           IN
+*       ctx        one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pkg_context(void *user, const one_xguid *osid, const one_xguid *ctx)
+{
+    builder *b = (builder *) user;
+    BLK_IN(b, builder);
+    bspace sp;
+    size_t at;
+    int want = ONE_CTX_SKIP;
+    history_end(b);
+    if (b->only) {
+        b->mute = 1;
+        if (osid->n == b->want_osid.n && mem_eq(osid->guid, b->want_osid.guid, sizeof osid->guid) &&
+            ctx->n == b->want_ctx.n && mem_eq(ctx->guid, b->want_ctx.guid, sizeof ctx->guid)) {
+            at = new_space(b);
+            if (at != (size_t) -1) {
+                arr_get(&sp, sizeof sp, &b->spaces, at);
+                mem_move(sp.osid.guid, osid->guid, sizeof sp.osid.guid);
+                sp.osid.n = osid->n;
+                sp.has_osid = 1;
+                arr_put(&b->spaces, at, &sp, sizeof sp);
+                b->space = (uint32_t) b->nspace;
+                b->mute = 0;
+                want = ONE_CTX_READ;
+            }
+        }
+    } else if (b->space && ctx->n == 1u && mem_eq(ctx->guid, HISTORY_CTX_, sizeof ctx->guid)) {
+        arr_get(&sp, sizeof sp, &b->spaces, b->space - 1u);
+        if (sp.has_osid && sp.osid.n == osid->n && mem_eq(sp.osid.guid, osid->guid, sizeof osid->guid)) {
+            b->history = b->space;
+            want = ONE_CTX_READ;
+        }
+    }
+    return b->oom ? 0 : want;
+}
+
+/*
 * Function: pkg_space
 *
 * Description: onepkg's "an object space begins": a new entry in the table of
 *              spaces, whose number the objects that follow carry - so that a
 *              later revision's declaration replaces an earlier one only within
-*              the space (claim_slot).
+*              the space (claim_slot). A history that was being read is whole
+*              now (history_end). Where one version is read as a document of
+*              its own (one_doc_open_version), a space's own objects are not
+*              that version's: no entry is made, and they are passed over.
 *
 * Parameters:
 *
@@ -2472,6 +2902,7 @@ static int build_cb(const onestore *s, const one_filenode *node, void *user)
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-06  Bruli       Claude       The space keeps its identity
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       Ends the history being read; one version read: no space of its own
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2481,16 +2912,27 @@ static int pkg_space(void *user, const one_xguid *osid)
     builder *b = (builder *) user;
     BLK_IN(b, builder);
     bspace sp;
-    size_t at = new_space(b);
-    if (at != (size_t) -1) {
-        arr_get(&sp, sizeof sp, &b->spaces, at);
-        mem_move(sp.osid.guid, osid->guid, sizeof sp.osid.guid);
-        sp.osid.n = osid->n;
-        sp.has_osid = 1;
-        arr_put(&b->spaces, at, &sp, sizeof sp);
-        b->space = (uint32_t) b->nspace;
+    size_t at;
+    int ok = 1;
+    /* the history that was being read is whole now */
+    history_end(b);
+    if (b->only) {
+        /* one version is read: a space's own objects are not that
+         * version's, whichever space it is (pkg_context) */
+        b->mute = 1;
+    } else {
+        at = new_space(b);
+        ok = at != (size_t) -1;
+        if (ok) {
+            arr_get(&sp, sizeof sp, &b->spaces, at);
+            mem_move(sp.osid.guid, osid->guid, sizeof sp.osid.guid);
+            sp.osid.n = osid->n;
+            sp.has_osid = 1;
+            arr_put(&b->spaces, at, &sp, sizeof sp);
+            b->space = (uint32_t) b->nspace;
+        }
     }
-    return at != (size_t) -1;
+    return ok && !b->oom;
 }
 
 /*
@@ -2502,8 +2944,11 @@ static int pkg_space(void *user, const one_xguid *osid)
 *              object spaces it references. A file data object's bytes are
 *              registered under its FileDataObject_GUID, as raw bytes: that is
 *              the GUID the capture sets as the object's picture, so the
-*              picture is found the way it is for a desktop file. Returns 0
-*              only when memory ran out.
+*              picture is found the way it is for a desktop file. An object of
+*              a page's history context goes to the history's tables instead
+*              (pkg_history), and one of a cell that is not read (one version
+*              is read as a document) is passed over. Returns 0 only when
+*              memory ran out.
 *
 * Parameters:
 *
@@ -2523,6 +2968,7 @@ static int pkg_space(void *user, const one_xguid *osid)
 *   2026-12-08  Bruli       Claude       Marked as declared in a package (ONE_DECL_PKG)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       A history's objects to its own tables; another cell's passed over
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2540,6 +2986,10 @@ static int pkg_object(void *user, const one_pkg_object *po)
     capctx cx;
     struct dsc64$descriptor img;
     size_t k, at, nrefs = arr_count(&po->refs), nspaces = arr_count(&po->spaces);
+    /* not this document's (one version is read, and this is another cell's),
+     * or a history's, which has tables of its own */
+    if (b->mute) return 1;
+    if (b->history) return pkg_history(b, po);
     mem_move(key.guid, po->key.guid, sizeof key.guid);
     key.n = po->key.n;
     at = claim_slot(b, &key);
@@ -2708,8 +3158,14 @@ static one_node *new_node(builder *b, bobj *o)
     n->pos = o->pos;
     n->text = o->text;
     n->jcid = o->jcid;
-    mem_move(n->oid_guid, o->key.guid, sizeof n->oid_guid);
-    n->oid_n = o->key.n;
+    /* its identity, which the editing page names it by in a change - none
+     * for a node of a version read as a document of its own: a version's
+     * page has the identities of the page it is a version of, and a change
+     * that named one would change that page */
+    if (!b->only) {
+        mem_move(n->oid_guid, o->key.guid, sizeof n->oid_guid);
+        n->oid_n = o->key.n;
+    }
     /* writer bookkeeping: where this object was declared and where its
      * editable values live in the source image, so one_doc_save can redeclare
      * it with those values replaced */
@@ -3076,6 +3532,8 @@ static int kid_obj(builder *b, const bobj *o, size_t k, bobj *out)
 *   2026-12-22  Bruli       Claude       A text's and a picture's alignment
 *   2026-12-22  Bruli       Claude       The note tags of a text, a picture and a table
 *   2026-12-22  Bruli       Claude       How many levels an element stands below its parent
+*   2026-12-22  Bruli       Claude       Carries a text's room around its lines to the node
+*   2026-12-22  Bruli       Claude       A version's nodes carry no identity (one_doc_open_version)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3094,6 +3552,10 @@ static void look_node(builder *b, const bobj *o, one_node *n)
      * references is an index among the kids */
     int aligned = (size_t) o->nref_seen == o->nkids;
     n->align = o->align;
+    n->para_space_has = o->gap_has;
+    n->para_space_before = o->gap_before;
+    n->para_space_after = o->gap_after;
+    n->para_space_line = o->gap_line;
     n->step = o->step ? o->step : 1u;
     n->style = ONE_STYLE_P;
     n->pstyle.colour = ONE_FMT_COLOUR_NONE;
@@ -3347,10 +3809,13 @@ static one_node *build_node(builder *b, const eguid *key, const struct dsc$descr
 *              PageLevel of the page metadata in its space, 1 if it gives none,
 *              at most 3 - goes to doc's levels (max of them allocated; the
 *              levels are numbers kept with the document, hence the document
-*              and not a byte array is passed). The number of pages; 0 if the
-*              file has no section node with series that name a space that was
-*              read (the caller then lists every page object, in the order of
-*              the table, as this reader did before).
+*              and not a byte array is passed) -, and the series that names it,
+*              with how many pages that series names, to doc's series; the
+*              section node and its object space are kept with the document too
+*              (one_doc_page_series). The number of pages; 0 if the file has no
+*              section node with series that name a space that was read (the
+*              caller then lists every page object, in the order of the table,
+*              as this reader did before).
 *
 * Parameters:
 *
@@ -3367,6 +3832,9 @@ static one_node *build_node(builder *b, const eguid *key, const struct dsc$descr
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (only the pages the section lists)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       Each page's series and the section node kept (a page taken out of a section)
+*   2026-12-22  Bruli       Claude       Whether a series keeps what a change of level writes (bseries.kept)
+*   2026-12-22  Bruli       Claude       How many object spaces the section node references kept
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3380,6 +3848,7 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
     struct dsc$descriptor_a page_of, level_of, taken;
     bobj o, section, ser;
     bspace space;
+    bseries listed;
     eguid kid, want;
     int found;
     arr_view(&page_of, (void *) 0, sizeof(size_t), 0);
@@ -3393,6 +3862,9 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
     }
     if (sec == (size_t) -1 || !b->nspace) return 0;
     arr_get(&section, sizeof section, &b->objs, sec);
+    doc->section = section.key;
+    doc->section_space = (uint32_t) section.space;
+    doc->section_cells = (uint32_t) section.nspaces;
     /* per space: its page object and its page's level (spaces are 1-based) */
     if (!$VMS_STATUS_SUCCESS(arr_get1(&page_of, sizeof(size_t), b->nspace + 1, b->zone)) ||
         !$VMS_STATUS_SUCCESS(arr_get1(&level_of, 1, b->nspace + 1, b->zone)) ||
@@ -3432,6 +3904,15 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
              * page taken already is passed over */
             i = found ? arr_sz(&page_of, sp) : (size_t) -1;
             if (i != (size_t) -1 && !arr_u8(&taken, i)) {
+                /* which series lists it, and with how many others: what
+                 * taking the page out of the section needs to know
+                 * (one_doc_page_series) */
+                mem_move(&listed.key, &kid, sizeof listed.key);
+                listed.pages = (uint32_t) ser.nspaces;
+                /* a series' object references are the copies of its
+                 * pages' metadata (MetaDataObjectsAboveGraphSpace) */
+                listed.kept = ser.has_entity && ser.nkids >= ser.nspaces;
+                arr_put(&doc->series, n, &listed, sizeof listed);
                 arr_set_u8(&taken, i, 1);
                 arr_set_u8(&doc->levels, n, arr_u8(&level_of, sp));
                 arr_set_sz(out, n++, i);
@@ -3447,7 +3928,7 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
 /* ---- the public call ---------------------------------------------------- */
 
 /*
-* Function: one_doc_open
+* Function: doc_open
 *
 * Description: Parses the section image file into a page tree in zone
 *              (onemodel.h). The image is borrowed and must outlive the
@@ -3462,6 +3943,8 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       zone       unsigned int        -               IN
 *       file       dsc64$descriptor *  const           IN
+*       osid       one_xguid *         const           IN
+*       ctx        one_xguid *         const           IN
 *       why        dsc$descriptor **   const           OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
@@ -3477,11 +3960,13 @@ static size_t section_pages(builder *b, const struct dsc$descriptor_a *out, one_
 *   2026-12-12  Bruli       Claude       A cobalt answer read as the packaging is (one_pkg_read_cobalt)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-22  Bruli       Claude       Keeps the note tags' definitions
+*   2026-12-22  Bruli       Claude       Each page's series kept with the document (a page taken out of a section)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, const struct dsc$descriptor **why)
+static one_doc *doc_open(unsigned int zone, const struct dsc64$descriptor *file, const one_xguid *osid,
+                         const one_xguid *ctx, const struct dsc$descriptor **why)
 {
     DSC64_IN_OPT(file);
     builder b;
@@ -3502,6 +3987,20 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     arr_view(&b.fd, (void *) 0, sizeof(filedata), 0);
     arr_view(&b.revs, (void *) 0, sizeof(brev), 0);
     arr_view(&b.spaces, (void *) 0, sizeof(bspace), 0);
+    arr_view(&b.hkids, (void *) 0, sizeof(eguid), 0);
+    arr_view(&b.hprox, (void *) 0, sizeof(hproxy), 0);
+    arr_view(&b.hauth, (void *) 0, sizeof(hauthor), 0);
+    arr_view(&b.vers, (void *) 0, sizeof(bversion), 0);
+    arr_view(&b.names, (void *) 0, 1, 0);
+    if (osid && ctx) {
+        /* one version of a page: the cell of that context in that space */
+        b.only = 1;
+        b.mute = 1;
+        mem_move(b.want_osid.guid, osid->guid, sizeof b.want_osid.guid);
+        b.want_osid.n = osid->n;
+        mem_move(b.want_ctx.guid, ctx->guid, sizeof b.want_ctx.guid);
+        b.want_ctx.n = ctx->n;
+    }
     arr_view(&seen, (void *) 0, 1, 0);
     arr_view(&which, (void *) 0, sizeof(size_t), 0);
     if (!file) { ONE_WHY(why, "no image"); return (one_doc *) 0; }
@@ -3512,6 +4011,10 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
      * envelope, and is that form for everything after its reading. */
     cobalt = one_cobalt_is(file);
     packaged = cobalt || one_pkg_is(file);
+    if (b.only && !packaged) {
+        ONE_WHY(why, "a version of a page is read from the server packaging or a cobalt answer only");
+        return (one_doc *) 0;
+    }
     if (packaged) onestore_view(&s, file);
     else if (!onestore_open(&s, file, why)) return (one_doc *) 0;
     b.s = &s;
@@ -3523,9 +4026,11 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     }
 
     if (packaged) {
-        static const one_pkg_sink sink = { pkg_space, pkg_object };
+        static const one_pkg_sink sink = { pkg_space, pkg_object, pkg_context };
         int read = cobalt ? one_pkg_read_cobalt(zone, file, &sink, &b, &b.info.pkg, why)
                           : one_pkg_read(zone, file, &sink, &b, &b.info.pkg, why);
+        /* the last history is whole when the read ends */
+        history_end(&b);
         b.info.packaged = 1;
         b.info.cobalt = cobalt;
         b.space = 0;
@@ -3554,7 +4059,13 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     arr_view(&doc->pages, (void *) 0, sizeof(one_node *), 0);
     arr_view(&doc->metas, (void *) 0, sizeof(bmeta), 0);
     arr_view(&doc->levels, (void *) 0, 1, 0);
+    arr_view(&doc->series, (void *) 0, sizeof(bseries), 0);
     arr_view(&doc->tags, (void *) 0, sizeof(one_note_tag), 0);
+    /* the pages' versions and their authors' names are the document's from
+     * here on: the builder's tables, handed over */
+    doc->vers = b.vers;
+    doc->nver = b.nver;
+    doc->names = b.names;
     /* borrowed; must outlive the document, as the image/ink views and the
      * writer both read it. A view of the same memory, so the caller's
      * descriptor itself need not live on. */
@@ -3625,6 +4136,7 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     }
     if (np && (!$VMS_STATUS_SUCCESS(arr_get1(&doc->pages, sizeof(one_node *), np, zone)) ||
                !$VMS_STATUS_SUCCESS(arr_get1(&doc->levels, 1, np, zone)) ||
+               !$VMS_STATUS_SUCCESS(arr_get1(&doc->series, sizeof(bseries), np, zone)) ||
                !$VMS_STATUS_SUCCESS(arr_get1(&which, sizeof(size_t), np, zone)))) {
         ONE_WHY(why, "out of memory");
         return (one_doc *) 0;
@@ -3635,13 +4147,18 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
          * order of the table */
         size_t nw = 0, k;
         one_node *pg;
+        bseries listed;
         if (np) nw = section_pages(&b, &which, doc);
         if (b.oom) { ONE_WHY(why, "out of memory"); return (one_doc *) 0; }
         if (!nw) {
+            /* no series is known for any of them: pages 0 */
+            mem_fill(&listed, 0, sizeof listed);
+            doc->section_space = 0;
             for (i = 0; i < b.nobj; i++) {
                 arr_get(&o, sizeof o, &b.objs, i);
                 if (o.jcid == JCID_PAGE) {
                     arr_set_u8(&doc->levels, nw, 1);
+                    arr_put(&doc->series, nw, &listed, sizeof listed);
                     arr_set_sz(&which, nw++, i);
                 }
             }
@@ -3654,6 +4171,10 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
             arr_get(&o, sizeof o, &b.objs, arr_sz(&which, k));
             pg = build_node(&b, &o.key, &seen, 0);
             if (pg) {
+                /* a page that could not be built is passed over: what is
+                 * kept per page moves up with the pages */
+                arr_get(&listed, sizeof listed, &doc->series, k);
+                arr_put(&doc->series, doc->npage, &listed, sizeof listed);
                 arr_set_u8(&doc->levels, doc->npage, arr_u8(&doc->levels, k));
                 arr_set_ptr(&doc->pages, doc->npage++, pg);
             }
@@ -3682,7 +4203,238 @@ one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, co
     arr_free1(&b.fd, zone);
     arr_free1(&b.gid, zone);
     arr_free1(&b.revs, zone);
+    arr_free1(&b.hkids, zone);
+    arr_free1(&b.hprox, zone);
+    arr_free1(&b.hauth, zone);
     return doc;
+}
+
+/*
+* Function: one_doc_open
+*
+* Description: Parses the section image file into a page tree in zone
+*              (onemodel.h): doc_open, for the section as it is shown. The
+*              document, or NULL with a short reason in *why (why may be NULL).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       Its work is doc_open's, which also reads one version of a page
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+one_doc *one_doc_open(unsigned int zone, const struct dsc64$descriptor *file, const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    return doc_open(zone, file, (const one_xguid *) 0, (const one_xguid *) 0, why);
+}
+
+/*
+* Function: one_doc_open_version
+*
+* Description: Parses one version of a page out of the section image file into
+*              a document of its own: the cell of the context ctx in the object
+*              space osid (one_doc_version gives both), read as the document's
+*              one space - a version's page has the identities of the page it
+*              is a version of, so the two cannot be in one document. Its one
+*              page is the version's (none, where the file has no such cell).
+*              The image is borrowed as for one_doc_open. The document, or NULL
+*              with a short reason in *why (why may be NULL) - for a section in
+*              the revision store form too, whose versions this reader does not
+*              follow.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       osid       one_xguid *         const           IN
+*       ctx        one_xguid *         const           IN
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+one_doc *one_doc_open_version(unsigned int zone, const struct dsc64$descriptor *file, const one_xguid *osid,
+                              const one_xguid *ctx, const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    one_doc *doc = (one_doc *) 0;
+    if (osid && ctx) doc = doc_open(zone, file, osid, ctx, why);
+    else ONE_WHY(why, "no version named");
+    return doc;
+}
+
+/*
+* Function: one_doc_version_count
+*
+* Description: How many versions the history of page i of the section lists; 0
+*              for a page that is not there or has none.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*       i          size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+size_t one_doc_version_count(const one_doc *doc, size_t i)
+{
+    const one_node *pg = one_doc_page(doc, i);
+    bversion v;
+    size_t k, n = 0;
+    for (k = 0; pg && pg->src_space && k < doc->nver; k++) {
+        arr_get(&v, sizeof v, &doc->vers, k);
+        if (v.space == pg->src_space) n++;
+    }
+    return n;
+}
+
+/*
+* Function: one_doc_version
+*
+* Description: Version k of page i, in the history's order - 0 the newest: when
+*              it was made (a FILETIME) into *when, who made it into *who (a
+*              view of the name, UTF-8, which lives as long as the document;
+*              empty where the history does not say), and where its page is -
+*              the page's object space into *space, the version's context into
+*              *ctx (one_doc_open_version reads it). 1, or 0 - with nothing set
+*              - where there is no such version.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       doc        one_doc *           const           IN
+*       i          size_t              -               IN
+*       k          size_t              -               IN
+*       when       uint64_t *          -               OUT
+*       who        dsc64$descriptor *  -               OUT
+*       space      one_xguid *         -               OUT
+*       ctx        one_xguid *         -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_version(const one_doc *doc, size_t i, size_t k, uint64_t *when, struct dsc64$descriptor *who,
+                    one_xguid *space, one_xguid *ctx)
+{
+    const one_node *pg = one_doc_page(doc, i);
+    struct dsc64$descriptor all;
+    bversion v;
+    bspace bs;
+    size_t j, seen = 0;
+    int found = 0;
+    for (j = 0; !found && pg && pg->src_space && pg->src_space <= arr_count(&doc->spaces) && j < doc->nver; j++) {
+        arr_get(&v, sizeof v, &doc->vers, j);
+        if (v.space == pg->src_space) found = seen++ == k;
+    }
+    if (found) {
+        arr_get(&bs, sizeof bs, &doc->spaces, pg->src_space - 1u);
+        found = bs.has_osid;
+    }
+    if (found) {
+        *when = v.when;
+        arr_bytes(&all, &doc->names);
+        dsc64_part(who, &all, v.who_at, v.who_len);
+        mem_move(space->guid, bs.osid.guid, sizeof space->guid);
+        space->n = bs.osid.n;
+        mem_move(ctx->guid, v.ctx.guid, sizeof ctx->guid);
+        ctx->n = v.ctx.n;
+    }
+    return found;
+}
+
+/*
+* Function: one_doc_version_ids
+*
+* Description: What lists version k of page i of doc (onemodel.h): the page's
+*              object space, the history's context, the history's root and the
+*              version's proxy, found as one_doc_version finds the version. 1,
+*              or 0 with nothing set where there is no such version.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       doc        one_doc *    const           IN
+*       i          size_t       -               IN
+*       k          size_t       -               IN
+*       space      one_xguid *  -               OUT
+*       hctx       one_xguid *  -               OUT
+*       root       one_xguid *  -               OUT
+*       proxy      one_xguid *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a version of a page deleted)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_version_ids(const one_doc *doc, size_t i, size_t k, one_xguid *space, one_xguid *hctx, one_xguid *root,
+                        one_xguid *proxy)
+{
+    const one_node *pg = one_doc_page(doc, i);
+    bversion v;
+    bspace bs;
+    size_t j, seen = 0;
+    int found = 0;
+    for (j = 0; !found && pg && pg->src_space && pg->src_space <= arr_count(&doc->spaces) && j < doc->nver; j++) {
+        arr_get(&v, sizeof v, &doc->vers, j);
+        if (v.space == pg->src_space) found = seen++ == k;
+    }
+    if (found) {
+        arr_get(&bs, sizeof bs, &doc->spaces, pg->src_space - 1u);
+        found = bs.has_osid;
+    }
+    if (found) {
+        mem_move(space->guid, bs.osid.guid, sizeof space->guid);
+        space->n = bs.osid.n;
+        mem_move(hctx->guid, HISTORY_CTX_, sizeof hctx->guid);
+        hctx->n = 1u;
+        mem_move(root->guid, v.root.guid, sizeof root->guid);
+        root->n = v.root.n;
+        mem_move(proxy->guid, v.proxy.guid, sizeof proxy->guid);
+        proxy->n = v.proxy.n;
+    }
+    return found;
 }
 
 /*
@@ -3785,6 +4537,229 @@ int one_doc_page_ids(const one_doc *doc, size_t i, one_xguid *space, one_xguid *
         node->n = pg->oid_n;
     }
     return have;
+}
+
+/*
+* Function: one_doc_page_series
+*
+* Description: Where page i of a section read from the server packaging or a
+*              cobalt answer is listed: the section node, into *section, the
+*              object space it lives in, as the reader named it, into *space,
+*              and the page series among the section node's children that names
+*              the page, into *series. The number of pages that series names -
+*              1 where the page is alone in it, so that taking the series away
+*              takes this page out of the section and no other
+*              (one_pkg_remove); more where it shares the series with the pages
+*              that were made its subpages, or is such a subpage. 0 - with
+*              nothing set - for a page that is not there, a section in the
+*              revision store form, a file without the section's own objects,
+*              or a space whose identity the reader did not name.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       doc        one_doc *    const           IN
+*       i          size_t       -               IN
+*       space      one_xguid *  -               OUT
+*       section    one_xguid *  -               OUT
+*       series     one_xguid *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page taken out of a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+uint32_t one_doc_page_series(const one_doc *doc, size_t i, one_xguid *space, one_xguid *section, one_xguid *series)
+{
+    bseries listed;
+    bspace bs;
+    uint32_t pages = 0;
+    if (one_doc_page(doc, i) && doc->info.packaged && doc->section_space &&
+        doc->section_space <= arr_count(&doc->spaces)) {
+        arr_get(&listed, sizeof listed, &doc->series, i);
+        arr_get(&bs, sizeof bs, &doc->spaces, doc->section_space - 1u);
+        if (bs.has_osid) pages = listed.pages;
+    }
+    if (pages) {
+        mem_move(space->guid, bs.osid.guid, sizeof space->guid);
+        space->n = bs.osid.n;
+        mem_move(section->guid, doc->section.guid, sizeof section->guid);
+        section->n = doc->section.n;
+        mem_move(series->guid, listed.key.guid, sizeof series->guid);
+        series->n = listed.key.n;
+    }
+    return pages;
+}
+
+/*
+* Function: one_doc_section_lists
+*
+* Description: Whether the list of page series the section node of doc keeps
+*              can be written anew by the writer - what takes a page out of the
+*              section, and what makes a page a subpage or a page again,
+*              changes (onepkg.c, w_set_children): 1 for a section read from
+*              the server packaging or a cobalt answer whose section node was
+*              found and references no object space itself; 0 for any other,
+*              and without a document.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_section_lists(const one_doc *doc)
+{
+    return doc && doc->info.packaged && doc->section_space && !doc->section_cells;
+}
+
+/*
+* Function: one_doc_page_may_leave
+*
+* Description: Whether page i of the section may be taken out of it, as the
+*              writer does it - what the page list's menu offers as Delete: a
+*              section of more than one page whose section node the writer
+*              writes anew (one_doc_section_lists), and a page that is alone in
+*              its page series (the series goes: one_pkg_remove on the section
+*              node), a subpage after which no page is left two levels below
+*              the page before it, or a page with subpages that is not the
+*              section's first - its subpages become those of the page before
+*              it (onepkg.h, one_pkg_page_out; for these two the series that is
+*              written anew must keep what the writer writes, bseries.kept). No
+*              other page's level changes when a page goes. 0 for a page that
+*              is not there and one no series is known for.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*       i          size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page out of a series of several)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_page_may_leave(const one_doc *doc, size_t i)
+{
+    one_xguid space, section, series;
+    bseries mine, prev, next;
+    unsigned level = one_doc_page_level(doc, i);
+    uint32_t named = one_doc_page_series(doc, i, &space, &section, &series);
+    int heads, last, may = 0;
+    if (named && doc->npage > 1u && one_doc_section_lists(doc)) {
+        /* the series of the page, of the page before it and of the one
+         * after it, as one_doc_page_may_level takes them */
+        arr_get(&mine, sizeof mine, &doc->series, i);
+        mem_fill(&prev, 0, sizeof prev);
+        mem_fill(&next, 0, sizeof next);
+        if (i > 0u) arr_get(&prev, sizeof prev, &doc->series, i - 1u);
+        if (i + 1u < doc->npage) arr_get(&next, sizeof next, &doc->series, i + 1u);
+        heads = !prev.pages || prev.key.n != mine.key.n || !mem_eq(prev.key.guid, mine.key.guid, sizeof mine.key.guid);
+        last = !next.pages || next.key.n != mine.key.n || !mem_eq(next.key.guid, mine.key.guid, sizeof mine.key.guid);
+        if (named == 1u) {
+            may = 1;
+        } else if (!mine.kept) {
+            may = 0;
+        } else if (!heads) {
+            /* a subpage: what follows it in the series stands behind the
+             * page before it then */
+            may = level > 1u && (last || one_doc_page_level(doc, i + 1u) <= one_doc_page_level(doc, i - 1u) + 1u);
+        } else {
+            /* a page with subpages: the series before it takes them */
+            may = level == 1u && i > 0u && prev.kept && !last && one_doc_page_level(doc, i + 1u) == 2u;
+        }
+    }
+    return may;
+}
+
+/*
+* Function: one_doc_page_may_level
+*
+* Description: Whether page i of the section may be made a level deeper (deeper
+*              not 0) or a level less deep, as the writer does it (onepkg.h,
+*              one_pkg_page_level) - what the page list's menu offers. A page
+*              heads its page series, a subpage follows in it; a page becomes a
+*              subpage if it is not the section's first, a subpage of level 2
+*              goes to level 3 below another subpage, and comes back a page of
+*              its own if the page after it is not its subpage of level 3; one
+*              of level 3 goes back to 2. So no page is left more than one
+*              level below the page before it. 0 for a page that is not there,
+*              one no series is known for (a section in the revision store
+*              form, a file without the section's own objects), one that does
+*              not stand in its series where its level says, and one whose
+*              series - or, for a page that would become a subpage, the series
+*              before it - does not keep what the writer writes anew
+*              (bseries.kept). And between the levels 1 and 2, where the list
+*              of the section node changes, 0 in a section whose node itself
+*              references an object space: the writer does not write such a
+*              node anew.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*       i          size_t     -               IN
+*       deeper     int        -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_doc_page_may_level(const one_doc *doc, size_t i, int deeper)
+{
+    one_xguid space, section, series;
+    bseries mine, prev, next;
+    unsigned level = one_doc_page_level(doc, i);
+    int heads, last, may = 0;
+    if (one_doc_page_series(doc, i, &space, &section, &series)) {
+        /* the series of the page, of the page before it and of the one
+         * after it (a page that is not there: no series, which is none
+         * of the page's own) */
+        arr_get(&mine, sizeof mine, &doc->series, i);
+        mem_fill(&prev, 0, sizeof prev);
+        mem_fill(&next, 0, sizeof next);
+        if (i > 0u) arr_get(&prev, sizeof prev, &doc->series, i - 1u);
+        if (i + 1u < doc->npage) arr_get(&next, sizeof next, &doc->series, i + 1u);
+        /* the head of its series: the first page the series names - the
+         * section's first, or one after a page of another series */
+        heads = !prev.pages || prev.key.n != mine.key.n || !mem_eq(prev.key.guid, mine.key.guid, sizeof mine.key.guid);
+        last = !next.pages || next.key.n != mine.key.n || !mem_eq(next.key.guid, mine.key.guid, sizeof mine.key.guid);
+        /* between the levels 1 and 2 the section node's list changes:
+         * not where that node is one the writer does not write anew */
+        if (!mine.kept) may = 0;
+        else if (deeper && level == 1u) may = heads && i > 0u && prev.kept && one_doc_section_lists(doc);
+        else if (deeper && level == 2u) may = !heads && one_doc_page_level(doc, i - 1u) >= 2u;
+        else if (!deeper && level == 2u)
+            may = !heads && (last || one_doc_page_level(doc, i + 1u) < 3u) && one_doc_section_lists(doc);
+        else if (!deeper && level == 3u) may = !heads;
+    }
+    return may;
 }
 
 /*

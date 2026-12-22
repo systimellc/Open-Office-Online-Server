@@ -56,6 +56,14 @@
  *            form, no field code;
  *   align    a new outline at 2, 40 half-inches: a paragraph at the left, one
  *            centred, one at the right, the second a heading;
+ *   unpage   the page taken out of the section: the page series that names
+ *            it - the model says which, and that it names this page alone
+ *            (one_doc_page_series) - off the section node;
+ *   space    a new outline at 2, 45 half-inches: a paragraph without room
+ *            around its lines, one with all three lengths (0.416667
+ *            half-inches before and after, a line of the next float above
+ *            it - told apart only by their last bit), one with the space
+ *            after it alone;
  *   tags     a new outline at 2, 50 half-inches with note tags: a To Do, one
  *            done with a star beside it, a marked paragraph (a tag with a
  *            colour and no drawing), a table with a tag whose cell has one;
@@ -88,6 +96,9 @@
  * not, a stroke of 2001 points, and a container that is not on the page;
  * and that the longest path one is let through fits its object; for
  * align, a kept paragraph with an alignment and an alignment that is none;
+ * for unpage, what is no child of the section node (the page node itself);
+ * for space, a length that is none (a negative one), a kept paragraph with
+ * room and a length the spec does not say it gives;
  * for tags, a definition with no label, one of a shape that is none, one on
  * no paragraph, one twice on a paragraph, ten on one, a tag on a kept
  * paragraph; for tags-rewrite, a definition the page has not; for arrange,
@@ -141,6 +152,9 @@ static int fails;
 #define LATER   (CREATED + 36000000000ull)
 
 static one_xguid g_space, g_page;
+
+/* a random source that has nothing to give */
+static int dead_rnd(struct dsc$descriptor *out) { (void) out; return 0; }
 
 /* who makes the change (--author, UTF-16LE: OneNote shows it beside the
  * paragraphs the change writes) */
@@ -486,11 +500,14 @@ static int ends_are(const one_node *n, uint32_t a, uint32_t b, uint32_t c, uint3
 
 int main(int argc, char **argv)
 {
-    const char *inpath = NULL, *outpath = NULL, *op = "rich", *author = "Test Author";
-    uint8_t *ans = NULL;
-    size_t alen = 0, i;
+    const char *inpath = NULL, *outpath = NULL, *op = "rich", *author = "Test Author", *frompath = NULL;
+    const char *ztitle = "";
+    uint8_t *ans = NULL, *from = NULL;
+    size_t alen = 0, flen = 0, i;
+    unsigned long verno = 0;
+    int keep = 0, back = 0;
     unsigned long pageno = 1;
-    struct dsc64$descriptor answer, req, again, none, tv;
+    struct dsc64$descriptor answer, source, req, again, none, tv;
     const struct dsc$descriptor *why = NULL;
     unsigned int st, zone = 0;
     struct dsc$descriptor zn;
@@ -506,6 +523,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--page") && a + 1 < argc) pageno = strtoul(argv[++a], NULL, 10);
         else if (!strcmp(argv[a], "--op") && a + 1 < argc) op = argv[++a];
         else if (!strcmp(argv[a], "--author") && a + 1 < argc) author = argv[++a];
+        else if (!strcmp(argv[a], "--from") && a + 1 < argc) frompath = argv[++a];
+        else if (!strcmp(argv[a], "--title") && a + 1 < argc) ztitle = argv[++a];
+        else if (!strcmp(argv[a], "--keep")) keep = 1;
+        else if (!strcmp(argv[a], "--version") && a + 1 < argc) verno = strtoul(argv[++a], NULL, 10);
+        else if (!strcmp(argv[a], "--back")) back = 1;
     }
     /* the name, ASCII, as the writer takes it: UTF-16LE, no null */
     for (g_author_len = 0; author[g_author_len / 2] && g_author_len + 2 <= sizeof g_author; g_author_len += 2) {
@@ -522,9 +544,24 @@ int main(int argc, char **argv)
     fclose(f);
     if (!ans || alen != (size_t) len) { printf("  FAIL cannot read %s\n", inpath); return 1; }
     dsc64_view(&answer, ans, alen);
+    /* --from: the section a page is copied from (--op copy), packaged or as
+     * a cobalt answer - the page asked for is then a page of that section;
+     * without it the page is copied within the section itself */
+    dsc64_view(&source, ans, alen);
+    if (frompath) {
+        if (!(f = fopen(frompath, "rb"))) { printf("  FAIL cannot open %s (--from)\n", frompath); return 1; }
+        fseek(f, 0, SEEK_END);
+        len = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (len > 0) from = (uint8_t *) malloc((size_t) len);
+        if (from) flen = fread(from, 1, (size_t) len, f);
+        fclose(f);
+        if (!from || flen != (size_t) len) { printf("  FAIL cannot read %s\n", frompath); return 1; }
+        dsc64_view(&source, from, flen);
+    }
     dsc_view(&zn, "CHANGE", 6);
     lib$create_vm_zone(&zone, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &zn, NULL, NULL);
-    doc = one_doc_open(zone, &answer, &why);
+    doc = one_doc_open(zone, &source, &why);
     CHECK(doc && pageno >= 1 && one_doc_page_ids(doc, pageno - 1, &g_space, &g_page),
           "the model gives the page's object space and page node (one_doc_page_ids)");
     if (!doc || pageno < 1 || !one_doc_page_ids(doc, pageno - 1, &g_space, &g_page)) return 1;
@@ -895,6 +932,47 @@ int main(int argc, char **argv)
                                      CREATED, NULL, k == 0u ? &req : &again, &why);
         }
         CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "a new outline of three alignments: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "space")) {
+        uint32_t plain, k;
+        one_para *p;
+        /* what must be refused, each on a spec of its own: a length that is
+         * none (-1.0f: its sign bit makes its bits larger than any
+         * length's); room for a content kept, which keeps its own; a bit of
+         * has_space that names no length */
+        for (k = 0; k < 3u; k++) {
+            spec_reset();
+            plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+            p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+            if (k == 1u) p->keep = 1;
+            else run(p, "Askew", plain);
+            p->has_space = k == 2u ? 1u << ONE_SPACE_COUNT : 1u << ONE_SPACE_AFTER;
+            p->space_after = k == 0u ? 0xBF800000u : 0x3ED55555u;
+            refused(&answer, k == 0u ? "room around a paragraph that is no length: refused, with a reason"
+                             : k == 1u ? "a kept paragraph with room around it: refused, with a reason"
+                                       : "room of a kind there is not: refused, with a reason");
+        }
+        spec_reset();
+        plain = fmt(0, ONE_FMT_COLOUR_NONE, ONE_FMT_COLOUR_NONE, 0, NULL);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        run(p, "Close", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->has_space = 7u;
+        p->space_before = 0x3ED55555u;
+        p->space_after = 0x3ED55555u;
+        p->space_line = 0x3ED55556u;
+        run(p, "Roomy", plain);
+        p = para(1, ONE_STYLE_P, ONE_LIST_NONE);
+        p->has_space = 1u << ONE_SPACE_AFTER;
+        p->space_after = 0x3E555555u;
+        run(p, "Room after", plain);
+        spec_of(&s);
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0x5851F42D4C957F2Dull;
+            st = one_pkg_put_outline(0, &answer, test_rnd, &g_space, &g_page, NULL, 2.0f, 45.0f, 14.0f, &s, AUTHOR,
+                                     CREATED, NULL, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 200, "a new outline with room around two of its paragraphs: made");
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
     } else if (!strcmp(op, "tags")) {
         uint32_t plain, k, j, todo, star, mark;
@@ -1378,6 +1456,261 @@ int main(int argc, char **argv)
         if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
         rng_state = 0x165667B19E3779F9ull;
         st = one_pkg_arrange(0, &answer, test_rnd, &g_space, &g_page, &kids, ONE_ARRANGE_BACK, &again, &why);
+    } else if (!strcmp(op, "unpage")) {
+        one_xguid sspace, section, series;
+        struct dsc64$descriptor none;
+        uint32_t named, k;
+        dsc64_init(&none);
+        /* the sample's two pages are named by one series, the page a
+         * request added by a series of its own (one_pkg_new_page) */
+        CHECK(one_doc_page_series(doc, 0, &sspace, &section, &series) == 2u &&
+              one_doc_page_series(doc, one_doc_page_count(doc), &sspace, &section, &series) == 0u,
+              "the model says that the first page shares its series with another, and nothing of a page that is none");
+        named = one_doc_page_series(doc, pageno - 1, &sspace, &section, &series);
+        CHECK(named == 1u, "the model says where the page is listed: its series names it alone (one_doc_page_series)");
+        if (named != 1u) { free(ans); return 1; }
+        CHECK(memcmp(&sspace, &g_space, sizeof sspace) != 0,
+              "the section node lives in a space of its own, not in the page's");
+        /* the page node is no child of the section node: nothing made */
+        why = NULL;
+        st = one_pkg_remove(0, &answer, test_rnd, &sspace, &section, &g_page, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "what the section node does not list: refused as gone, with a reason");
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0x27D4EB2F165667C5ull;
+            st = one_pkg_remove(0, &answer, test_rnd, &sspace, &section, &series, k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "the page's series off the section node: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "list")) {
+        /* the section's pages as the model has them, a line each - its
+         * level, the series that lists it and how many pages that names -
+         * for the checks that read a section back (one_level_check.py);
+         * no request */
+        size_t k, np = one_doc_page_count(doc);
+        for (k = 0; k < np; k++) {
+            one_xguid sspace, section, series;
+            uint32_t named = one_doc_page_series(doc, k, &sspace, &section, &series);
+            size_t b;
+            printf("  page %zu level %u series ", k + 1, one_doc_page_level(doc, k));
+            for (b = 0; named && b < sizeof series.guid; b++) printf("%02x", series.guid[b]);
+            printf(".%u of %u\n", named ? series.n : 0u, named);
+        }
+        free(ans);
+        free(from);
+        return 0;
+    } else if (!strcmp(op, "newpage")) {
+        /* a page added at the section's end (one_pkg_new_page), titled
+         * --title: for the checks that need a section of several pages
+         * with their metadata, as a host has them */
+        static uint8_t title[512];
+        size_t tlen, k;
+        for (tlen = 0; ztitle[tlen / 2] && tlen + 2 <= sizeof title; tlen += 2) {
+            title[tlen] = (uint8_t) ztitle[tlen / 2];
+            title[tlen + 1] = 0;
+        }
+        for (k = 0; k < 2u; k++) {
+            /* the seed with the section's size in it: each page is added
+             * to the section the request before left (real GUIDs are
+             * random) */
+            rng_state = 0xBB67AE8584CAA73Bull ^ (uint64_t) alen;
+            st = one_pkg_new_page(0, &answer, test_rnd, T64(title, tlen), T64(g_author, g_author_len), CREATED,
+                                  k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 400, "a page added at the section's end: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "level")) {
+        /* the page a level deeper, or with --back a level less deep
+         * (one_pkg_page_level) */
+        struct dsc64$descriptor none;
+        one_xguid elsewhere;
+        size_t k;
+        dsc64_init(&none);
+        mem_move(&elsewhere, &g_space, sizeof elsewhere);
+        elsewhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_page_level(0, &answer, test_rnd, &elsewhere, !back, CREATED, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "an object space no series of the section names: refused as gone, with a reason");
+        why = NULL;
+        st = one_pkg_page_level(0, &answer, dead_rnd, &g_space, !back, CREATED, &none, &why);
+        CHECK(st != ONE_S_OK && why && !none.dsc64$pq_pointer, "no random bytes: nothing made, with a reason");
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0x3C6EF372FE94F82Bull ^ ((uint64_t) alen << 8) ^ (uint64_t) back;
+            why = NULL;
+            st = one_pkg_page_level(0, &answer, test_rnd, &g_space, !back, CREATED, k == 0u ? &req : &again, &why);
+        }
+        /* a level that cannot change is this test's answer too: the
+         * caller says what it expects (one_level_check.py) */
+        printf("  level status %u%s%.*s\n", st, why && st != ONE_S_OK ? ": " : "",
+               why && st != ONE_S_OK ? why->dsc$w_length : 0, why && st != ONE_S_OK ? why->dsc$a_pointer : "");
+        if (st != ONE_S_OK) {
+            CHECK(!req.dsc64$pq_pointer && !again.dsc64$pq_pointer, "refused: nothing made");
+            free(ans);
+            free(from);
+            printf(fails ? "%d check(s) FAILED\n" : "ALL CHECKS PASSED\n", fails);
+            return fails ? 1 : 0;
+        }
+        CHECK(req.dsc64$q_length > 100, "the page's level changed: made");
+    } else if (!strcmp(op, "pageout")) {
+        /* the page out of a page series it shares with others
+         * (one_pkg_page_out): a subpage, or a page with subpages */
+        struct dsc64$descriptor none;
+        one_xguid elsewhere;
+        size_t k;
+        dsc64_init(&none);
+        mem_move(&elsewhere, &g_space, sizeof elsewhere);
+        elsewhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_page_out(0, &answer, test_rnd, &elsewhere, CREATED, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "an object space no series of the section names: refused as gone, with a reason");
+        why = NULL;
+        st = one_pkg_page_out(0, &answer, dead_rnd, &g_space, CREATED, &none, &why);
+        CHECK(st != ONE_S_OK && why && !none.dsc64$pq_pointer, "no random bytes: nothing made, with a reason");
+        for (k = 0; k < 2u; k++) {
+            rng_state = 0xA54FF53A5F1D36F1ull ^ ((uint64_t) alen << 8);
+            why = NULL;
+            st = one_pkg_page_out(0, &answer, test_rnd, &g_space, CREATED, k == 0u ? &req : &again, &why);
+        }
+        /* a page that cannot go so is this test's answer too: the caller
+         * says what it expects (one_pageout_check.py) */
+        printf("  pageout status %u%s%.*s\n", st, why && st != ONE_S_OK ? ": " : "",
+               why && st != ONE_S_OK ? why->dsc$w_length : 0, why && st != ONE_S_OK ? why->dsc$a_pointer : "");
+        if (st != ONE_S_OK) {
+            CHECK(!req.dsc64$pq_pointer && !again.dsc64$pq_pointer, "refused: nothing made");
+            free(ans);
+            free(from);
+            printf(fails ? "%d check(s) FAILED\n" : "ALL CHECKS PASSED\n", fails);
+            return fails ? 1 : 0;
+        }
+        CHECK(req.dsc64$q_length > 100, "the page out of its series: made");
+    } else if (!strcmp(op, "unversion")) {
+        /* a version of the page taken off the page's history
+         * (one_pkg_remove_version): --version k, 0 the newest, as the model
+         * lists them */
+        one_xguid vspace, hctx, root, proxy, other;
+        struct dsc64$descriptor none;
+        size_t k;
+        dsc64_init(&none);
+        CHECK(one_doc_version_ids(doc, pageno - 1, verno, &vspace, &hctx, &root, &proxy) &&
+              !one_doc_version_ids(doc, pageno - 1, one_doc_version_count(doc, pageno - 1), &vspace, &hctx, &root,
+                                   &other),
+              "the model says what lists the version - the history's context, its root, the version's proxy - and "
+              "nothing of a version that is none (one_doc_version_ids)");
+        if (!one_doc_version_ids(doc, pageno - 1, verno, &vspace, &hctx, &root, &proxy)) { free(ans); return 1; }
+        CHECK(!memcmp(&vspace, &g_space, sizeof vspace) && memcmp(&hctx, &g_space, sizeof hctx) != 0 &&
+              memcmp(&root, &g_page, sizeof root) != 0,
+              "the history is in the page's own object space, in a context of its own, under a root that is not "
+              "the page node");
+        /* what the root does not list, and a context the space has no cell
+         * in: nothing made */
+        mem_move(&other, &proxy, sizeof other);
+        other.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_remove_version(0, &answer, test_rnd, &vspace, &hctx, &root, &other, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "a proxy the history's root does not list: refused as gone, with a reason");
+        mem_move(&other, &hctx, sizeof other);
+        other.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_remove_version(0, &answer, test_rnd, &vspace, &other, &root, &proxy, &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "a context the page's space has no cell in: refused as gone, with a reason");
+        why = NULL;
+        st = one_pkg_remove_version(0, &answer, dead_rnd, &vspace, &hctx, &root, &proxy, &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "no random bytes: refused, with a reason");
+        for (k = 0; k < 2u; k++) {
+            /* the seed with the section's size in it: a second version is
+             * taken off the section the first request left, and the same
+             * random bytes would give that request the GUID - and its new
+             * storage index the identity - of the first (real GUIDs are
+             * random) */
+            rng_state = 0x6A09E667F3BCC908ull ^ (uint64_t) alen;
+            st = one_pkg_remove_version(0, &answer, test_rnd, &vspace, &hctx, &root, &proxy, k == 0u ? &req : &again,
+                                        &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 100, "the version's proxy off the history's root: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
+    } else if (!strcmp(op, "copy")) {
+        /* a page of --from (or of the section itself) added to the section
+         * as a page of its own, its content the source page's
+         * (one_pkg_copy_page); --keep: with the source page's entity GUID,
+         * as a page that is moved */
+        static uint8_t title[1200], junk[256];
+        struct dsc64$descriptor none, bad;
+        one_xguid elsewhere;
+        size_t tlen, k;
+        uint32_t r;
+        dsc64_init(&none);
+        /* the title, ASCII, as the writer takes it: UTF-16LE, no null */
+        for (tlen = 0; ztitle[tlen / 2] && tlen + 2 <= 600; tlen += 2) {
+            title[tlen] = (uint8_t) ztitle[tlen / 2];
+            title[tlen + 1] = 0;
+        }
+        why = NULL;
+        st = one_pkg_copy_page(0, &answer, &source, test_rnd, &g_space, &g_page, T64(title, 3), keep, CREATED, &none,
+                               &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "a title of an odd number of bytes: refused, with a reason");
+        for (k = 0; k < sizeof title; k++) title[k] = (uint8_t) (k & 1u ? 0 : 'x');
+        why = NULL;
+        st = one_pkg_copy_page(0, &answer, &source, test_rnd, &g_space, &g_page, T64(title, 512), keep, CREATED, &none,
+                               &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "a title of more than 255 characters: refused, with a reason");
+        for (tlen = 0; ztitle[tlen / 2] && tlen + 2 <= 600; tlen += 2) {
+            title[tlen] = (uint8_t) ztitle[tlen / 2];
+            title[tlen + 1] = 0;
+        }
+        why = NULL;
+        st = one_pkg_copy_page(0, &answer, &source, dead_rnd, &g_space, &g_page, T64(title, tlen), keep, CREATED,
+                               &none, &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer, "no random bytes: refused, with a reason");
+        /* what is no section: 256 bytes of a pattern - as the target, which
+         * must be a cobalt answer, and as the source */
+        r = 0x9E3779B9u;
+        for (k = 0; k < sizeof junk; k++) {
+            r = r * 1664525u + 1013904223u;
+            junk[k] = (uint8_t) (r >> 24);
+        }
+        dsc64_view(&bad, junk, sizeof junk);
+        why = NULL;
+        st = one_pkg_copy_page(0, &bad, &source, test_rnd, &g_space, &g_page, T64(title, tlen), keep, CREATED, &none,
+                               &why);
+        CHECK(st == ONE_E_BADARG && why && !none.dsc64$pq_pointer,
+              "a target that is no cobalt answer: refused, with a reason");
+        why = NULL;
+        st = one_pkg_copy_page(0, &answer, &bad, test_rnd, &g_space, &g_page, T64(title, tlen), keep, CREATED, &none,
+                               &why);
+        CHECK(st == ONE_E_CORRUPT && why && !none.dsc64$pq_pointer,
+              "a source that is no section: refused as unreadable, with a reason");
+        /* a page node the source's page space does not hold, and a page
+         * space the source does not hold */
+        mem_move(&elsewhere, &g_page, sizeof elsewhere);
+        elsewhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_copy_page(0, &answer, &source, test_rnd, &g_space, &elsewhere, T64(title, tlen), keep, CREATED,
+                               &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "a page node that is not in the source's page space: refused as gone, with a reason");
+        mem_move(&elsewhere, &g_space, sizeof elsewhere);
+        elsewhere.n ^= 0x5A5Au;
+        why = NULL;
+        st = one_pkg_copy_page(0, &answer, &source, test_rnd, &elsewhere, &g_page, T64(title, tlen), keep, CREATED,
+                               &none, &why);
+        CHECK(st == ONE_E_GONE && why && !none.dsc64$pq_pointer,
+              "an object space the source does not have: refused as gone, with a reason");
+        for (k = 0; k < 2u; k++) {
+            /* a seed no other operation here has: the request's GUID would
+             * else be one a section of the checks already holds objects
+             * under (real GUIDs are random) */
+            rng_state = 0x1F83D9ABFB41BD6Bull;
+            st = one_pkg_copy_page(0, &answer, &source, test_rnd, &g_space, &g_page, T64(title, tlen), keep, CREATED,
+                                   k == 0u ? &req : &again, &why);
+        }
+        CHECK(st == ONE_S_OK && req.dsc64$q_length > 400, "the page copied into the section: made");
+        if (st != ONE_S_OK) printf("       %.*s\n", why ? why->dsc$w_length : 0, why ? why->dsc$a_pointer : "");
     } else {
         printf("  FAIL unknown --op %s\n", op);
         return 1;
@@ -1389,6 +1722,7 @@ int main(int argc, char **argv)
     if (req.dsc64$pq_pointer) dsc64_free1(&req, 0);
     if (again.dsc64$pq_pointer) dsc64_free1(&again, 0);
     free(ans);
+    free(from);
     printf(fails ? "%d check(s) FAILED\n" : "ALL CHECKS PASSED\n", fails);
     return fails ? 1 : 0;
 }

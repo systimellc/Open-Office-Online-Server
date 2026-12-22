@@ -3506,6 +3506,9 @@ def onenote_edit_checks(tmp):
         onenote_new_section_checks(path, form, hdr, sample)
         onenote_new_page_checks(path, form, hdr, sample)
         onenote_change_checks(path, form, hdr, sample)
+        onenote_version_checks(path, form, hdr)
+        onenote_copy_checks(path, form, hdr, sample)
+        onenote_level_checks(path, form, hdr, sample)
         onenote_edit_ahead_checks(form, hdr)
     finally:
         server_stop(p)
@@ -3782,6 +3785,21 @@ def onenote_new_section_checks(logpath, form, hdr, sample):
           [n for n, t in FOLDERS["nbempty"]["children"]] == ["Erster.one"],
           "... and its first section is made in the folder and shown as the notebook's section 0 (%s %s, %s)"
           % (st, a, st2))
+    # its first page, the only one: the page list does not offer to take it
+    # out (onehtml.c, data-x), and the worker would not (lokworker.c,
+    # "unpage") - a section without a page is read as a file that does not
+    # list its pages
+    st, h, b = req("POST", base + "onepage", urllib.parse.urlencode({"s": "0", "name": "Only page"}).encode(), hdr,
+                   port=SWITCH_PORT)
+    st2, h2, body2 = req("GET", base + "s0.html", port=SWITCH_PORT)
+    only = re.search(rb'<article class="page" id="s0-1" data-g="([0-9a-f]{32}\.[0-9]+)">', body2)
+    st3, h3, b3 = req("POST", base + "onechange?s=0", b"unpage %s\n" % (only.group(1) if only else b"none"),
+                      {"Content-Type": "text/plain; charset=utf-8"}, port=SWITCH_PORT)
+    check(st == 200 and json.loads(b) == {"ok": True} and b'<a href="#s0-1">Only page</a>' in body2 and
+          st3 == 200 and json.loads(b3) == {"ok": False, "why": "failed"} and
+          "the section's only page is not taken out of it" in open(logpath).read(),
+          "the section's only page: not marked as one that can be taken out, and not taken out when asked - the "
+          "log says why (%s %s)" % (b[:60], b3[:60]))
 
 
 def onenote_new_page_checks(logpath, form, hdr, sample):
@@ -3916,6 +3934,837 @@ def onenote_authors(section, keys):
     return {"names": names, "paras": [held.get(k, (None, None)) for k in keys]}
 
 
+# the contexts of the two versions of the sample with a history (one_pack.py,
+# Sample: the older first), as the view names them in the versions' entries
+VER_CTX = [(hashlib.md5(t).hexdigest() + ".1").encode() for t in (b"version one", b"version two")]
+
+
+def onenote_version_checks(logpath, form, hdr):
+    """A page's versions (app.c, h_onenote_version; lokworker.c,
+    run_oneversion; web/onenote.js, "the versions of a page"), on the sample
+    with a history (one_pack.py: page one has two versions): the section's
+    page lists them, hidden; a version asked of the server is its article,
+    read through cobalt and by GetFile alike; one that is not there is
+    "gone", a request not of the form is refused, a host that does not give
+    the section a failure. In Chromium the page list's menu has Show
+    Versions for the page that has versions and for no other; the versions
+    are listed with their day and who made them; one chosen is read and
+    shown with its bar, read-only; Hide Versions takes them away again."""
+    hist = one_pack.Packer(one_pack.Sample(history=True), one_pack.random.Random(1), True, False, []).write(True)
+    FILES["versec"] = {"name": "A Versions.one", "child": True, "content": hist,
+                       "extra": {"UserCanWrite": True, "SupportsCobalt": True}, "cobalt": one_pack.cobalt_answer(hist)}
+    FILES["verplain"] = {"name": "B By GetFile.one", "child": True, "content": hist,
+                         "extra": {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}}
+    FILES["verdel"] = {"name": "C Deletes.one", "child": True, "content": hist,
+                       "extra": {"UserCanWrite": True, "SupportsCobalt": True}, "cobalt": one_pack.cobalt_answer(hist)}
+    FILES["verkeep"] = {"name": "D In Chromium.one", "child": True, "content": hist,
+                        "extra": {"UserCanWrite": True, "SupportsCobalt": True}, "cobalt": one_pack.cobalt_answer(hist)}
+    FOLDERS["nbver"] = {"name": "Has Versions", "children": [("A Versions.one", "versec"),
+                                                             ("B By GetFile.one", "verplain"),
+                                                             ("C Deletes.one", "verdel"),
+                                                             ("D In Chromium.one", "verkeep")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbver" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+
+    def ver(k, key, place, n):
+        st, h, b = req("GET", base + "onever?s=%s&p=%s&n=%s&v=%s" % (k, key, place, n), port=SWITCH_PORT)
+        return st, h, b
+
+    st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
+    nav = re.search(rb'<nav class="plist">\n(.*?)</nav>', body, re.S)
+    key = re.search(rb'<article class="page" id="s0-1" data-g="([0-9a-f]{32}\.[0-9]+)">', body)
+    key = key.group(1).decode() if key else "0" * 32 + ".1"
+    check(st == 200 and nav is not None and nav.group(1).split(b"\n")[:3] == [
+        b'<a href="#s0-1" data-v="2">Read from SharePoint</a>',
+        b'<a class="pv" hidden href="#s0-1v2" data-t="1463479187" data-c="%s">Ada &lt;Example&gt;</a>' % VER_CTX[1],
+        b'<a class="pv" hidden href="#s0-1v1" data-t="1463055390" data-c="%s">Ben Example</a>' % VER_CTX[0]] and
+          b".plist a[hidden]{display:none}" in body,
+          "a section's page lists the versions of a page after it, hidden, and its style keeps them hidden (%s)" % st)
+    st, h, b = ver(0, key, 1, 1)
+    log = open(logpath).read()
+    check(st == 200 and h.get("Content-Type", "").startswith("text/html") and
+          b.startswith(b'<article class="page ver" id="s0-1v1">') and b.count(b"<article") == 1 and
+          b">First title</h3>" in b and b">Text of the oldest version.</p>" in b and b"{{" not in b and
+          re.search(rb' data-(?:g|o|k|c|p)="', b) is None and "sandbox" in h.get("Content-Security-Policy", "") and
+          h.get("Cache-Control") == "no-store" and "OneNote: version shown: A Versions.one, version 1" in log,
+          "a version asked of the server: its article, placed in the section, its notes filled in, nothing in it "
+          "that names an object; not kept by a browser, a sandbox when opened by itself; logged (%s)" % st)
+    st2, h2, b2 = ver(1, key, 1, 2)
+    check(st2 == 200 and b2.startswith(b'<article class="page ver" id="s1-1v2">') and
+          b">Text of the newer version.</p>" in b2,
+          "... and of a section the host gives by GetFile only: the same way, the other version (%s)" % st2)
+    st, h, b = ver(0, key, 1, 3)
+    st2, h2, b2 = ver(0, "0" * 32 + ".9", 1, 1)
+    check(st == 404 and json.loads(b) == {"ok": False, "why": "gone"} and st2 == 404 and
+          "OneNote: version not shown: the page or the version is not in the section any more" in open(logpath).read(),
+          "a version the page does not have, and a page the section does not have: 404, \"gone\", logged (%s %s)"
+          % (st, st2))
+    bad = [ver(0, key, 1, 0)[0], ver(0, key, 0, 1)[0], ver(0, "nokey", 1, 1)[0], ver(0, key + "x", 1, 1)[0],
+           ver(9, key, 1, 1)[0], req("GET", base + "onever?s=0&p=%s&n=1" % key, port=SWITCH_PORT)[0],
+           req("POST", base + "onever?s=0&p=%s&n=1&v=1" % key, b"", port=SWITCH_PORT)[0]]
+    check(bad == [400, 400, 400, 400, 400, 400, 404],
+          "a request not of the form - a version or a place of 0, what is no identity, a section the notebook does "
+          "not have, a value missing - is refused, and only GET is answered (%s)" % bad)
+    kept = FILES["verplain"]["content"]
+    FILES["verplain"]["content"] = b"not a section"
+    st, h, b = ver(1, key, 1, 1)
+    FILES["verplain"]["content"] = kept
+    check(st == 502 and json.loads(b) == {"ok": False, "why": "failed"} and
+          "OneNote: version not shown: B By GetFile.one, version 1" in open(logpath).read(),
+          "a section that cannot be read: 502, \"failed\", and the log says which version of which section (%s)" % st)
+
+    # a version deleted (app.c, h_onenote_change: "unversion"; lokworker.c;
+    # onepkg.c, one_pkg_remove_version): taken off its page's history by the
+    # context its page is in, as its entry in the page list names it
+    def unversion(k, page, ctx):
+        st, h, b = req("POST", base + "onechange?s=%d" % k, ("unversion %s%s\n" % (page, ctx)).encode(),
+                       port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    def listed(k):
+        st, h, body = req("GET", base + "s%d.html" % k, port=SWITCH_PORT)
+        nav = re.search(rb'<nav class="plist">\n(.*?)</nav>', body, re.S)
+        return nav.group(1).split(b"\n")[:3] if nav else [], re.findall(rb'<article class="page".*?</article>', body, re.S)
+
+    nav0, arts0 = listed(2)
+    del cobalt_applied[:]
+    st, a = unversion(2, key, " " + VER_CTX[1].decode())
+    nav1, arts1 = listed(2)
+    st2, h2, b2 = ver(2, key, 1, 1)
+    st3, h3, b3 = ver(2, key, 1, 2)
+    check(st == 200 and a.get("ok") is True and cobalt_applied == [("verdel", "applied")] and nav1[:2] == [
+        b'<a href="#s2-1" data-v="1">Read from SharePoint</a>',
+        b'<a class="pv" hidden href="#s2-1v1" data-t="1463055390" data-c="%s">Ben Example</a>' % VER_CTX[0]] and
+          b'class="pv"' not in nav1[2] and arts1 == arts0 and st2 == 200 and b">Text of the oldest version.</p>" in b2 and
+          st3 == 404 and "OneNote: page changed: C Deletes.one: a version of a page taken off the page's history (" in
+          open(logpath).read(),
+          "a version deleted: the Put Changes applied by the host, the page lists one version, the one that is "
+          "left, which is still read; the pages are as they were; logged (%s %s, %s)" % (st, a, nav1[:2]))
+    st, a = unversion(2, key, " " + VER_CTX[1].decode())
+    check(st == 200 and a == {"ok": False, "why": "conflict"},
+          "... the same version again, which the page lists no more: \"conflict\", nothing changed (%s)" % (a,))
+    st, a = unversion(2, key, " " + VER_CTX[0].decode())
+    nav2, arts2 = listed(2)
+    check(st == 200 and a.get("ok") is True and nav2[0] == b'<a href="#s2-1">Read from SharePoint</a>' and
+          b'class="pv"' not in b"\n".join(nav2) and arts2 == arts0,
+          "... the last version deleted: the page lists none and says so no more (%s, %s)" % (a, nav2[:1]))
+    content = FILES["verplain"]["content"]
+    bad = [unversion(1, key, " " + VER_CTX[0].decode()), unversion(0, key, ""), unversion(0, key, " nocontext"),
+           unversion(0, "0" * 32 + ".9", " " + VER_CTX[0].decode())]
+    check([r[1] for r in bad] == [{"ok": False, "why": "unsupported"}, {"ok": False, "why": "failed"},
+                                  {"ok": False, "why": "failed"}, {"ok": False, "why": "conflict"}] and
+          FILES["verplain"]["content"] == content and listed(0)[0][0] == b'<a href="#s0-1" data-v="2">Read from SharePoint</a>',
+          "what cannot be: a section without cobalt (\"unsupported\"), no context or what is none (\"failed\"), a "
+          "page that is not there (\"conflict\") - nothing changed (%s)" % [r[1] for r in bad])
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the versions in a browser are skipped")
+        return
+    with sync_playwright() as p:
+        br = p.chromium.launch()
+        pg = br.new_page(viewport={"width": 1400, "height": 900}, locale="en-US", timezone_id="UTC")
+        errs, got = [], None
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        try:
+            pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html"))
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            items = ("[].map.call(document.querySelectorAll('.pmenu button'), function (b) { return b.textContent; })")
+            listed = ("[].map.call(document.querySelectorAll('.plist a'), function (a) { return [a.textContent, "
+                      "a.offsetHeight > 0, a.className]; })")
+            # the page with versions, and the one without
+            pg.click(".plist a >> nth=0", button="right")
+            first = pg.evaluate(items)
+            pg.keyboard.press("Escape")
+            pg.click(".plist a[href='#s0-2']", button="right")
+            second = pg.evaluate(items)
+            pg.keyboard.press("Escape")
+            before = pg.evaluate(listed)
+            pg.click(".plist a >> nth=0", button="right")
+            pg.click(".pmenu button >> text=Show Versions")
+            shown = pg.evaluate(listed)
+            # a version chosen: read, shown in the place of the page, its
+            # entry marked, a bar over it; nothing in it can be typed in
+            with pg.expect_response(lambda r: "/onever?" in r.url, timeout=60000) as ri:
+                pg.click(".plist a.pv >> nth=1")
+            pg.wait_for_selector("#s0-1v1 .vbar", timeout=30000)
+            pg.click("#s0-1v1 p")
+            pg.keyboard.type("x")
+            one = pg.evaluate("""(function () {
+                var a = document.getElementById('s0-1v1'), b = a.querySelector('.vbar'), p = document.getElementById('s0-1');
+                return [location.hash, a.offsetHeight > 0, p.offsetHeight > 0, b.querySelector('span').textContent,
+                        b.querySelector('button').textContent, a.querySelector('h3').textContent,
+                        a.querySelector('.el p').textContent, a.querySelectorAll('[contenteditable]').length,
+                        document.querySelector('.plist a.pv.on').textContent, document.querySelectorAll('.el.unsaved').length];
+            })()""")
+            asked = ri.value.url.split("/onever?")[1]
+            # the menu says Hide Versions now; the bar's button hides them:
+            # the page itself is shown again, the version's article is gone
+            pg.click(".plist a >> nth=0", button="right")
+            menu2 = pg.evaluate(items)
+            pg.keyboard.press("Escape")
+            pg.click("#s0-1v1 .vbar button")
+            hidden = pg.evaluate("[location.hash, document.getElementById('s0-1v1') === null, "
+                                 "document.getElementById('s0-1').offsetHeight > 0, %s]" % listed)
+            # a version that is gone meanwhile: said, nothing shown
+            pg.click(".plist a >> nth=0", button="right")
+            pg.click(".pmenu button >> text=Show Versions")
+            pg.route("**/onever?*", lambda r: r.fulfill(status=404, content_type="application/json",
+                                                      body='{"ok":false,"why":"gone"}'))
+            pg.click(".plist a.pv >> nth=0")
+            for _ in range(300):
+                if pg.evaluate("/not in the section/.test(document.getElementById('onestat').textContent)"):
+                    break
+                pg.wait_for_timeout(100)
+            gone = pg.evaluate("[document.getElementById('onestat').textContent, document.querySelectorAll('.page.ver').length]")
+            # Delete on a version's bar, in a section of its own: it asks,
+            # with Cancel in focus, and Escape leaves the version; Delete
+            # takes it off the history - the page is shown, and the version
+            # that is left is the only one listed
+            pg2 = br.new_page(viewport={"width": 1400, "height": 900}, locale="en-US", timezone_id="UTC")
+            pg2.on("pageerror", lambda e: errs.append(str(e)))
+            pg2.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s3.html"))
+            pg2.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg2.click(".plist a >> nth=0", button="right")
+            pg2.click(".pmenu button >> text=Show Versions")
+            pg2.click(".plist a.pv >> nth=0")
+            pg2.wait_for_selector("#s3-1v2 .vbar", timeout=30000)
+            bar = pg2.evaluate("[].map.call(document.querySelectorAll('#s3-1v2 .vbar button'), function (b) { "
+                               "return b.textContent; })")
+            pg2.click("#s3-1v2 .vbar button >> text=Delete")
+            ask = pg2.evaluate("""(function () {
+                var m = document.querySelector('.pmenu');
+                return [m.getAttribute('role'), m.querySelector('.pmttl').textContent, m.querySelector('.pmask').textContent,
+                        [].map.call(m.querySelectorAll('button'), function (b) { return b.textContent; }),
+                        document.activeElement.textContent];
+            })()""")
+            pg2.keyboard.press("Escape")
+            kept = pg2.evaluate("[document.querySelector('.pmenu') === null, document.getElementById('s3-1v2') !== null]")
+            pg2.click("#s3-1v2 .vbar button >> text=Delete")
+            with pg2.expect_request(lambda r: "/onechange" in r.url, timeout=60000) as qi:
+                with pg2.expect_navigation(timeout=120000):
+                    pg2.click(".pmrow button >> text=Delete")
+            pg2.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg2.click(".plist a >> nth=0", button="right")
+            pg2.click(".pmenu button >> text=Show Versions")
+            deleted = [bar, ask, kept, qi.value.post_data, pg2.evaluate("location.hash"),
+                       pg2.evaluate(listed.replace("s0", "s3"))]
+            got = [first, second, before, shown, one, asked, menu2, hidden, gone, errs, deleted]
+        except Exception as e:
+            got = "%s: %s" % (type(e).__name__, str(e)[:300])
+        br.close()
+    plain = [["Read from SharePoint", True, ""], ["Ada <Example>", False, "pv"], ["Ben Example", False, "pv"],
+             ["Second page", True, "l2"]]
+    dated = [["Read from SharePoint", True, ""], ["05/17/2016 Ada <Example>", True, "pv"],
+             ["05/12/2016 Ben Example", True, "pv"], ["Second page", True, "l2"]]
+    again = [dated[0], dated[1][:1] + [False, "pv"], dated[2][:1] + [False, "pv"], dated[3]]
+    check(got == [["New Page", "Move/Copy\u2026", "Show Versions"], ["New Page", "Move/Copy\u2026"], plain, dated,
+                  ["#s0-1v1", True, False, "Version 1 (read-only): an earlier state of this page, as the section keeps it.",
+                   "Hide Versions", "First title", "Text of the oldest version.", 0, "05/12/2016 Ben Example", 0],
+                  "s=0&p=%s&n=1&v=1" % key, ["New Page", "Move/Copy\u2026", "Hide Versions"],
+                  ["#s0-1", True, True, again],
+                  ["This version is not in the section any more. Reload the page.", 0], []] + (got[10:] if
+                                                                                               isinstance(got, list)
+                                                                                               else []),
+          "in Chromium: Show Versions for the page that has versions and no other; the versions listed with their "
+          "day and who made them; one chosen is read and shown with its bar, read-only, its entry marked; Hide "
+          "Versions shows the page again; a version that is gone is said (%s)"
+          % (got[:10] if isinstance(got, list) else got,))
+    want = [["Hide Versions", "Delete\u2026"],
+            ["alertdialog", "Version 2: 05/17/2016 Ada <Example>",
+             "Delete this version of the page? It cannot be restored here.", ["Delete", "Cancel"], "Cancel"],
+            [True, True], "unversion %s %s\n" % (key, VER_CTX[1].decode()), "#s3-1",
+            [["Read from SharePoint", True, ""], ["05/12/2016 Ben Example", True, "pv"], ["Second page", True, "l2"]]]
+    check(isinstance(got, list) and len(got) == 11 and got[10] == want,
+          "... Delete on a version's bar asks first, with Cancel in focus, and Escape leaves the version; Delete "
+          "names the version by its context, and afterwards the page is shown and lists the version that is left "
+          "(%s)" % (got[10] if isinstance(got, list) and len(got) == 11 else got,))
+
+
+def onenote_copy_checks(logpath, form, hdr, sample):
+    """A page moved or copied to a section (app.c, h_onenote_copy;
+    lokworker.c, run_onecopy; onepkg.c, one_pkg_copy_page; web/onenote.js,
+    "a page moved or copied"), in a notebook of four sections: A, the sample
+    with a history; B, the sample itself - whose pages have the identities
+    of A's, as a copy of a section file in a library has -; C, which this
+    user may not change; D, which the host gives by GetFile only. A page of
+    A copied to B is B's last page, read as it is in A, with its picture
+    and without its versions; copied within A; a page of D, read by GetFile,
+    copied to B; a page that is moved keeps the GUID it is named by, and is
+    taken out of its section by the request the editing page sends next; a
+    section that changed meanwhile is read again; what cannot be - a target
+    without cobalt, a target or, for a move, a source this user may not
+    change, a page that is gone, a request not of the form - is refused
+    and changes nothing. In Chromium the page list's menu has Move/Copy,
+    its box lists the notebook's sections, Copy and Move do what they say,
+    and Move is there only for a page that can be taken out."""
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    hist = one_pack.Packer(one_pack.Sample(history=True), one_pack.random.Random(1), True, False, []).write(True)
+    FILES["cpa"] = {"name": "A Source.one", "child": True, "content": hist, "extra": dict(caps),
+                    "cobalt": one_pack.cobalt_answer(hist)}
+    FILES["cpb"] = {"name": "B Target.one", "child": True, "content": sample, "extra": dict(caps),
+                    "cobalt": one_pack.cobalt_answer(sample)}
+    FILES["cpc"] = {"name": "C Read Only.one", "child": True, "content": sample,
+                    "extra": {"UserCanWrite": False, "SupportsCobalt": True}, "cobalt": one_pack.cobalt_answer(sample)}
+    FILES["cpd"] = {"name": "D By GetFile.one", "child": True, "content": sample,
+                    "extra": {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}}
+    FOLDERS["nbcopy"] = {"name": "Moves Pages", "children": [("A Source.one", "cpa"), ("B Target.one", "cpb"),
+                                                             ("C Read Only.one", "cpc"), ("D By GetFile.one", "cpd")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nbcopy" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+
+    def pages(k):
+        """section k as its editing view has it: (its titles, its articles
+        without what names them, its pages' identities, its page list)"""
+        st, h, body = req("GET", base + "s%d.html" % k, port=SWITCH_PORT)
+        arts = re.findall(rb'<article class="page".*?</article>', body, re.S)
+        bare = [re.sub(rb'id="s[0-9]+-[0-9]+"', b'id=""', re.sub(rb'(data-[a-z]+)="[0-9a-f]{32}\.[0-9]+"', rb'\1=""', a))
+                for a in arts]
+        keys = [m.group(1).decode() for m in (re.search(rb'data-g="([0-9a-f]{32}\.[0-9]+)"', a) for a in arts) if m]
+        nav = re.search(rb'<nav class="plist">\n(.*?)</nav>', body, re.S)
+        return ([re.findall(rb"<h3[^>]*>([^<]*)</h3>", a)[:1] for a in arts], bare, keys,
+                nav.group(1).split(b"\n") if nav else [])
+
+    def copy(s, key, t, m, **more):
+        f = {"s": str(s), "p": key, "t": str(t), "m": str(m)}
+        f.update(more)
+        f = dict((k, v) for k, v in f.items() if v is not None)
+        st, h, b = req("POST", base + "onecopy", urllib.parse.urlencode(f).encode(), hdr, port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    ta, aa, ka, na = pages(0)
+    tb, ab, kb, nb = pages(1)
+    del cobalt_applied[:]
+    st, a = copy(0, ka[0] if ka else "x", 1, 0)
+    tb2, ab2, kb2, nb2 = pages(1)
+    ta2, aa2, ka2, na2 = pages(0)
+    log = open(logpath).read()
+    check(st == 200 and a == {"ok": True} and cobalt_applied == [("cpb", "applied")] and
+          "OneNote: page copied: A Source.one -> B Target.one (" in log,
+          "a page of one section copied to another: read through cobalt, the Put Changes applied by the host of "
+          "the section it goes to, logged from where to where (%s %s, %s)" % (st, a, cobalt_applied))
+    check(len(ab2) == len(ab) + 1 and ab2[:len(ab)] == ab and bool(aa) and ab2[-1] == aa[0] and b"<img" in ab2[-1] and
+          len(set(kb2)) == len(kb2) and (aa2, na2) == (aa, na),
+          "... the section has one page more, the last, which reads as the page does - text, places, the picture -, "
+          "the pages before it as they were, and the page's own section is as it was (%d -> %d pages)"
+          % (len(ab), len(ab2)))
+    check(len(nb2) >= 1 and nb2[-2:-1] == [b'<a href="#s1-%d" data-x="1">Read from SharePoint</a>' % len(ab2)] and
+          b"data-v" in na[0] and b'class="pv"' not in b"\n".join(nb2),
+          "... listed as a page of its own under its title, one that can be taken out again, and without the "
+          "versions its page has (%s)" % nb2[-2:-1])
+    del cobalt_applied[:]
+    st, a = copy(0, ka[0] if ka else "x", 0, 0)
+    ta3, aa3, ka3, na3 = pages(0)
+    check(st == 200 and a == {"ok": True} and cobalt_applied == [("cpa", "applied")] and len(aa3) == len(aa) + 1 and
+          aa3[:len(aa)] == aa and aa3[-1] == aa[0] and len(set(ka3)) == len(ka3),
+          "a page copied within its section: one page more, read as the page, which is as it was, each under an "
+          "identity of its own (%s %s, %d -> %d)" % (st, a, len(aa), len(aa3)))
+    td, ad, kd, nd = pages(3)
+    del cobalt_applied[:]
+    st, a = copy(3, kd[1] if len(kd) > 1 else "x", 1, 0)
+    tb3, ab3, kb3, nb3 = pages(1)
+    check(st == 200 and a == {"ok": True} and cobalt_applied == [("cpb", "applied")] and len(ab3) == len(ab2) + 1 and
+          len(ad) > 1 and ab3[-1] == ad[1] and b"<svg" in ab3[-1],
+          "a page of a section the host gives by GetFile only, copied to one it offers cobalt for: read by GetFile, "
+          "the copy with the page's ink (%s %s)" % (st, a))
+    # a move: the page a request added to A (a page of its own, with the
+    # GUID the notebook names it by), copied with m=1 and then taken out
+    # as the editing page does it
+    st, h, b = req("POST", base + "onepage", urllib.parse.urlencode({"s": "0", "name": "Moves"}).encode(), hdr,
+                   port=SWITCH_PORT)
+    ta4, aa4, ka4, na4 = pages(0)
+    guids = lambda fid: set(g for o in one_pack.section_objects(FILES[fid]["content"]).values()
+                            if o.get("jcid") == 0x00020030
+                            for g in [(one_pack.object_props(o) or {}).get(0x1C001C30)] if g)
+    had_b = guids("cpb")
+    st, a = copy(0, ka4[-1] if ka4 else "x", 1, 1)
+    kept = guids("cpb") - had_b
+    st2, h2, b2 = req("POST", base + "onechange?s=0", b"unpage %s\n" % (ka4[-1].encode() if ka4 else b"x"),
+                      port=SWITCH_PORT)
+    ta5, aa5, ka5, na5 = pages(0)
+    tb4, ab4, kb4, nb4 = pages(1)
+    log = open(logpath).read()
+    check(st == 200 and a == {"ok": True} and ta4[-1:] == [[b"Moves"]] and st2 == 200 and
+          json.loads(b2).get("ok") is True and aa5 == aa4[:-1] and tb4[-1:] == [[b"Moves"]] and
+          len(kept) == 1 and kept <= guids("cpa") and
+          "OneNote: page copied: A Source.one -> B Target.one (to be moved: its section is asked to let it go next; "
+          in log,
+          "a page moved: copied under the GUID the notebook names it by, then taken out of its section - it is "
+          "the other section's last page, and its own section has it no more (%s %s, %s, %d kept)"
+          % (st, a, st2, len(kept)))
+    FILES["cpb"]["cobalt_coherency"] = 1
+    del cobalt_applied[:]
+    st, a = copy(0, ka[1] if len(ka) > 1 else "x", 1, 0)
+    tb5, ab5, kb5, nb5 = pages(1)
+    check(st == 200 and a == {"ok": True} and len(ab5) == len(ab4) + 1 and
+          "OneNote: the section changed while a page was copied to it, read again" in open(logpath).read(),
+          "a section that changed meanwhile (coherency failure): read again, the page copied anew, once (%s)" % a)
+    content = dict((f, FILES[f]["content"]) for f in ("cpa", "cpb", "cpc", "cpd"))
+    st, a = copy(0, ka[0] if ka else "x", 3, 0)
+    st2, a2 = copy(0, ka[0] if ka else "x", 2, 0)
+    tc, ac, kc, nc = pages(2)
+    st3, a3 = copy(2, kc[0] if kc else "x", 1, 1)
+    st4, a4 = copy(0, "0" * 32 + ".7", 1, 0)
+    log = open(logpath).read()
+    check((st, a) == (200, {"ok": False, "why": "unsupported"}) and (st2, a2) == (200, {"ok": False, "why": "denied"}) and
+          (st3, a3) == (200, {"ok": False, "why": "denied"}) and (st4, a4) == (200, {"ok": False, "why": "conflict"}) and
+          "OneNote: page not copied: D By GetFile.one: the host does not offer cobalt for the section" in log and
+          "OneNote: page not copied: A Source.one: the page is not in its section any more: nothing copied" in log and
+          content == dict((f, FILES[f]["content"]) for f in content),
+          "what cannot be: a section without cobalt to copy to (\"unsupported\"), one this user may not change "
+          "(\"denied\"), a move out of one this user may not change (\"denied\", before anything is copied), a "
+          "page that is not there (\"conflict\") - logged, and no section changed (%s)" % [a, a2, a3, a4])
+    st, a = copy(2, kc[0] if kc else "x", 1, 0)
+    check(st == 200 and a == {"ok": True},
+          "... but a page of a section this user may only read is copied out of it (%s)" % a)
+    key = ka[0] if ka else "x"
+    bad = [copy(0, key, 9, 0)[0], copy(9, key, 1, 0)[0], copy(0, key, 1, 2)[0], copy(0, "nokey", 1, 0)[0],
+           copy(0, key + "x", 1, 0)[0], copy(0, None, 1, 0)[0], copy(0, key, None, 0)[0], copy(0, key, 1, None)[0],
+           req("GET", base + "onecopy?s=0&t=1&m=0&p=" + key, port=SWITCH_PORT)[0]]
+    check(bad == [400, 400, 400, 400, 400, 400, 400, 400, 404],
+          "a request not of the form - a section the notebook does not have, a mode that is none, what is no "
+          "identity, a value missing - is refused, and only POST is answered (%s)" % bad)
+    onenote_copy_browser_checks(base)
+
+
+def onenote_level_checks(logpath, form, hdr, sample):
+    """A page made a subpage, and a subpage a page again (app.c,
+    h_onenote_change: "level"; lokworker.c, run_onechange; onepkg.c,
+    one_pkg_page_level; web/onenote.js, pageLevel): Increase Indent and
+    Decrease Indent of the page list's menu. On the sample with four pages
+    added through the server - a page this server made has what a section
+    SharePoint keeps has for each page, a copy of its metadata in the
+    section's own space, which the sample's two pages do not have. The list
+    marks the pages whose level may change (data-i, data-d): none of the
+    sample's, and not the first page after them, whose series before it
+    could not be written anew. A page becomes a subpage, the next one a
+    subpage of the page and then of the subpage; each back again - the Put
+    Changes applied by the host, the list read again with the new levels,
+    the pages themselves as they were. What cannot be is refused and changes
+    nothing. Then Delete for pages that share a series (from 1.0.1730): a
+    subpage, and a page with a subpage, which the page before it gets. In
+    Chromium the menu has the two entries where the list marks the page,
+    and each does what it says."""
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    FILES["lvsec"] = {"name": "A Levels.one", "child": True, "content": sample, "extra": dict(caps),
+                      "cobalt": one_pack.cobalt_answer(sample)}
+    FILES["lvplain"] = {"name": "B Without Cobalt.one", "child": True, "content": sample,
+                        "extra": {"UserCanWrite": True, "SupportsUpdate": True, "SupportsLocks": True}}
+    FILES["lvweb"] = {"name": "C In Chromium.one", "child": True, "content": sample, "extra": dict(caps),
+                      "cobalt": one_pack.cobalt_answer(sample)}
+    FOLDERS["nblevel"] = {"name": "Has Subpages", "children": [("A Levels.one", "lvsec"),
+                                                               ("B Without Cobalt.one", "lvplain"),
+                                                               ("C In Chromium.one", "lvweb")]}
+    src = "http://127.0.0.1:%d/wopi/folders/nblevel" % MOCK_PORT
+    st, h, html = req("POST", "/oo/onenote?WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr, port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/([A-Za-z0-9_-]{43})/view\.html)"', html)
+    base = "/oo/s/%s/" % vp.group(2).decode() if vp else "/oo/s/none/"
+
+    def add(k, title):
+        st, h, b = req("POST", base + "onepage", urllib.parse.urlencode({"s": str(k), "name": title}).encode(),
+                       hdr, port=SWITCH_PORT)
+        return st == 200 and json.loads(b) == {"ok": True}
+
+    def level(k, page, way):
+        st, h, b = req("POST", base + "onechange?s=%d" % k, ("level %s%s\n" % (page, way)).encode(), port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    def listed(k):
+        """the section's page list, a link a line; its pages' identities; its articles"""
+        st, h, body = req("GET", base + "s%d.html" % k, port=SWITCH_PORT)
+        nav = re.search(rb'<nav class="plist">\n(.*?)</nav>', body, re.S)
+        return ([l.decode() for l in nav.group(1).split(b"\n") if l] if nav else [],
+                [m.decode() for m in re.findall(rb'<article class="page" id="s%d-[0-9]+" data-g="([0-9a-f]{32}\.[0-9]+)"' % k,
+                                                body)],
+                re.findall(rb'<article class="page".*?</article>', body, re.S))
+
+    def link(k, n, name, lvl=1, marks=""):
+        return '<a %shref="#s%d-%d"%s>%s</a>' % ('class="l%d" ' % lvl if lvl > 1 else "", k, n, marks, name)
+
+    X, I, D = ' data-x="1"', ' data-i="1"', ' data-d="1"'
+    head = [link(0, 1, "Read from SharePoint"), link(0, 2, "Second page", 2)]
+    # the section's page first, as a browser asks for it: the notebook's
+    # sections are known to the session from then on
+    sample_nav = listed(0)[0]
+    made = all([add(0, name) for name in ("Alpha", "Beta", "Gamma", "Delta")])
+    nav0, keys, arts0 = listed(0)
+    check(made and sample_nav == head and len(keys) == 6 and nav0 == head + [
+        link(0, 3, "Alpha", 1, X), link(0, 4, "Beta", 1, X + I), link(0, 5, "Gamma", 1, X + I), link(0, 6, "Delta", 1, X + I)],
+          "the page list marks the pages that may become subpages (data-i): the pages this server made but the "
+          "first, whose series before it - the sample's, which has no copies of its pages' metadata - could not be "
+          "written anew; none of the sample's own (%s)" % nav0[2:])
+    keys = (keys + ["0" * 32 + ".1"] * 6)[:6]
+
+    # a page a subpage of the page before it: its series goes into that
+    # page's; the next one too, and then a subpage of the subpage
+    del cobalt_applied[:]
+    st, a = level(0, keys[3], " in")
+    nav1, keys1, arts1 = listed(0)
+    check(st == 200 and a.get("ok") is True and cobalt_applied == [("lvsec", "applied")] and nav1 == head + [
+        link(0, 3, "Alpha"), link(0, 4, "Beta", 2, X + D), link(0, 5, "Gamma", 1, X + I), link(0, 6, "Delta", 1, X + I)] and
+          keys1 == keys and arts1 == arts0 and
+          "OneNote: page changed: A Levels.one: a page made a level deeper (a subpage of the page before it) (" in
+          open(logpath).read(),
+          "a page made a subpage: the Put Changes applied by the host, the list shows it a level in and offers the "
+          "way back; the page before it has a subpage now, which the sample's series before it could not take (no "
+          "Delete); every page is as it was; logged (%s %s, %s)"
+          % (st, a, nav1[2:]))
+    st, a = level(0, keys[4], " in")
+    nav2, keys2, arts2 = listed(0)
+    check(st == 200 and a.get("ok") is True and nav2 == head + [
+        link(0, 3, "Alpha"), link(0, 4, "Beta", 2, X + D), link(0, 5, "Gamma", 2, X + I + D),
+        link(0, 6, "Delta", 1, X + I)] and arts2 == arts0,
+          "... the page after it too: a second subpage, which may go a level deeper, below the first (%s, %s)"
+          % (a, nav2[2:]))
+    st, a = level(0, keys[4], " in")
+    nav3, keys3, arts3 = listed(0)
+    check(st == 200 and a.get("ok") is True and nav3 == head + [
+        link(0, 3, "Alpha"), link(0, 4, "Beta", 2), link(0, 5, "Gamma", 3, X + D), link(0, 6, "Delta", 1, X + I)] and
+          keys3 == keys and arts3 == arts0,
+          "... and a level deeper: level 3, a save of the two metadata objects; the subpage above it can go "
+          "neither way now, nor out of the section - either would leave this one two levels below the page "
+          "before it (%s, %s)" % (a, nav3[2:]))
+
+    # what cannot be: refused, nothing sent to the host, nothing changed
+    del cobalt_applied[:]
+    plain = FILES["lvplain"]["content"]
+    def unpage(k, page):
+        st, h, b = req("POST", base + "onechange?s=%d" % k, ("unpage %s\n" % page).encode(), port=SWITCH_PORT)
+        try:
+            return st, json.loads(b)
+        except ValueError:
+            return st, b
+
+    bad = [level(0, keys[3], " out"), level(0, keys[4], " in"), level(0, keys[2], " in"), level(0, keys[0], " in"),
+           level(0, keys[1], " out"), level(0, "0" * 32 + ".9", " in"), level(0, keys[3], ""), level(0, keys[3], " up"),
+           level(0, keys[3], " in out"), level(1, keys[0], " in")]
+    # ... and a page that cannot go out of the section: the subpage whose
+    # subpage would be left two levels below the page before it, the page
+    # whose subpages the sample's series before it cannot take
+    gone = [unpage(0, keys[3]), unpage(0, keys[2])]
+    nav4, keys4, arts4 = listed(0)
+    failed, conflict = {"ok": False, "why": "failed"}, {"ok": False, "why": "conflict"}
+    check([r[1] for r in bad] == [failed, failed, failed, failed, failed, conflict, failed, failed, failed,
+                                  {"ok": False, "why": "unsupported"}] and [r[1] for r in gone] == [failed, failed] and
+          cobalt_applied == [] and nav4 == nav3 and
+          arts4 == arts0 and FILES["lvplain"]["content"] == plain,
+          "what cannot be: a subpage back while the one after it is at level 3, a level below 3, a page whose "
+          "series before it cannot be written anew, the section's first page, a subpage of the sample (no copy of "
+          "its metadata) - \"failed\" -, a page that is not there - \"conflict\" -, no way or what is none - "
+          "\"failed\" -, a section without cobalt - \"unsupported\"; and Delete for a subpage whose own subpage "
+          "would be left two levels below the page before it, and for a page whose subpages the series before it "
+          "cannot take - \"failed\": nothing changed (%s, %s)" % ([r[1] for r in bad], [r[1] for r in gone]))
+
+    # back: level 3 to 2, and the first subpage a page of its own again,
+    # which heads a new series with the subpage after it
+    st, a = level(0, keys[4], " out")
+    st2, a2 = level(0, keys[3], " out")
+    nav5, keys5, arts5 = listed(0)
+    check(st == 200 and a.get("ok") is True and st2 == 200 and a2.get("ok") is True and nav5 == head + [
+        link(0, 3, "Alpha", 1, X), link(0, 4, "Beta", 1, X + I), link(0, 5, "Gamma", 2, X + D),
+        link(0, 6, "Delta", 1, X + I)] and keys5 == keys and arts5 == arts0 and
+          "OneNote: page changed: A Levels.one: a subpage made a level less deep (" in open(logpath).read(),
+          "back again: level 3 to 2, then the first subpage a page of its own, with the subpage after it as its "
+          "subpage - the page before it is alone in its series again (Delete); logged (%s %s, %s)" % (a, a2, nav5[2:]))
+    st, a = level(0, keys[4], " out")
+    st2, a2 = level(0, keys[4], " in")
+    nav6, keys6, arts6 = listed(0)
+    check(st == 200 and a.get("ok") is True and st2 == 200 and a2.get("ok") is True and nav6 == nav5 and arts6 == arts0,
+          "... and the last subpage a page and a subpage again: the list as before (%s %s)" % (a, a2))
+
+    # a page out of a series it shares (lokworker.c, "unpage"; onepkg.c,
+    # one_pkg_page_out; from 1.0.1730): a subpage - its series written anew
+    # without it -, and a page with a subpage, which the page before it gets
+    def bodies(arts):
+        # an article without its address, which counts the pages before it
+        return [re.sub(rb' id="s0-[0-9]+"', b"", a) for a in arts]
+
+    del cobalt_applied[:]
+    st, a = unpage(0, keys[4])
+    nav7, keys7, arts7 = listed(0)
+    check(st == 200 and a.get("ok") is True and cobalt_applied == [("lvsec", "applied")] and nav7 == head + [
+        link(0, 3, "Alpha", 1, X), link(0, 4, "Beta", 1, X + I), link(0, 5, "Delta", 1, X + I)] and
+          keys7 == keys[:4] + keys[5:] and bodies(arts7) == bodies(arts0[:4] + arts0[5:]) and
+          open(logpath).read().count("OneNote: page changed: A Levels.one: a page taken out of the section (") == 1,
+          "a subpage deleted: the Put Changes applied by the host, the list without it, the page it was a subpage "
+          "of alone in its series again; every other page as it was; logged (%s %s, %s)" % (st, a, nav7[2:]))
+    st, a = level(0, keys[5], " in")
+    nav8 = listed(0)[0]
+    st2, a2 = unpage(0, keys[3])
+    nav9, keys9, arts9 = listed(0)
+    check(st == 200 and a.get("ok") is True and nav8 == head + [
+        link(0, 3, "Alpha", 1, X), link(0, 4, "Beta", 1, X + I), link(0, 5, "Delta", 2, X + D)] and
+          st2 == 200 and a2.get("ok") is True and nav9 == head + [link(0, 3, "Alpha"), link(0, 4, "Delta", 2, X + D)] and
+          keys9 == keys[:3] + keys[5:] and bodies(arts9) == bodies(arts0[:3] + arts0[5:]),
+          "a page with a subpage deleted: the subpage keeps its level and is the subpage of the page before it "
+          "now, which has no Delete any more - the sample's series before it could not take the subpage (%s %s, "
+          "%s)" % (a, a2, nav9[2:]))
+    st, a = unpage(0, keys[3])
+    check(st == 200 and a == conflict, "... deleted a second time: a conflict, the page is not there (%s)" % (a,))
+    onenote_level_browser_checks(base, add)
+
+
+def onenote_level_browser_checks(base, add):
+    """Chromium: the page list's menu has Increase Indent for a page the list
+    marks (data-i) and Decrease Indent for one it marks so (data-d), and no
+    such entry for any other page; each sends the change, and the section
+    read again shows the page at its new level, with the entry for the way
+    back. Section 2 of the notebook, with three pages added."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - subpages in a browser are skipped")
+        return
+    made = all([add(2, name) for name in ("One", "Two", "Three")])
+    with sync_playwright() as p:
+        br = p.chromium.launch()
+        pg = br.new_page(viewport={"width": 1400, "height": 900}, locale="en-US", timezone_id="UTC")
+        errs, got = [], None
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        items = "[].map.call(document.querySelectorAll('.pmenu button'), function (b) { return b.textContent; })"
+        levels = ("[].map.call(document.querySelectorAll('.plist a:not(.pv)'), function (a) { return a.textContent + '|' + "
+                  "a.className + '|' + getComputedStyle(a).paddingLeft; })")
+
+        def menu(n):
+            pg.click(".plist a[href='#s2-%d']" % n, button="right")
+            m = pg.evaluate(items)
+            pg.keyboard.press("Escape")
+            return m
+
+        try:
+            pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s2.html"))
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            key = pg.evaluate("document.getElementById('s2-4').getAttribute('data-g')")
+            before = [menu(1), menu(2), menu(3), menu(4), pg.evaluate(levels)]
+            pg.click(".plist a[href='#s2-3']")
+            pg.click(".plist a[href='#s2-4']", button="right")
+            with pg.expect_request(lambda r: "/onechange" in r.url, timeout=60000) as qi:
+                with pg.expect_navigation(timeout=120000):
+                    pg.click(".pmenu button >> text=Increase Indent")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            inn = [qi.value.post_data, pg.evaluate("location.hash"), menu(3), menu(4), pg.evaluate(levels)]
+            pg.click(".plist a[href='#s2-4']", button="right")
+            with pg.expect_request(lambda r: "/onechange" in r.url, timeout=60000) as qo:
+                with pg.expect_navigation(timeout=120000):
+                    pg.click(".pmenu button >> text=Decrease Indent")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            out = [qo.value.post_data, pg.evaluate("location.hash"), menu(3), menu(4), pg.evaluate(levels)]
+            # the last page a subpage of the one before it, and that one
+            # deleted: Delete asks, and says that the subpage stays
+            pg.click(".plist a[href='#s2-5']", button="right")
+            with pg.expect_navigation(timeout=120000):
+                pg.click(".pmenu button >> text=Increase Indent")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            sub = [menu(4), menu(5)]
+            # ... and the Move/Copy box says that a move leaves the subpage
+            pg.click(".plist a[href='#s2-4']", button="right")
+            pg.click(".pmenu button >> text=Move/Copy")
+            sub.append(pg.evaluate("[].map.call(document.querySelectorAll('.pmenu .pmnote'), function (d) { "
+                                   "return d.textContent; })"))
+            pg.keyboard.press("Escape")
+            pg.click(".plist a[href='#s2-4']", button="right")
+            pg.click(".pmenu button >> text=Delete")
+            ask = pg.evaluate("""(function () {
+                var m = document.querySelector('.pmenu');
+                return [m.getAttribute('role'), m.querySelector('.pmttl').textContent,
+                        [].map.call(m.querySelectorAll('.pmask'), function (d) { return d.textContent; }),
+                        [].map.call(m.querySelectorAll('button'), function (b) { return b.textContent; }),
+                        document.activeElement.textContent];
+            })()""")
+            with pg.expect_request(lambda r: "/onechange" in r.url, timeout=60000) as qd:
+                with pg.expect_navigation(timeout=120000):
+                    pg.click(".pmrow button >> text=Delete")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            dele_ = [sub, ask, qd.value.post_data, pg.evaluate("location.hash"), pg.evaluate(levels), menu(3), menu(4)]
+            got = [before, inn, out, errs, dele_]
+        except Exception as e:
+            got = "%s: %s" % (type(e).__name__, str(e)[:300])
+        br.close()
+    new, move, dele = "New Page", "Move/Copy\u2026", "Delete\u2026"
+    flat = ["Read from SharePoint||12px", "Second page|l2|32px", "One||12px", "Two||12px", "Three||12px"]
+    want = [[[new, move], [new, move], [new, dele, move], [new, dele, move, "Increase Indent"], flat],
+            ["level %s in\n" % (key if isinstance(got, list) else ""), "#s2-3", [new, move],
+             [new, dele, move, "Decrease Indent"], flat[:3] + ["Two|l2|32px", "Three||12px"]],
+            ["level %s out\n" % (key if isinstance(got, list) else ""), "#s2-3", [new, dele, move],
+             [new, dele, move, "Increase Indent"], flat], []]
+    check(made and isinstance(got, list) and got[:4] == want,
+          "in Chromium: Increase Indent in the menu of a page that may become a subpage and of no other - not the "
+          "section's first, not the sample's, not the one after them -; chosen, the change is sent, the section "
+          "read again shows the page indented, the page shown stays, and its menu has Decrease Indent, the page "
+          "before it no Delete; chosen, all is as before (%s)" % (got[:4] if isinstance(got, list) else got,))
+    want = [[[new, dele, move, "Increase Indent"], [new, dele, move, "Decrease Indent"],
+             ["If the page is moved, its subpages stay here, as subpages of the page before it."]],
+            ["alertdialog", "Two",
+             ["Delete this page? It does not go to the notebook's recycle bin, and it cannot be restored here.",
+              "Its subpages stay: they become subpages of the page before it."], ["Delete", "Cancel"], "Cancel"],
+            "unpage %s\n" % (key if isinstance(got, list) else ""), "#s2-3",
+            flat[:3] + ["Three|l2|32px"], [new, move], [new, dele, move, "Decrease Indent"]]
+    check(isinstance(got, list) and len(got) == 5 and got[4] == want,
+          "... a subpage has Delete in its menu, and so has the page above it, whose Move/Copy box says that a "
+          "move leaves the subpage here; Delete of that page asks first and says that its subpages stay; chosen, "
+          "the page is gone and its subpage is the subpage of the page before it (%s)"
+          % (got[4] if isinstance(got, list) and len(got) == 5 else got,))
+
+
+def onenote_copy_browser_checks(base):
+    """Move/Copy in Chromium (web/onenote.js, "a page moved or copied"), in
+    the notebook onenote_copy_checks made, section A shown: the page list's
+    menu has Move/Copy for a page; its box names the page, lists the
+    notebook's sections with the page's own chosen, and has Move only for a
+    page that can be taken out; the arrow keys choose; Copy copies the page
+    to the section chosen and says so, Move moves it and shows the page
+    before it; a page added in a section whose pages have versions is the
+    one shown afterwards (its place counts pages, not versions)."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - Move/Copy in a browser is skipped")
+        return
+    titles = lambda k: [t[0] for t in re.findall(rb'<article class="page".*?<h3[^>]*>([^<]*)</h3>()',
+                                                 req("GET", base + "s%d.html" % k, port=SWITCH_PORT)[2], re.S)]
+    said = "document.getElementById('onestat').textContent"
+
+    def wait_said(pg, what):
+        # polled: the page's policy refuses a string given to be evaluated
+        for _ in range(600):
+            if pg.evaluate("%s.indexOf(%s) >= 0" % (said, json.dumps(what))):
+                return True
+            pg.wait_for_timeout(100)
+        return False
+
+    with sync_playwright() as p:
+        br = p.chromium.launch()
+        pg = br.new_page(viewport={"width": 1400, "height": 900}, locale="en-US", timezone_id="UTC")
+        errs, got = [], None
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        try:
+            pg.goto("http://127.0.0.1:%d%s" % (SWITCH_PORT, base + "s0.html"))
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            items = "[].map.call(document.querySelectorAll('.pmenu button'), function (b) { return b.textContent; })"
+            box = """(function () {
+                var m = document.querySelector('.pmenu.pmmove'), l = m.querySelector('.pmlist');
+                return [m.getAttribute('role'), m.querySelector('.pmttl').textContent, m.querySelector('.pmask').textContent,
+                        [].map.call(l.children, function (o) { return [o.textContent, o.getAttribute('role'),
+                                                                          o.getAttribute('aria-selected')]; }),
+                        l.getAttribute('aria-activedescendant'), document.activeElement === l,
+                        [].map.call(m.querySelectorAll('.pmrow button'), function (b) { return b.textContent; })];
+            })()"""
+            # a page that shares its series: Move/Copy, and in its box no Move
+            pg.click(".plist a[href='#s0-2']", button="right")
+            menu = pg.evaluate(items)
+            pg.click(".pmenu button >> text=Move/Copy")
+            shared = pg.evaluate(box)
+            unnoted = pg.evaluate("document.querySelectorAll('.pmenu .pmnote').length")
+            pg.keyboard.press("ArrowDown")
+            pg.keyboard.press("ArrowDown")
+            pg.keyboard.press("End")
+            pg.keyboard.press("ArrowUp")
+            pg.keyboard.press("Home")
+            pg.keyboard.press("ArrowDown")
+            picked = pg.evaluate("[document.querySelector('.pmlist').getAttribute('aria-activedescendant'), "
+                                 "document.querySelectorAll('.pmlist [aria-selected=true]').length]")
+            before_b = titles(1)
+            with pg.expect_response(lambda r: r.url.endswith("/onecopy"), timeout=120000) as ri:
+                pg.click(".pmrow button >> text=Copy")
+            sent = ri.value.request.post_data
+            ok1 = wait_said(pg, "Page copied to")
+            copied = [pg.evaluate(said), pg.evaluate("document.querySelector('.pmenu') === null"), titles(1)[len(before_b):]]
+            # a page that has versions: the box says that they stay behind;
+            # Escape closes the box and sends nothing
+            pg.click(".plist a[href='#s0-1']", button="right")
+            pg.click(".pmenu button >> text=Move/Copy")
+            notes = "[].map.call(document.querySelectorAll('.pmenu .pmnote'), function (n) { return n.textContent; })"
+            noted = pg.evaluate(notes)
+            pg.keyboard.press("Escape")
+            closed = [pg.evaluate("document.querySelector('.pmenu') === null"), titles(1)[len(before_b):], noted]
+            # a page added here, where pages have versions: it is the one
+            # shown afterwards - then moved to B: gone here, the page before
+            # it shown, the last page there
+            n0 = len(titles(0))
+            pg.click("#onepage")
+            pg.keyboard.type("Goes Away")
+            with pg.expect_navigation(timeout=120000):
+                pg.keyboard.press("Enter")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            added = [pg.evaluate("location.hash"), pg.evaluate("document.querySelector('.page:target h3') ? "
+                                                              "document.querySelector('.page:target h3').textContent : ''")]
+            # changed here while it is copied to be moved: the copy's
+            # request is held back until a change of the page's title is
+            # saved - the page is then not taken away, and that is said
+            held = []
+            pg.route("**/onecopy", lambda r: held.append(r))
+            pg.click(".plist a[href='#s0-%d']" % (n0 + 1), button="right")
+            pg.click(".pmenu button >> text=Move/Copy")
+            pg.click(".pmlist [role=option] >> text=B Target")
+            pg.click(".pmrow button >> text=Move")
+            for _ in range(300):
+                if held:
+                    break
+                pg.wait_for_timeout(100)
+            pg.click("#s0-%d h3" % (n0 + 1))
+            pg.keyboard.press("End")
+            pg.keyboard.type(" now")
+            with pg.expect_response(lambda r: r.url.endswith("/onesave"), timeout=120000):
+                pg.keyboard.press("Control+s")
+            held[0].continue_()
+            ok2 = wait_said(pg, "changed here meanwhile")
+            pg.unroute("**/onecopy")
+            stays = [ok2, pg.evaluate(said), titles(0)[n0:], titles(1)[-1:]]
+            pg.click(".plist a[href='#s0-%d']" % (n0 + 1), button="right")
+            pg.click(".pmenu button >> text=Move/Copy")
+            own = pg.evaluate(box)
+            pg.click(".pmlist [role=option] >> text=B Target")
+            with pg.expect_navigation(timeout=180000):
+                pg.click(".pmrow button >> text=Move")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            moved = [pg.evaluate("location.hash"), titles(0)[n0:], titles(1)[-2:]]
+            got = [menu, shared, picked, sent, ok1, copied, closed, added, own[2], own[6], moved, errs, stays, unnoted]
+        except Exception as e:
+            got = "%s: %s" % (type(e).__name__, str(e)[:300])
+        br.close()
+    secs = [["A Source", "option", "true"], ["B Target", "option", "false"], ["C Read Only", "option", "false"],
+            ["D By GetFile", "option", "false"]]
+    key = re.search(r"p=([0-9a-f]{32}\.[0-9]+)", got[3] if isinstance(got, list) and got[3] else "")
+    check(isinstance(got, list) and got[0] == ["New Page", "Move/Copy\u2026"] and
+          got[1] == ["dialog", "Move or Copy Page", "Choose the section \u201cSecond page\u201d goes to. The page is "
+                     "added there as the last one.", secs, "pmsec0", True, ["Copy", "Cancel"]],
+          "in Chromium: the page list's menu has Move/Copy for a page; its box names the page and lists the "
+          "notebook's sections, the page's own chosen, the list in focus - and, for a page that shares its page "
+          "series, Copy and Cancel but no Move (%s)" % (got if not isinstance(got, list) else got[:2],))
+    check(isinstance(got, list) and got[2] == ["pmsec1", 1] and key is not None and
+          got[3] == "s=0&t=1&m=0&p=" + key.group(1) and got[4] and
+          got[5] == ["Page copied to \u201cB Target\u201d.", True, [b"Second page"]] and
+          got[6] == [True, [b"Second page"], ["The page\u2019s earlier versions are not copied: they stay in this "
+                                              "section."]] and got[13] == 0,
+          "... the arrow keys, Home and End choose a section; Copy sends the page there and says so; for a page "
+          "that has versions the box says that they stay behind, and for no other; Escape closes the box and sends "
+          "nothing (%s)" % (got if not isinstance(got, list) else got[2:7] + got[13:],))
+    check(isinstance(got, list) and got[7][1] == "Goes Away" and re.match(r"#s0-[0-9]+$", got[7][0] or "") is not None and
+          got[12] == [True, "The page was copied to \u201cB Target\u201d, but it was changed here meanwhile, so it was "
+                            "not taken out of this section: it is in both now.", [b"Goes Away now"], [b"Goes Away now"]],
+          "... a page added where pages have versions is the one shown afterwards; a page that is changed here "
+          "while it is copied to be moved is not taken out of its section, and that is said (%s)"
+          % (got if not isinstance(got, list) else [got[7], got[12]],))
+    check(isinstance(got, list) and "\u201cGoes Away now\u201d" in got[8] and got[9] == ["Move", "Copy", "Cancel"] and
+          got[10][1] == [] and got[10][2] == [b"Goes Away now", b"Goes Away now"] and got[10][0] != got[7][0] and
+          got[11] == [],
+          "... its box has Move; moved, it is the other section's last page and gone here, the page before it "
+          "shown; no script error (%s)" % (got if not isinstance(got, list) else got[8:12],))
+
+
 def onenote_change_checks(logpath, form, hdr, sample):
     """Changes to a page as the editing view sends them (app.c,
     h_onenote_change, h_onenote_upload): the section read through cobalt, the
@@ -3983,7 +4832,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
                    "para 1 0 1\nrun 0 a \nrun 1 bold red\n" % g)
     log = open(logpath).read()
     st2, g2, art = page1()
-    box = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:960px 0 0 96px;width:672px">\n'
+    box = re.search(rb'<div class="el w" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:960px 0 0 96px;min-width:672px">\n'
                     rb'(.*?)</div>', art, re.S)
     paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(2)) if box else []
     check(st == 200 and changed(a) and a["keys"] == [p[0].decode() for p in paras] and
@@ -4004,7 +4853,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st, a = change("outline %s %s 0 0 0\nfmt 0 0 - - -\npara 1 1 0 %s\npara 2 0 2 was %s\nrun 0 Rewritten second\n"
                    % (g, okey, hkey, bkey))
     st2, g2, art = page1()
-    box = re.search(rb'<div class="el" data-o="%s" style="margin:960px 0 0 96px;width:672px">\n(.*?)</div>'
+    box = re.search(rb'<div class="el w" data-o="%s" style="margin:960px 0 0 96px;min-width:672px">\n(.*?)</div>'
                     % okey.encode(), art, re.S)
     paras = re.findall(rb'<p data-k="([0-9a-f]{32}\.[0-9]+)"([^>]*)>(.*?)</p>', box.group(1)) if box else []
     keys = [p[0].decode() for p in paras]
@@ -4049,7 +4898,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st2, g2, art = page1()
     # as OneNote inserts a picture: the one paragraph of an outline of its
     # own, as wide (onepkg.h, one_pkg_new_picture), marked as the user's
-    pic = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:1440px 0 0 144px;width:192px">\n'
+    pic = re.search(rb'<div class="el w" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:1440px 0 0 144px;min-width:192px">\n'
                     rb'<p class="pic" data-c="[0-9a-f]{32}\.[0-9]+" data-l="1" style="margin-left:0px;"([^>]*)>'
                     rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px"></p>',
                     art)
@@ -4078,7 +4927,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st, a = change("outline %s new 2 80 14\nfmt 0 0 - - -\npara 1 0 0\nrun 0 Above the picture\n"
                    "picture 1 4 2 8 4 .png %d\n" % (g, len(big)))
     st2, g2, art = page1()
-    inol = re.search(rb'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:3840px 0 0 96px;width:672px">\n'
+    inol = re.search(rb'<div class="el w" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:3840px 0 0 96px;min-width:672px">\n'
                      rb'<p [^>]*>Above the picture</p>\n<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)"[^>]*>'
                      rb'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)"', art)
     check(st == 200 and changed(a) and len(a["keys"]) == 2 and inol and a["keys"][1] == inol.group(1).decode() and
@@ -4098,7 +4947,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
     art2 = re.search(rb'<article class="page" id="s0-2" data-g="([0-9a-f]{32}\.[0-9]+)">(.*?)</article>', body, re.S)
     g2 = art2.group(1).decode() if art2 else "none"
-    ol2 = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)"', art2.group(2)).group(1).decode() if art2 else "x"
+    ol2 = re.search(rb'<div class="el(?: w)?" data-o="([0-9a-f]{32}\.[0-9]+)"', art2.group(2)).group(1).decode() if art2 else "x"
     st, a = change("ink %s\npen 102040 50 50 0 0 0\nstroke 0 2540 12700 5080 13970\n" % g2)
     key = a.get("keys", [None])[0] if isinstance(a, dict) else None
     st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
@@ -4136,7 +4985,7 @@ def onenote_change_checks(logpath, form, hdr, sample):
         st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
         art = re.search(rb'<article class="page" id="s0-2".*?</article>', body, re.S)
         art = art.group(0) if art else b""
-        box = re.search(rb'<div class="el" data-o="%s" style="[^"]*?(?:;z-index:([0-9]+))?[;"]' % ol2.encode(), art)
+        box = re.search(rb'<div class="el(?: w)?" data-o="%s" style="[^"]*?(?:;z-index:([0-9]+))?[;"]' % ol2.encode(), art)
         ink = re.search(rb'<svg class="ink[^"]*" data-o="%s"[^>]*?(?:z-index:([0-9]+);)?width' %
                         sample_ink.encode(), art)
         num = lambda m: int(m.group(1)) if m and m.group(1) else None
@@ -4170,8 +5019,8 @@ def onenote_change_checks(logpath, form, hdr, sample):
                    "cell\npara 1 0 0\nrun 0 Cell B\nendtable\n" % g)
     keys = a.get("keys", []) if isinstance(a, dict) else []
     st2, g2, art = page1()
-    tb = re.search(rb'<div class="el" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:2880px 0 0 96px(?:;z-index:[0-9]+)?;'
-                   rb'width:672px">\n'
+    tb = re.search(rb'<div class="el w" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:2880px 0 0 96px(?:;z-index:[0-9]+)?;'
+                   rb'min-width:672px">\n'
                    rb'<table class="tb" data-t="([0-9a-f]{32}\.[0-9]+)" data-l="1"[^>]*><colgroup><col style="width:96px">'
                    rb'<col style="width:144px"></colgroup>\n<tr><td><p data-k="([^"]+)"[^>]*>Cell A</p>\n</td>'
                    rb'<td><p data-k="([^"]+)"[^>]*>Cell B</p>\n</td></tr>\n</table>', art)
@@ -4209,6 +5058,49 @@ def onenote_change_checks(logpath, form, hdr, sample):
           "a host that does not offer cobalt for the section: \"unsupported\", logged (%s)" % a)
     st, a = change("remove %s %s\n" % (g, okey), 2)
     check(st == 200 and a == {"ok": False, "why": "denied"}, "a section this user may not change: \"denied\" (%s)" % a)
+    # a page taken out of the section (lokworker.c, "unpage": the page
+    # list's menu): the sample's two pages are named by one page series,
+    # a page added through the server by a series of its own - only that
+    # one can go, and the view says so (onehtml.c, data-x)
+
+    def listed():
+        st, h, body = req("GET", base + "s0.html", port=SWITCH_PORT)
+        nav = re.search(rb'<nav class="plist">\n(.*?)</nav>', body, re.S)
+        links = re.findall(rb'<a (?:class="l[23]" )?href="#s0-([0-9]+)"( data-x="1")?(?: data-[id]="1")*>([^<]*)</a>',
+                           nav.group(1) if nav else b"")
+        keys = re.findall(rb'<article class="page" id="s0-[0-9]+" data-g="([0-9a-f]{32}\.[0-9]+)">', body)
+        return [(t.decode(), bool(x)) for _, x, t in links], [k.decode() for k in keys]
+
+    st, h, b = req("POST", base + "onepage", urllib.parse.urlencode({"s": "0", "name": "Spare page"}).encode(), hdr,
+                   port=SWITCH_PORT)
+    pages0, keys0 = listed()
+    check(st == 200 and json.loads(b) == {"ok": True} and len(pages0) == 3 and len(keys0) == 3 and
+          [x for _, x in pages0] == [False, False, True] and pages0[2][0] == "Spare page",
+          "the page list says which page can be taken out of the section: the one alone in its page series, not "
+          "the two that share one (%s)" % pages0)
+    if len(keys0) == 3:
+        content = FILES["chsec"]["content"]
+        st, a = change("unpage %s\n" % keys0[0])
+        st2, a2 = change("unpage %s more\n" % keys0[2])
+        st3, a3 = change("unpage %s\n" % okey)
+        log = open(logpath).read()
+        check(st == 200 and a == {"ok": False, "why": "failed"} and st2 == 200 and a2 == {"ok": False, "why": "failed"} and
+              st3 == 200 and a3 == {"ok": False, "why": "conflict"} and FILES["chsec"]["content"] == content and
+              "the page's metadata does not say its GUID and its level" in log,
+              "a page that shares its series, in a section whose pages are named by no GUID (the sample), is not "
+              "taken out, and the log says why; nor is anything for a line that says more than the page, or for "
+              "what is no page (a conflict) - the section as it was (%s %s %s)" % (a, a2, a3))
+        del cobalt_applied[:]
+        st, a = change("unpage %s\n" % keys0[2])
+        pages1, keys1 = listed()
+        check(st == 200 and a == {"ok": True} and cobalt_applied == [("chsec", "applied")] and
+              pages1 == [(t, False) for t, _ in pages0[:2]] and keys1 == keys0[:2] and
+              "OneNote: page changed: A Changes.one: a page taken out of the section (" in open(logpath).read(),
+              "the spare page taken out of the section: the list has the two pages it had, each with its identity, "
+              "and the log says what was done (%s %s)" % (a, pages1))
+        st, a = change("unpage %s\n" % keys0[2])
+        check(st == 200 and a == {"ok": False, "why": "conflict"},
+              "taken out a second time: a conflict, as the page is not there any more (%s)" % a)
     onenote_change_browser_checks(base)
     onenote_ink_browser_checks(base)
     onenote_kept_browser_checks(base)
@@ -5475,6 +6367,15 @@ def onenote_kept_browser_checks(base):
             out.append(lines_of(pg, ["para", "align", "run"])[-4:])
             choose(pg, "Alpha")
             pg.keyboard.type("Gamma")
+            # the ribbon follows the selection, which the browser reports
+            # after the key (selectionchange): waited for, as a busy
+            # machine answers the question below before that event comes
+            # (asked again and again: the page's policy lets no string be
+            # evaluated in it, which is how a browser waits for a condition)
+            for _ in range(50):
+                if pg.evaluate("document.querySelector('.ralign button.on') !== null"):
+                    break
+                pg.wait_for_timeout(100)
             out.append(pg.evaluate("[].map.call(document.querySelectorAll('.ralign button.on'), function (x) { return "
                                    "x.textContent; })"))
             pg.keyboard.press("Control+s")
@@ -5495,6 +6396,105 @@ def onenote_kept_browser_checks(base):
               True, [["Gamma stands here", None, "start"], ["Beta stands there", "2", "right"]], []],
              "Paragraph Alignment: a paragraph centred and read back so, still centred once its text changes; the "
              "menu marks it; two paragraphs set right and one of them left again")
+
+        def spaced():
+            """the room around a paragraph's lines (ParagraphSpaceBefore,
+            ParagraphSpaceAfter, ParagraphLineSpacingExact) and an outline's
+            width: nothing in the ribbon sets them, so the outline comes as
+            a change with "space" lines - what the page would send back"""
+            pg = fresh()
+            g = pg.evaluate("document.querySelector('.page').getAttribute('data-g')")
+            long_ = "wide " * 60
+
+            def post(text):
+                st, h, a = req("POST", base + "onechange?s=0", text.encode("utf-8"),
+                               {"Content-Type": "text/plain; charset=utf-8"}, port=SWITCH_PORT)
+                return st == 200 and json.loads(a).get("ok") is True
+
+            # 0.416667 half-inches (20 px) before and after and for a line;
+            # 0.208333 (10 px) after; a line of 10 px, which is less than
+            # the letters need; none - and what is no length refused
+            made = post("outline %s new 2 90 14\nfmt 0 0 - - -\npara 1 0 0\nspace 1054168405 1054168405 1054168405\n"
+                        "run 0 Roomy stands\npara 1 0 0\nspace - 1045779797 -\nrun 0 After stands\n"
+                        "para 1 0 0\nspace - - 1045779797\nrun 0 Tight stands\n"
+                        "para 1 0 0\nrun 0 Close stands\n" % g)
+            bad = [post("outline %s new 2 95 14\nfmt 0 0 - - -\npara 1 0 0\n%s\nrun 0 Askew\n" % (g, line))
+                   for line in ("space 1120403457 - -", "space - - -", "space 1 2", "space 1 2 3 4",
+                                "space 1 - -\nspace 1 - -")]
+            # a narrow outline (4 half-inches: 192 px) whose picture is
+            # 768 px wide, and one as narrow with text alone
+            png = tiny_png(64, 16)
+            up = req("POST", base + "oneup?s=0&n=0", png, {"Content-Type": "application/octet-stream"},
+                     port=SWITCH_PORT)[0]
+            wide = post("outline %s new 2 100 4\nfmt 0 0 - - -\npara 1 0 0\nrun 0 %sstands\n"
+                        "picture 1 16 4 16 4 .png %d\n" % (g, long_, len(png)))
+            slim = post("outline %s new 2 120 4\nfmt 0 0 - - -\npara 1 0 0\nrun 0 %sstays\n" % (g, long_))
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            pg.sent[:] = []
+            look = ("[].map.call(document.querySelectorAll('.el[data-o] > p'), function (x) { var s = "
+                    "getComputedStyle(x); return [x.textContent, x.getAttribute('data-sp'), s.marginTop, s.marginBottom, "
+                    "s.lineHeight]; }).filter(function (x) { return / stands$/.test(x[0]) && x[0].length < 40; })")
+            out = [made, bad, up, wide, slim, pg.evaluate(look)]
+            # the line's height is the least one: 20 px where the letters
+            # need less, and what they need - as in the paragraph without -
+            # where it is 10 px
+            out.append(pg.evaluate("""(function () {
+                var h = {};
+                [].forEach.call(document.querySelectorAll('.el[data-o] > p'), function (x) {
+                  var m = /^(Roomy|Tight|Close) stands$/.exec(x.textContent);
+                  if (m) h[m[1]] = Math.round(x.getBoundingClientRect().height);
+                });
+                return [h.Roomy, h.Tight === h.Close && h.Close > 10]; })()"""))
+            # the widths: the outline with the picture is as wide as the
+            # picture and its text runs to that width; the other keeps the
+            # width the section says, however long its text
+            out.append(pg.evaluate("""(function () {
+                var r = [];
+                [].forEach.call(document.querySelectorAll('.el.w[data-o]'), function (b) {
+                  var p = b.querySelector('p:not(.pic)'), i = b.querySelector('p.pic img');
+                  if (p && /wide (stands|stays)$/.test(p.textContent)) r.push([b.style.minWidth,
+                    Math.round(p.getBoundingClientRect().width), i ? Math.round(i.getBoundingClientRect().width) : 0]);
+                });
+                return r; })()"""))
+            # the paragraph with room changed: sent with its room, bit for
+            # bit; Enter in the one with room after it: the new paragraph
+            # has the same
+            choose(pg, "Roomy")
+            pg.keyboard.press("End")
+            pg.keyboard.type(" still")
+            pg.keyboard.press("Control+s")
+            stat(pg, "Saved")
+            out.append(lines_of(pg, ["para", "space", "run"]))
+            choose(pg, "After stands")
+            pg.keyboard.press("End")
+            pg.keyboard.press("Enter")
+            pg.keyboard.type("Next stands")
+            look = look.replace("/ stands$/", "/ stands( still)?$/")
+            out += saved_again(pg, look)
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("space", spaced,
+             [True, [False] * 5, 200, True, True,
+              [["Roomy stands", "1054168405 1054168405 1054168405", "20px", "20px", "20px"],
+               ["After stands", "- 1045779797 -", "0px", "10px", "normal"],
+               ["Tight stands", "- - 1045779797", "0px", "0px", "10px"],
+               ["Close stands", None, "0px", "0px", "normal"]],
+              [20, True],
+              [["192px", 768, 768], ["192px", 192, 0]],
+              ["para 1 0 0 was KEY", "space 1054168405 1054168405 1054168405", ("0 0 - - -", "Roomy stands still"),
+               "para 1 0 0 KEY", "para 1 0 0 KEY", "para 1 0 0 KEY"],
+              True,
+              [["Roomy stands still", "1054168405 1054168405 1054168405", "20px", "20px", "20px"],
+               ["After stands", "- 1045779797 -", "0px", "10px", "normal"],
+               ["Next stands", "- 1045779797 -", "0px", "10px", "normal"],
+               ["Tight stands", "- - 1045779797", "0px", "0px", "10px"],
+               ["Close stands", None, "0px", "0px", "normal"]], []],
+             "the room around a paragraph's lines: shown, refused where it is no length, the line's height the "
+             "least one, kept bit for bit when its text changes, taken by the paragraph Enter makes; an outline as "
+             "wide as its picture, its text running to that width, and no wider than the section says for text "
+             "alone")
 
         def dialog(pg):
             """the Link dialog as it is: its fields' values, what it says
@@ -5812,6 +6812,96 @@ def onenote_kept_browser_checks(base):
         step("repair", repaired, [[True, "Repair"], [[False], 1], True, True, ["repair"], [[True], 0, True], []],
              "a picture OneNote for Windows does not show, of an earlier version of this server: a bar over the page "
              "offers to repair it; its file is written anew as OneNote finds it, the picture the same")
+
+        def page_menu():
+            """the page list's menu (web/onenote.js, pageMenuOpen): what it
+            offers for a page that shares its page series, for one that is
+            alone in its own, and on the list's empty part; its keys; and
+            Delete, which asks first and takes the page shown out of the
+            section"""
+            pg = fresh()
+            n0 = pg.evaluate("document.querySelectorAll('.plist a').length")
+            # a page of its own series: added as the page column's button
+            # adds one, shown once the page is read again
+            pg.click("#onepage")
+            pg.fill(".newsec", "Spare page")
+            with pg.expect_event("load", timeout=60000):
+                pg.keyboard.press("Enter")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            menu = ("(function () { var m = document.querySelector('.pmenu'); return m ? [m.getAttribute('role'), "
+                    "[].map.call(m.querySelectorAll('button'), function (b) { return b.textContent; }), "
+                    "m.querySelectorAll('button:disabled, [aria-disabled]').length, "
+                    "document.activeElement ? document.activeElement.textContent : null] : null; })()")
+            out = [pg.evaluate("[document.querySelectorAll('.plist a').length, location.hash, "
+                               "[].map.call(document.querySelectorAll('.plist a'), function (a) { return "
+                               "a.getAttribute('data-x'); })]") == [n0 + 1, "#s0-%d" % (n0 + 1), [None] * n0 + ["1"]]]
+            # the first page shares its series: New Page and Move/Copy, no
+            # Delete, nothing greyed; Escape closes it and the page's link
+            # has the focus
+            pg.click(".plist a >> nth=0", button="right")
+            out.append(pg.evaluate(menu))
+            pg.keyboard.press("Escape")
+            out.append(pg.evaluate("[document.querySelector('.pmenu') === null, document.activeElement === "
+                                   "document.querySelector('.plist a')]"))
+            # the list's empty part: New Page, which opens the title's box
+            box = pg.evaluate("(function () { var r = document.querySelector('.plist').getBoundingClientRect(); "
+                              "return [r.left + r.width / 2, r.bottom - 12]; })()")
+            pg.mouse.click(box[0], box[1], button="right")
+            out.append(pg.evaluate(menu))
+            pg.click(".pmenu button")
+            out.append(pg.evaluate("[document.querySelector('.pmenu') === null, document.querySelector('.newsec') "
+                                   "!== null && document.querySelector('.newsec').value]"))
+            pg.keyboard.press("Escape")
+            # the spare page, by the keyboard: the menu under its link, with
+            # Delete too, the arrow keys and End go round; Delete asks,
+            # Cancel has the focus, and Escape leaves the page where it is
+            last = pg.locator(".plist a").last
+            last.focus()
+            pg.evaluate("document.activeElement.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, "
+                        "cancelable: true, button: 0, clientX: 0, clientY: 0 }))")
+            at = pg.evaluate("(function () { var m = document.querySelector('.pmenu').getBoundingClientRect(), a = "
+                             "document.querySelectorAll('.plist a'), r = a[a.length - 1].getBoundingClientRect(); "
+                             "return Math.abs(m.top - r.bottom) < 2 && m.left > r.left && m.right < window.innerWidth; })()")
+            out.append([pg.evaluate(menu), at])
+            pg.keyboard.press("ArrowDown")
+            down = pg.evaluate("document.activeElement.textContent")
+            pg.keyboard.press("End")
+            end = pg.evaluate("document.activeElement.textContent")
+            pg.keyboard.press("ArrowDown")
+            round_ = pg.evaluate("document.activeElement.textContent")
+            pg.keyboard.press("ArrowDown")
+            pg.keyboard.press("Enter")
+            out.append([down, end, round_, pg.evaluate(menu), pg.evaluate(
+                "[document.querySelector('.pmttl').textContent, /recycle bin/.test(document.querySelector('.pmask')"
+                ".textContent)]")])
+            pg.keyboard.press("Escape")
+            out.append(pg.evaluate("[document.querySelector('.pmenu') === null, document.querySelectorAll('.plist a')"
+                                   ".length]") == [True, n0 + 1] and not pg.sent)
+            # Delete: the page shown goes, the one before it is shown, and
+            # the list is as long as it was
+            pg.click(".plist a >> nth=%d" % n0, button="right")
+            pg.click(".pmenu button >> nth=1")
+            with pg.expect_event("load", timeout=60000):
+                pg.click(".pmrow button >> nth=0")
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            out.append([pg.sent[-1].split(" ")[0] if pg.sent else None,
+                        pg.evaluate("[document.querySelectorAll('.plist a').length, location.hash, "
+                                    "[].some.call(document.querySelectorAll('.plist a'), function (a) { return "
+                                    "a.textContent === 'Spare page'; }), document.querySelector('.page:target') !== null]")
+                        == [n0, "#s0-%d" % n0, False, True]])
+            out.append(pg.errs)
+            pg.close()
+            return out
+        step("page menu", page_menu,
+             [True, ["menu", ["New Page", "Move/Copy\u2026"], 0, "New Page"], [True, True],
+              ["menu", ["New Page"], 0, "New Page"], [True, "Untitled Page"],
+              [["menu", ["New Page", "Delete\u2026", "Move/Copy\u2026"], 0, "New Page"], True],
+              ["Delete\u2026", "Move/Copy\u2026", "New Page", ["alertdialog", ["Delete", "Cancel"], 0, "Cancel"],
+               ["Spare page", True]],
+              True, ["unpage", True], []],
+             "the page list's menu: New Page and Move/Copy for a page that shares its series, New Page alone on the "
+             "list's empty part, Delete too for a page of its own series, nothing greyed; its keys; Delete asks "
+             "with Cancel in focus, and takes the page shown out of the section, the one before it shown then")
         b.close()
 
 

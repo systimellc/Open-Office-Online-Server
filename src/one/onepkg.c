@@ -247,10 +247,14 @@ typedef struct {
     struct dsc$descriptor_a gv;  size_t ngv;   /* gdata                      */
     struct dsc$descriptor_a xs;                /* one_xguid: decoded
                                                 * references, scratch        */
+    struct dsc$descriptor_a xr;                /* one_xguid: the same with the
+                                                * null ones in their places  */
     struct dsc$descriptor_a cs;                /* one_xguid: decoded object
                                                 * spaces referenced, scratch:
                                                 * beside xs, as an object
                                                 * hands both on at once      */
+    struct dsc$descriptor_a cx;                /* one_xguid: the context of
+                                                * each of cs, as many        */
     struct dsc$descriptor_a po;  size_t npo;   /* pobj: the object space being
                                                 * read                       */
     one_xguid root;                     /* ... and its content root object   */
@@ -1829,8 +1833,10 @@ static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int bl
 *
 * Description: The Extended GUID Array at at, decoded into the scratch table xs
 *              with the null entries left out ([MS-ONESTORE] 2.7.8: "ignore
-*              nulls"); their number in *count. 0 if the array is malformed or
-*              the zone has no room.
+*              nulls"); their number in *count. And into xr as it is, the null
+*              entries in their places - what a copy of the object carries on
+*              -; their number in *all, where the caller wants it (all not
+*              NULL). 0 if the array is malformed or the zone has no room.
 *
 * Parameters:
 *
@@ -1839,6 +1845,7 @@ static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int bl
 *       at         size_t    -               IN
 *       end        size_t    -               IN
 *       count      size_t *  -               OUT
+*       all        size_t *  -               OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
 *               valid pk.
@@ -1849,11 +1856,12 @@ static size_t find_part(const pk *p, const one_xguid *key, uint64_t part, int bl
 *   2026-12-06  Bruli       Claude       New (server packaging)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       The array as it is too, null entries in their places (a page copied)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
+static int decode_refs(pk *p, size_t at, size_t end, size_t *count, size_t *all)
 {
     BLK_IN(p, pk);
     cur c;
@@ -1866,7 +1874,9 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
     /* sized to the count, which c_count has bounded by the bytes left */
     if (k > arr_count(&p->xs)) {
         arr_free1(&p->xs, p->zone);
-        if (!$VMS_STATUS_SUCCESS(arr_get1(&p->xs, sizeof(one_xguid), k, p->zone))) {
+        arr_free1(&p->xr, p->zone);
+        if (!$VMS_STATUS_SUCCESS(arr_get1(&p->xs, sizeof(one_xguid), k, p->zone)) ||
+            !$VMS_STATUS_SUCCESS(arr_get1(&p->xr, sizeof(one_xguid), k, p->zone))) {
             PK_WHY(p, "out of memory");
             return 0;
         }
@@ -1874,10 +1884,13 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
     for (i = 0; i < k; i++) {
         c_xguid(p, &c, &x);
         if (c.bad) return 0;
-        /* a null reference is left out */
+        /* a null reference is left out of xs, and stands in its place in
+         * xr */
+        arr_put(&p->xr, i, &x, sizeof x);
         if (!xnull(&x)) arr_put(&p->xs, m++, &x, sizeof x);
     }
     *count = m;
+    if (all) *all = k;
     return 1;
 }
 
@@ -1888,8 +1901,10 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 *              the scratch table cs: of each Cell ID the object space it names
 *              (its second Extended GUID - the identity a space is handed on
 *              under, read_cell), with the entries that name no space left out,
-*              as null object references are. Their number in *count. 0 if the
-*              array is malformed or the zone has no room.
+*              as null object references are. Their number in *count, and in
+*              *all (where not NULL) the number of the array's entries, those
+*              left out too. 0 if the array is malformed or the zone has no
+*              room.
 *
 * Parameters:
 *
@@ -1898,6 +1913,7 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 *       at         size_t    -               IN
 *       end        size_t    -               IN
 *       count      size_t *  -               OUT
+*       all        size_t *  -               OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
 *               valid pk.
@@ -1908,24 +1924,30 @@ static int decode_refs(pk *p, size_t at, size_t end, size_t *count)
 *   2026-12-06  Bruli       Claude       New (the pages a page series names)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       The number of the array's entries too (*all), the null ones counted
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
+static int decode_cells(pk *p, size_t at, size_t end, size_t *count, size_t *all)
 {
     BLK_IN(p, pk);
     cur c;
     size_t k, i, m = 0;
     cellid x;
     *count = 0;
+    if (all) *all = 0;
     cur_init(p, &c, at, end);
     k = c_count(p, &c);
     if (c.bad) return 0;
-    /* sized to the count, which c_count has bounded by the bytes left */
+    if (all) *all = k;
+    /* sized to the count, which c_count has bounded by the bytes left:
+     * the spaces, and the context of each beside them */
     if (k > arr_count(&p->cs)) {
         arr_free1(&p->cs, p->zone);
-        if (!$VMS_STATUS_SUCCESS(arr_get1(&p->cs, sizeof(one_xguid), k, p->zone))) {
+        arr_free1(&p->cx, p->zone);
+        if (!$VMS_STATUS_SUCCESS(arr_get1(&p->cs, sizeof(one_xguid), k, p->zone)) ||
+            !$VMS_STATUS_SUCCESS(arr_get1(&p->cx, sizeof(one_xguid), k, p->zone))) {
             PK_WHY(p, "out of memory");
             return 0;
         }
@@ -1934,7 +1956,10 @@ static int decode_cells(pk *p, size_t at, size_t end, size_t *count)
         c_cell(p, &c, &x);
         if (c.bad) return 0;
         /* an entry that names no space is left out */
-        if (!xnull(&x.b)) arr_put(&p->cs, m++, &x.b, sizeof x.b);
+        if (!xnull(&x.b)) {
+            arr_put(&p->cx, m, &x.a, sizeof x.a);
+            arr_put(&p->cs, m++, &x.b, sizeof x.b);
+        }
     }
     *count = m;
     return 1;
@@ -2013,6 +2038,8 @@ static int enqueue_cell(pk *p, const cellid *x)
 *   2026-12-06  Bruli       Claude       The object spaces it references handed on
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       Hands on the references with the null ones in their places too
+*   2026-12-22  Bruli       Claude       An object's cell references counted with the null ones (ncells)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2024,7 +2051,7 @@ static int emit_object(pk *p, size_t i)
     gdata dat, jd, kv;
     pobj po;
     one_pkg_object o;
-    size_t j, nrefs, nspaces, k;
+    size_t j, nrefs, nall = 0, nspaces, k;
     int there = 0;
     arr_get(&dcl, sizeof dcl, &p->gd, i);
     arr_get(&dat, sizeof dat, &p->gv, i);
@@ -2040,20 +2067,22 @@ static int emit_object(pk *p, size_t i)
     o.jcid = rd_le32(&p->file, jd.data);
     o.pset.stp = (uint64_t) dat.data;
     o.pset.cb = (uint64_t) dat.len;
-    if (!decode_refs(p, dat.refs, dat.cells, &nrefs)) {
+    if (!decode_refs(p, dat.refs, dat.cells, &nrefs, &nall)) {
         PK_WHY(p, "packaging: an object's references are malformed");
         return 0;
     }
     /* the scratch table as long as what it holds now: a view for the
      * callback, which copies what it keeps */
     arr_head(&o.refs, &p->xs, nrefs);
+    arr_head(&o.all, &p->xr, nall);
     /* the object spaces it references: a page series names its pages so
      * (onemodel.c, which takes a section's pages from them) */
-    if (!decode_cells(p, dat.cells, p->n, &nspaces)) {
+    if (!decode_cells(p, dat.cells, p->n, &nspaces, &o.ncells)) {
         PK_WHY(p, "packaging: an object's references are malformed");
         return 0;
     }
     arr_head(&o.spaces, &p->cs, nspaces);
+    arr_head(&o.ctxs, &p->cx, nspaces);
     dsc64_init(&o.blob);
     if (o.jcid & JCID_IS_FILE_DATA) {
         p->st.files++;
@@ -2314,7 +2343,7 @@ static int walk_from(pk *p, size_t start, const struct dsc$descriptor_a *seen)
         }
         /* its object references, pushed last first so that the first is
          * walked first */
-        if (!decode_refs(p, po.refs, p->n, &nrefs)) continue;
+        if (!decode_refs(p, po.refs, p->n, &nrefs, (size_t *) 0)) continue;
         for (r = nrefs; r-- > 0; ) {
             arr_get(&x, sizeof x, &p->xs, r);
             found = 0;
@@ -2385,23 +2414,29 @@ static int order_cells(pk *p)
 }
 
 /*
-* Function: read_cell
+* Function: read_revs
 *
-* Description: Read the object space x: its cell manifest (through the storage
-*              index; the cell of the default context, whatever context the
-*              reference names - the other contexts are a page's version
-*              history, not what is shown), its current revision, the revisions
-*              that one builds on back to the first, and then those revisions'
-*              object groups from the first forwards, so that a later
-*              declaration of an object comes after the one it replaces. A
-*              space the package does not carry, or one already read, is passed
-*              over.
+* Description: Read the cell whose mapping in the storage index is m: its cell
+*              manifest, its current revision, the revisions that one builds on
+*              back to the first, and then those revisions' object groups from
+*              the first forwards, so that a later declaration of an object
+*              comes after the one it replaces. Before the objects the reader's
+*              caller is told what begins: with no context (ctx NULL) an object
+*              space, the cell being its default context's
+*              (one_pkg_sink.space); with one, that context of the space
+*              (one_pkg_sink.context), whose objects the caller may not want
+*              (ONE_CTX_SKIP) - they are not read then. *read is 1 where
+*              objects were handed on, 0 where there were none to hand on (no
+*              cell manifest, no revision yet) or they were not wanted. 1, or 0
+*              with the reason in p.
 *
 * Parameters:
 *
-*       Parameter  Datatype  const/volatile  Input/Output/Both
-*       p          pk *      -               IN/OUT
-*       x          cellid *  const           IN
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       p          pk *         -               IN/OUT
+*       m          cmap *       const           IN
+*       ctx        one_xguid *  const           IN
+*       read       int *        -               OUT
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
 *               valid pk.
@@ -2409,56 +2444,23 @@ static int order_cells(pk *p)
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-06  Bruli       Claude       New (server packaging)
-*   2026-12-06  Bruli       Claude       Default context first (SharePoint keeps versions)
-*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
-*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       New: out of read_cell, for a space's other contexts (versions)
+*   2026-12-22  Bruli       Claude       A space its reader does not want is left unread too (ONE_CTX_SKIP)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int read_cell(pk *p, const cellid *x)
+static int read_revs(pk *p, const cmap *m, const one_xguid *ctx, int *read)
 {
     BLK_IN(p, pk);
-    size_t i, k, nchain = 0, at, mi = (size_t) -1, cmi;
+    size_t k, nchain = 0, at, cmi;
     struct dsc$descriptor_a chain;
     delem e, cme;
     one_xguid rev;
-    cmap m, y;
-    int ok = 1;
+    int ok = 1, want;
 
-    /* The cell of the space x names, in the default context. A space has a
-     * cell for each context it has revisions in ([MS-ONESTORE] 2.7.3), and
-     * SharePoint keeps a page's version history in contexts of their own
-     * (a page manifest references them); what a reader is shown is the
-     * default context's, as the revision store's walk takes the default
-     * context's revision. So whatever context a reference names, the
-     * default context's cell of that space is read, and only a space that
-     * has none falls back to the cell named (or, failing that, any of its
-     * cells). Once a space is read, all its cells count as read. */
-    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
-        arr_get(&y, sizeof y, &p->cm, i);
-        if (xis(&y.cell.a, 1, &K_ROOT_DATA) && xeq(&y.cell.b, &x->b)) mi = i;
-    }
-    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
-        arr_get(&y, sizeof y, &p->cm, i);
-        if (xeq(&y.cell.a, &x->a) && xeq(&y.cell.b, &x->b)) mi = i;
-    }
-    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
-        arr_get(&y, sizeof y, &p->cm, i);
-        if (xeq(&y.cell.b, &x->b)) mi = i;
-    }
-    if (mi == (size_t) -1) return 1;
-    arr_get(&m, sizeof m, &p->cm, mi);
-    if (m.done) return 1;
-    for (i = 0; i < p->ncm; i++) {
-        arr_get(&y, sizeof y, &p->cm, i);
-        if (xeq(&y.cell.b, &x->b)) {
-            y.done = 1;
-            arr_put(&p->cm, i, &y, sizeof y);
-        }
-    }
-    cmi = find_elem(p, &m.map, DE_CELL_MANIFEST);
+    *read = 0;
+    cmi = find_elem(p, &m->map, DE_CELL_MANIFEST);
     if (cmi == (size_t) -1) return 1;
     arr_get(&cme, sizeof cme, &p->el, cmi);
     mem_fill(&rev, 0, sizeof rev);
@@ -2497,13 +2499,18 @@ static int read_cell(pk *p, const cellid *x)
         }
     }
     if (ok) {
-        p->st.spaces++;
-        if (!p->sink->space(p->user, &m.cell.b)) {
+        /* what begins: the space, or one of its other contexts - either
+         * of which the caller may leave unread (a context is read only
+         * where it says so, a space unless it says not) */
+        want = ctx ? p->sink->context(p->user, &m->cell.b, ctx) : p->sink->space(p->user, &m->cell.b);
+        if (!want) {
             PK_WHY(p, "stopped by the reader's caller");
             ok = 0;
         }
+        *read = ok && (ctx ? want == ONE_CTX_READ : want != ONE_CTX_SKIP);
+        if (!ctx && *read) p->st.spaces++;
     }
-    if (ok) {
+    if (ok && *read) {
         p->npo = 0;
         p->has_root = 0;
         for (k = nchain; ok && k-- > 0; ) {
@@ -2512,7 +2519,89 @@ static int read_cell(pk *p, const cellid *x)
         }
     }
     arr_free1(&chain, p->zone);
-    return ok && order_cells(p);
+    return ok;
+}
+
+/*
+* Function: read_cell
+*
+* Description: Read the object space x: its cell in the default context,
+*              whatever context the reference names - the other contexts are a
+*              page's version history, not what is shown - with its revisions'
+*              objects (read_revs); then the spaces its objects reference are
+*              put in line (order_cells). Then, for a reader that asks for them
+*              (one_pkg_sink.context), each of the space's other cells, in the
+*              storage index's order. A space the package does not carry, or
+*              one already read, is passed over.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       p          pk *      -               IN/OUT
+*       x          cellid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if p is not a
+*               valid pk.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-06  Bruli       Claude       New (server packaging)
+*   2026-12-06  Bruli       Claude       Default context first (SharePoint keeps versions)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       The space's other contexts for a reader that asks (versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int read_cell(pk *p, const cellid *x)
+{
+    BLK_IN(p, pk);
+    size_t i, mi = (size_t) -1;
+    cmap m, y;
+    int ok, read = 0;
+
+    /* The cell of the space x names, in the default context. A space has a
+     * cell for each context it has revisions in ([MS-ONESTORE] 2.7.3), and
+     * SharePoint keeps a page's version history in contexts of their own
+     * (a page manifest references them); what a reader is shown is the
+     * default context's, as the revision store's walk takes the default
+     * context's revision. So whatever context a reference names, the
+     * default context's cell of that space is read, and only a space that
+     * has none falls back to the cell named (or, failing that, any of its
+     * cells). Once a space is read, all its cells count as read. */
+    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xis(&y.cell.a, 1, &K_ROOT_DATA) && xeq(&y.cell.b, &x->b)) mi = i;
+    }
+    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xeq(&y.cell.a, &x->a) && xeq(&y.cell.b, &x->b)) mi = i;
+    }
+    for (i = 0; mi == (size_t) -1 && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xeq(&y.cell.b, &x->b)) mi = i;
+    }
+    if (mi == (size_t) -1) return 1;
+    arr_get(&m, sizeof m, &p->cm, mi);
+    if (m.done) return 1;
+    for (i = 0; i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (xeq(&y.cell.b, &x->b)) {
+            y.done = 1;
+            arr_put(&p->cm, i, &y, sizeof y);
+        }
+    }
+    /* the spaces its objects reference are put in line before another
+     * cell's objects are read: read_revs notes a cell's objects in the
+     * place of the last one's */
+    ok = read_revs(p, &m, (const one_xguid *) 0, &read) && (!read || order_cells(p));
+    for (i = 0; ok && p->sink->context && i < p->ncm; i++) {
+        arr_get(&y, sizeof y, &p->cm, i);
+        if (i != mi && xeq(&y.cell.b, &x->b)) ok = read_revs(p, &y, &y.cell.a, &read);
+    }
+    return ok;
 }
 
 /* the envelope of a cobalt answer: the writer reads the same answer as the
@@ -2620,9 +2709,13 @@ typedef struct {
     int      found;
 } wobj;
 
-/* an object space that gets a new revision */
+/* an object space that gets a new revision - in its cell of the default
+ * context, which is what a reader is shown, or, with has_ctx, in its cell
+ * of the context ctx (a page's version history is in one of its own) */
 typedef struct {
     one_xguid osid;
+    one_xguid ctx;               /* has_ctx: the context whose cell it is     */
+    int       has_ctx;
     size_t    map;               /* its cell's mapping (pkw.wm)               */
     one_xguid rev;               /* its current revision: the new one's base  */
     one_xguid cm_old;            /* its current cell manifest                 */
@@ -2953,11 +3046,12 @@ static int w_rev_part(pk *p, const soh *h, void *ctx)
 * Function: w_space
 *
 * Description: Find, for the edited space k, what its new revision builds on:
-*              the cell the reader reads (its cell in the default context),
-*              that cell's manifest and current revision, and - walking the
-*              revision chain from its first revision forwards, as read_cell
-*              does - the declaration of each edited object that the reader
-*              showed.
+*              the cell the reader reads (its cell in the default context) -
+*              or, where the space names a context (wspace.has_ctx), its cell
+*              in that one -, that cell's manifest and current revision, and -
+*              walking the revision chain from its first revision forwards, as
+*              read_cell does - the declaration of each edited object that the
+*              reader showed.
 *
 *              A space without a cell in the default context is refused: the
 *              reader then reads another of its cells, chosen by the reference
@@ -2979,6 +3073,7 @@ static int w_rev_part(pk *p, const soh *h, void *ctx)
 *   2026-12-08  Bruli       Claude       New (packaging writer)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       A cell of a context that is named (wspace.has_ctx): a history
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2998,10 +3093,17 @@ static int w_space(pkw *w, size_t k)
     arr_get(&s, sizeof s, &w->sp, k);
     for (i = 0; found == (size_t) -1 && i < w->nwm; i++) {
         arr_get(&m, sizeof m, &w->wm, i);
-        if (m.type == SO_SI_CELL && xis(&m.cell.a, 1, &K_ROOT_DATA) && xeq(&m.cell.b, &s.osid)) found = i;
+        if (m.type == SO_SI_CELL && xeq(&m.cell.b, &s.osid) &&
+            (s.has_ctx ? xeq(&m.cell.a, &s.ctx) : xis(&m.cell.a, 1, &K_ROOT_DATA)))
+            found = i;
     }
     if (found == (size_t) -1) {
-        W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited page has no cell in the default context");
+        /* a cell of a context that was named and is not there: what it
+         * held is gone (a history someone took away); the default
+         * context's, which every space of a real file has: not a file
+         * this writer changes */
+        if (s.has_ctx) W_FAIL(w, ONE_E_GONE, "packaging: the space has no cell in the context that is to change");
+        else W_FAIL(w, ONE_E_UNSUPPORTED, "packaging: an edited page has no cell in the default context");
         return 0;
     }
     arr_get(&m, sizeof m, &w->wm, found);
@@ -4135,6 +4237,8 @@ static void pk_empty(pk *p)
     arr_view(&p->gv, (void *) 0, sizeof(gdata), 0);
     arr_view(&p->xs, (void *) 0, sizeof(one_xguid), 0);
     arr_view(&p->cs, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&p->cx, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&p->xr, (void *) 0, sizeof(one_xguid), 0);
     arr_view(&p->po, (void *) 0, sizeof(pobj), 0);
     arr_view(&p->q, (void *) 0, sizeof(cellid), 0);
     arr_view(&p->stk, (void *) 0, sizeof(size_t), 0);
@@ -4171,7 +4275,9 @@ static void pk_free(pk *p)
     arr_free1(&p->gd, p->zone);
     arr_free1(&p->gv, p->zone);
     arr_free1(&p->xs, p->zone);
+    arr_free1(&p->xr, p->zone);
     arr_free1(&p->cs, p->zone);
+    arr_free1(&p->cx, p->zone);
     arr_free1(&p->po, p->zone);
     arr_free1(&p->q, p->zone);
     arr_free1(&p->stk, p->zone);
@@ -7051,6 +7157,12 @@ typedef struct {
                                       * caller made it an empty view and
                                       * gives it back                      */
     unsigned int order;          /* KIDS_ORDER: how (ONE_ARRANGE_*)          */
+    int      bare;               /* a node left without children has no list
+                                  * of them at all, not a list of none: the
+                                  * root of a page's history, as the files
+                                  * SharePoint keeps have it (906 histories
+                                  * seen: 232 roots without the property,
+                                  * none with an empty one)                  */
 } wsplit;
 
 /*
@@ -7207,9 +7319,12 @@ static void kids_order(const struct dsc$descriptor_a *list, size_t n, const stru
 *              property that holds properties (types 0x10, 0x11), whose
 *              references this does not count, or whose references do not add
 *              up, is refused; so is a match that is not a child of the node
-*              (the section changed). 1 with the new set in pset (zone memory)
-*              and the number of objects it references in *nref, or 0 with the
-*              reason in w.
+*              (the section changed). Where sp->bare is set and the node is
+*              left without a child, the property goes whole - its ID and its
+*              count -, as the root of a page's history has none when it lists
+*              no version. 1 with the new set in pset (zone memory) and the
+*              number of objects it references in *nref, or 0 with the reason
+*              in w.
 *
 * Parameters:
 *
@@ -7236,6 +7351,7 @@ static void kids_order(const struct dsc$descriptor_a *list, size_t n, const stru
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       KIDS_DROP: the children named taken away, the new ones after those kept
 *   2026-12-21  Bruli       Claude       KIDS_ORDER: the children in a new order (Arrange: kids_order)
+*   2026-12-22  Bruli       Claude       A list left empty goes whole where the node has none then (bare)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7250,10 +7366,10 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
     struct dsc64$descriptor part;
     wobj o;
     size_t at, end, oids_at, streams_end, prids_at, data_at, off;
-    size_t value_at = 0, newlen, put, k, n = arr_count(&sp->kids), kept = 0, dropped = 0, j;
+    size_t value_at = 0, newlen, put, k, n = arr_count(&sp->kids), kept = 0, dropped = 0, j, prop = 0;
     uint32_t h1, h, id, type, nprops = 0, cnt = 0, oid = 0, refs, first = 0, last = 0, from, to;
     uint64_t vsize, v;
-    int found = 0, ok, hit;
+    int found = 0, ok, hit, bare;
     cur c;
     one_xguid g, d;
 
@@ -7316,6 +7432,7 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
         if (ok && (id & 0x7FFFFFFFu) == PRID_ELEMENT_CHILDREN) {
             /* its references are the OIDs from first to last (excluded) */
             found = 1;
+            prop = k;
             value_at = off;
             first = oid;
             last = oid + refs;
@@ -7432,7 +7549,10 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
      * The numbers are written through pset's descriptor (wr_bytes: newlen
      * counts them, so one outside is this code's error), the parts of the
      * old set copied with dsc64_put */
-    newlen = o.pset_len + 4u * n - 4u * (size_t) (to - from) + (found ? 0u : 8u);
+    /* a list that is left empty goes with its ID and its count, where the
+     * node is one that has none then (sp->bare) */
+    bare = sp->bare && found && (last - first) - (to - from) + (uint32_t) n == 0u;
+    newlen = o.pset_len + 4u * n - 4u * (size_t) (to - from) + (found ? 0u : 8u) - (bare ? 8u : 0u);
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(pset, (uint64_t) newlen, w->p.zone))) {
         W_FAIL(w, ONE_E_NOMEM, "out of memory");
         return 0;
@@ -7451,11 +7571,21 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
     dsc64_part(&part, img, oids_at + 4u * (uint64_t) to, streams_end - oids_at - 4u * (size_t) to);
     ok = ok && dsc64_put(pset, put, &part);
     put += streams_end - oids_at - 4u * (size_t) to;
-    wr_le16(pset, put, nprops + (found ? 0u : 1u));
+    wr_le16(pset, put, nprops + (found ? 0u : 1u) - (bare ? 1u : 0u));
     put += 2;
-    dsc64_part(&part, img, prids_at, 4u * (uint64_t) nprops);
-    ok = ok && dsc64_put(pset, put, &part);
-    put += 4u * (size_t) nprops;
+    if (bare) {
+        /* the IDs before the list's and those after it */
+        dsc64_part(&part, img, prids_at, 4u * (uint64_t) prop);
+        ok = ok && dsc64_put(pset, put, &part);
+        put += 4u * prop;
+        dsc64_part(&part, img, prids_at + 4u * (uint64_t) (prop + 1u), 4u * (uint64_t) (nprops - 1u - prop));
+        ok = ok && dsc64_put(pset, put, &part);
+        put += 4u * (size_t) (nprops - 1u - prop);
+    } else {
+        dsc64_part(&part, img, prids_at, 4u * (uint64_t) nprops);
+        ok = ok && dsc64_put(pset, put, &part);
+        put += 4u * (size_t) nprops;
+    }
     if (!found) {
         wr_le32(pset, put, PRID_ELEMENT_CHILDREN);
         put += 4;
@@ -7469,8 +7599,11 @@ static int w_set_children(pkw *w, struct dsc64$descriptor *pset, uint64_t *nref,
         dsc64_part(&part, img, data_at, value_at - data_at);
         ok = ok && dsc64_put(pset, put, &part);
         put += value_at - data_at;
-        wr_le32(pset, put, (last - first) - (to - from) + (uint32_t) n);
-        put += 4;
+        /* its count as it is now - or, with the list gone, no count */
+        if (!bare) {
+            wr_le32(pset, put, (last - first) - (to - from) + (uint32_t) n);
+            put += 4;
+        }
         value_at += 4u;
     }
     dsc64_part(&part, img, value_at, end - value_at);
@@ -7817,6 +7950,307 @@ static void w_redeclared_group(pkw *w, const one_xguid *gid, const struct dsc64$
 }
 
 
+/* ---- a page copied into a section ---------------------------------------------
+ *
+ * Move/copy of the page list's menu (onepkg.h, one_pkg_copy_page): the
+ * request that adds a page to a section as a new page is added - a new page
+ * space, and in the section's root space the section node again with one
+ * more page series (w_emit_page) - whose page node and everything below it
+ * are the objects of a page of another section, or of the same one.
+ *
+ * What is taken over, and how. The page's objects are read from the source
+ * as any reader reads them (one_pkg_read: the current state of the page's
+ * space), and of them those the page node reaches through its references,
+ * so that what earlier revisions left behind is not copied. Each is declared
+ * in the new space with its JCID and its property set, byte for byte: a set
+ * names what it references only by place ([MS-ONESTORE] 2.7.8: in the
+ * packaging the identities are the arrays of the object's data), so the
+ * same bytes serve under other identities. The identities are new ones - the
+ * request's GUID and a number each -, and the references are written anew
+ * with them, a null one where the source has a null one or names an object
+ * it does not have. New, because this server's reader keys a section's
+ * objects by identity alone (onemodel.c, claim_slot): a copy with the
+ * identities of its page, in the page's own section, would not be shown.
+ *
+ * A file data object - a picture's file, an embedded file's - gets a new
+ * FileDataObject_GUID in a property set of its own, and its bytes go as an
+ * Object Data BLOB named by that GUID, numbered 1, which is where OneNote
+ * for Windows looks for them (w_image): a data element named as the
+ * source's would be one the section may already hold. The files' GUIDs are
+ * one random GUID with its first field counted up from file to file, so
+ * that a page of hundreds of pictures asks for no more random bytes than a
+ * page of one (the worker has as many as the service hands it).
+ *
+ * What is made new: the page manifest and the page's metadata, as for a new
+ * page (w_page_objects - the manifest names the page node, which keeps the
+ * number a new page's node has), with the title the caller gives, at the
+ * level of a page, and with a NotebookManagementEntityGuid of its own - or,
+ * where the page is moved, the one it had. Not taken over: the page's
+ * version history, which is its own.
+ *
+ * Bounds: CP_OBJECTS_MAX objects in the source page's space - a page of
+ * SharePoint's can hold more than ten thousand, with what its earlier
+ * revisions left behind, so each is found by its identity through an index
+ * (cp_find), not by a search -; a page with more is not copied, and neither
+ * is one of whose objects any references an object space. */
+#define CP_OBJECTS_MAX 262144u
+#define CP_OBJ         64u    /* the copied objects' numbers under the request's
+                               * GUID from here on, past a new page's own
+                               * (PG_*); the page node is PG_PAGE             */
+
+/* an object of the source page's space */
+typedef struct {
+    one_xguid key;               /* its identity in the source                */
+    uint32_t  jcid;
+    size_t    pset_at, pset_len; /* its property set in the source image      */
+    size_t    refs_at, nrefs;    /* what it references: nrefs of the copy's
+                                  * references from refs_at on, the null ones
+                                  * among them - the source's identities until
+                                  * cp_take has written the new ones           */
+    size_t    ncells;            /* its references to object spaces, the null
+                                  * ones too: its property set counts them    */
+    size_t    blob;              /* a file data object's bytes: their place
+                                  * and 1 among the copy's views of such
+                                  * bytes (ncopy.blobs); 0 where it has none  */
+    int       take;              /* reached from the page node: copied        */
+    uint32_t  n;                 /* ... as the request's GUID and this number */
+    int       has_file;          /* a file data object that is copied with
+                                  * its bytes: file names their BLOB, and its
+                                  * property set, with the new GUID, is the
+                                  * pset_len bytes at set_at of the copy's
+                                  * sets                                      */
+    one_xguid file;
+    size_t    set_at;
+} cobj;
+
+/* what a copy reads of its source, and makes of it. It is handed to the
+ * reader's callbacks and holds descriptors: a control block (dsc.h). */
+typedef struct {
+    blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
+    unsigned int zone;
+    struct dsc64$descriptor src; /* the source image, a view                  */
+    one_xguid space;             /* the source page's object space ...        */
+    int       in_space;          /* ... whose objects the reader is handing on */
+    struct dsc$descriptor_a objs; size_t nobj;   /* cobj                      */
+    struct dsc$descriptor_a hix;                 /* size_t: the objects by
+                                                  * identity, a hash table -
+                                                  * an object's place and 1,
+                                                  * or 0 for a free entry
+                                                  * (cp_find, cp_enter)       */
+    struct dsc$descriptor_a refs; size_t nref;   /* one_xguid                 */
+    struct dsc$descriptor_a sets; size_t nset;   /* bytes: file data objects'
+                                                  * own property sets         */
+    struct dsc$descriptor_a blobs; size_t nblob; /* dsc64 descriptors: the
+                                                  * files' bytes, each a view
+                                                  * of the source image or of
+                                                  * the reader's block of the
+                                                  * zone (onepkg.h: it lives
+                                                  * as long as the zone)      */
+    int       oom;               /* the zone had no room                      */
+    int       many;              /* more objects than CP_OBJECTS_MAX          */
+} ncopy;
+#define ncopy_BID BLK$K_NCOPY
+
+/*
+* Function: w_copy_object
+*
+* Description: A copied object's declarations or data in an object group, as
+*              w_new_object writes a new object's: with decl the declarations -
+*              partition 4, its JCID, and partition 1, its property set, with
+*              how many objects it references -, else the data: the JCID, then
+*              its references - the new identities cp_take wrote, null ones as
+*              they stand - and the property set, the source's bytes or, for a
+*              file data object that is copied with its bytes, its own with the
+*              new GUID. Such an object's partition 2 declares and references
+*              its BLOB. The object's identity is the request's GUID and its
+*              number.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       cp         ncopy *   const           IN
+*       c          cobj *    const           IN
+*       decl       int       -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or cp is not a valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_copy_object(pkw *w, const ncopy *cp, const cobj *c, int decl)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(cp, ncopy);
+    uint8_t jcid_[4];
+    struct dsc64$descriptor jcid, set, sets;
+    one_xguid key, r;
+    size_t k, arrays;
+    xg_of(w, &key, c->n);
+    dsc64_view(&jcid, jcid_, sizeof jcid_);
+    wr_le32(&jcid, 0, c->jcid);
+    if (c->has_file) {
+        arr_bytes(&sets, &cp->sets);
+        dsc64_part(&set, &sets, c->set_at, c->pset_len);
+    } else {
+        dsc64_part(&set, &cp->src, c->pset_at, c->pset_len);
+    }
+    if (decl) {
+        w_start(w, SO_OBJ_DECL, 0, sz_xguid(&key) + sz_cu64(PART_JCID) + sz_cu64(4) + sz_cu64(0) + sz_cu64(0));
+        w_xguid(w, &key);
+        w_cu64(w, PART_JCID);
+        w_cu64(w, 4);
+        w_cu64(w, 0);
+        w_cu64(w, 0);
+        w_start(w, SO_OBJ_DECL, 0, sz_xguid(&key) + sz_cu64(PART_DATA) + sz_cu64(c->pset_len) + sz_cu64(c->nrefs) +
+                                   sz_cu64(0));
+        w_xguid(w, &key);
+        w_cu64(w, PART_DATA);
+        w_cu64(w, (uint64_t) c->pset_len);
+        w_cu64(w, (uint64_t) c->nrefs);
+        w_cu64(w, 0);
+    } else {
+        w_start(w, SO_OBJ_DATA, 0, sz_cu64(0) + sz_cu64(0) + sz_cu64(4) + 4u);
+        w_cu64(w, 0);
+        w_cu64(w, 0);
+        w_cu64(w, 4);
+        w_dx(w, &jcid);
+        arrays = sz_cu64(c->nrefs) + sz_cu64(0);
+        for (k = 0; k < c->nrefs; k++) {
+            arr_get(&r, sizeof r, &cp->refs, c->refs_at + k);
+            arrays += sz_xguid(&r);
+        }
+        w_start(w, SO_OBJ_DATA, 0, arrays + sz_cu64(c->pset_len) + c->pset_len);
+        w_cu64(w, (uint64_t) c->nrefs);
+        for (k = 0; k < c->nrefs; k++) {
+            arr_get(&r, sizeof r, &cp->refs, c->refs_at + k);
+            w_xguid(w, &r);
+        }
+        w_cu64(w, 0);
+        w_cu64(w, (uint64_t) c->pset_len);
+        w_dx(w, &set);
+    }
+    if (c->has_file && decl) {
+        w_start(w, SO_BLOB_DECL, 0, sz_xguid(&key) + sz_xguid(&c->file) + sz_cu64(PART_FILE) + sz_cu64(0) + sz_cu64(0));
+        w_xguid(w, &key);
+        w_xguid(w, &c->file);
+        w_cu64(w, PART_FILE);
+        w_cu64(w, 0);
+        w_cu64(w, 0);
+    } else if (c->has_file) {
+        w_start(w, SO_BLOB_REF, 0, sz_cu64(0) + sz_cu64(0) + sz_xguid(&c->file));
+        w_cu64(w, 0);
+        w_cu64(w, 0);
+        w_xguid(w, &c->file);
+    }
+}
+
+/*
+* Function: w_copy_group
+*
+* Description: The object group of a copied page's space, under the identity
+*              id: the two objects that are made new for it - heads: the page
+*              manifest and the page's metadata, the revision's roots - and
+*              then every object of the source that is copied (cobj.take), in
+*              the source's order; the declarations first, then the data in the
+*              same order, as the packaging matches them (w_new_group).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               IN/OUT
+*       id         one_xguid *         const           IN
+*       heads      dsc$descriptor_a *  const           IN
+*       cp         ncopy *             const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or cp is not a valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_copy_group(pkw *w, const one_xguid *id, const struct dsc$descriptor_a *heads, const ncopy *cp)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(cp, ncopy);
+    ARR_IN(heads);
+    BLK_IN(cp, ncopy);
+    size_t i, n = arr_count(heads);
+    int decl;
+    cobj c;
+    w_elem_start_id(w, id, DE_OBJECT_GROUP);
+    for (decl = 1; decl >= 0; decl--) {
+        w_start(w, decl ? SO_DECLS : SO_DATAS, 1, 0);
+        for (i = 0; i < n; i++) w_new_object(w, (const nobj *) arr_ref(heads, i, sizeof(nobj)), decl);
+        for (i = 0; i < cp->nobj; i++) {
+            arr_get(&c, sizeof c, &cp->objs, i);
+            if (c.take) w_copy_object(w, cp, &c, decl);
+        }
+        w_end(w, decl ? SO_DECLS : SO_DATAS);
+    }
+    w_end(w, SO_DATA_ELEMENT);
+}
+
+/*
+* Function: w_copy_blobs
+*
+* Description: The bytes of the files a copied page holds - its pictures', its
+*              embedded files' -, each an Object Data BLOB data element
+*              ([MS-FSSHTTPB] 2.2.1.12.8) named as its file data object names
+*              it: its bytes in a stream object of their own, behind their
+*              length, as the host's answers carry them (w_emit_change).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       w          pkw *     -               IN/OUT
+*       cp         ncopy *   const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or cp is not a valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void w_copy_blobs(pkw *w, const ncopy *cp)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(cp, ncopy);
+    struct dsc64$descriptor bytes;
+    size_t i;
+    uint64_t n;
+    cobj c;
+    for (i = 0; i < cp->nobj; i++) {
+        arr_get(&c, sizeof c, &cp->objs, i);
+        if (c.take && c.has_file) {
+            /* has_file is set for an object with bytes only (cp_take) */
+            arr_get(&bytes, sizeof bytes, &cp->blobs, c.blob - 1u);
+            n = bytes.dsc64$q_length;
+            w_elem_start_id(w, &c.file, DE_BLOB);
+            w_start(w, SO_BLOB, 0, sz_cu64(n) + (size_t) n);
+            w_cu64(w, n);
+            w_dx(w, &bytes);
+            w_end(w, SO_DATA_ELEMENT);
+        }
+    }
+}
+
 /*
 * Function: w_emit_page
 *
@@ -7839,10 +8273,11 @@ static void w_redeclared_group(pkw *w, const one_xguid *gid, const struct dsc64$
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       w          pkw *     -               IN/OUT
 *       pg         npage *   const           IN
+*       cp         ncopy *   const           IN
 *       sp         wsplit *  const           IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
-*               valid pkw or pg is not a valid npage.
+*               valid pkw, pg is not a valid npage or cp is not a valid ncopy.
 *
 * Change history:
 *
@@ -7851,14 +8286,16 @@ static void w_redeclared_group(pkw *w, const one_xguid *gid, const struct dsc64$
 *   2026-12-13  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       As many objects as the page has (its author object)
+*   2026-12-22  Bruli       Claude       A copied page: its objects in the place of a new page's, and its files
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
+static void w_emit_page(pkw *w, const npage *pg, const ncopy *cp, const wsplit *sp)
 {
     BLK_IN(w, pkw);
     BLK_IN(pg, npage);
+    BLK_IN_OPT(cp, ncopy);
     struct dsc$descriptor_a all, objs, roots, page_roots;
     welem old;
     wspace s;
@@ -7883,6 +8320,8 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
     xg_of(w, &rev, PG_REV);
     xg_of(w, &group, PG_GROUP);
     w_put_head(w, &si, &w->p.si, (uint8_t) PUT_FLAGS);
+    /* a copied page's files first, as a change's picture goes first */
+    if (cp) w_copy_blobs(w, cp);
 
     /* the root space: its group, a revision on its current one, its cell */
     xg_of(w, &g, PG_ROOT_GROUP);
@@ -7901,9 +8340,11 @@ static void w_emit_page(pkw *w, const npage *pg, const wsplit *sp)
     w_xguid(w, &x);
     w_end(w, SO_DATA_ELEMENT);
 
-    /* the page space: its group, its first revision with the two roots,
-     * its cell */
-    w_new_group(w, &group, &objs);
+    /* the page space: its group - a new page's own objects, or of them the
+     * two roots and then the objects of the page that is copied -, its
+     * first revision with the two roots, its cell */
+    if (cp) w_copy_group(w, &group, &page_roots, cp);
+    else w_new_group(w, &group, &objs);
     w_new_cell(w, PG_RMAN, PG_CMAN, &rev, &page_roots, &group);
 
     /* the new storage index: only what changes */
@@ -8069,7 +8510,7 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
     w_page_objects(&w, pg, title, author, created, &page, &series);
     /* size, allocate, write */
     w.writing = 0;
-    w_emit_page(&w, pg, &sp);
+    w_emit_page(&w, pg, (const ncopy *) 0, &sp);
     if (w.st != ONE_S_OK) goto done;
     sized = w.len;
     if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) {
@@ -8077,7 +8518,7 @@ unsigned int one_pkg_new_page(unsigned int zone, const struct dsc64$descriptor *
         goto done;
     }
     w.writing = 1;
-    w_emit_page(&w, pg, &sp);
+    w_emit_page(&w, pg, (const ncopy *) 0, &sp);
     /* the writing pass wrote what the sizing pass counted: anything else is
      * this code's error, not the file's (README, coding standard 20) */
     PROGRAM_ERROR_IF(w.st == ONE_S_OK && w.len != sized, "the two passes of the writer disagree");
@@ -8308,13 +8749,14 @@ done:
  * (NSET_DATA: ch_outline stops the process where a set is full, as that is
  * then this code's error, not the data's). The largest set is a text's:
  * its text with its length and its null; LastModifiedTime; the three
- * values of an alignment (1 + 4 + 4); TextRunIndex with its length, an end
+ * values of an alignment (1 + 4 + 4); the three of the room around its
+ * lines, four bytes each; TextRunIndex with its length, an end
  * for every run but the last; the count of TextRunFormatting; NoteTagStates
  * - a count, an ID, and per tag a count of four, four IDs and ten bytes of
  * values. Added up by the compiler from the limits, so that a limit raised
  * without NSET_DATA does not build. */
-_Static_assert(NSET_DATA >= (4u + OL_TEXT_MAX + 2u) + 4u + 9u + (4u + 4u * (OL_RUNS_MAX - 1u)) + 4u +
-                            (8u + 28u * ONE_TAGS_MAX),
+_Static_assert(NSET_DATA >= (4u + OL_TEXT_MAX + 2u) + 4u + 9u + 4u * ONE_SPACE_COUNT +
+                            (4u + 4u * (OL_RUNS_MAX - 1u)) + 4u + (8u + 28u * ONE_TAGS_MAX),
                "a paragraph of the longest text, the most runs and the most tags must fit a property set");
 #define OL_POS_MAX   1000.0f    /* half-inches: where on a page, at most     */
 #define OL_WIDTH_MIN 1.0f       /* ... and how wide an outline may grow      */
@@ -8434,6 +8876,10 @@ static const $ARRAY(K_STYLES, K_STYLES_);
  * many objects a request holds, CH_CAP - stay what they were */
 enum { CH_REV = 1, CH_GROUP, CH_RMAN, CH_CMAN, CH_SI, CH_BLOB, CH_BLOB2, CH_OBJ };
 #define CH_CAP (256u - CH_OBJ)   /* objects of one request, at most          */
+/* ... and of the parts of a second object space a change writes with the
+ * first (nchange.also: a page's own metadata, where its level changes with
+ * the section's list): past every object's number, which stays below 256 */
+enum { CH_REV2 = 256, CH_GROUP2, CH_RMAN2, CH_CMAN2 };
 
 /* what a change to a page's space is made of: the new objects (obj, nobj of
  * cap made, in the order they are numbered), the redeclared node's new
@@ -8466,6 +8912,13 @@ typedef struct {
     one_xguid author;            /* the author object of that name ...       */
     int       has_author;        /* ... found on the page (ch_who) or made
                                   * (ch_outline): its identity is set         */
+    struct dsc$descriptor_a also;    /* zone memory: nobj elements - objects
+                                      * of a second object space, declared
+                                      * anew in a revision of that space
+                                      * (w->sp, element 1: ch_also), written
+                                      * in the same request; empty for a
+                                      * change of one space                  */
+    size_t    nalso;
     struct dsc$descriptor_a tags;    /* zone memory: per definition of a note
                                       * tag the spec names, its object on the
                                       * page (wtag) - found there (ch_who) or
@@ -8896,7 +9349,7 @@ static int ch_who(pkw *w, nchange *ch, const struct dsc64$descriptor *file, cons
     uint8_t sought_[ONE_AUTHOR_MAX + 2u];
     struct dsc$descriptor sought, chars, nul;
     const struct dsc$descriptor *why = NULL;
-    one_pkg_sink sink = { who_space, who_object };
+    one_pkg_sink sink = { who_space, who_object, NULL };
     chwho *c;
     one_tagdef d;
     wtag g;
@@ -9627,9 +10080,11 @@ static int spec_link_ok(const one_outline_spec *spec, const one_para *p, uint32_
 * Description: 1 if the outline spec keeps the rules one_pkg_put_outline names
 *              (onepkg.h): at least one paragraph and at most OL_PARAS_MAX;
 *              each of a level from 1 to ONE_LEVEL_MAX, of a known style and
-*              list, aligned only where it is a new text; a paragraph not kept
-*              with its text inside the spec's text, of an even number of
-*              bytes, at most OL_TEXT_MAX, and its runs inside the spec's runs
+*              list, aligned and given room around its lines only where it is a
+*              new text, each such length a length (ONE_SPACE_MAX_BITS); a
+*              paragraph not kept with its text inside the spec's text, of an
+*              even number of bytes, at most OL_TEXT_MAX, and its runs inside
+*              the spec's runs
 *              - at most OL_RUNS_MAX, none for an empty paragraph, else ending
 *              in ascending order at the text's end, each naming one of the
 *              spec's formats; each format with its known flags only, a size
@@ -9661,6 +10116,7 @@ static int spec_link_ok(const one_outline_spec *spec, const one_para *p, uint32_
 *   2026-12-22  Bruli       Claude       A paragraph's alignment
 *   2026-12-22  Bruli       Claude       Note tags (spec_tags)
 *   2026-12-22  Bruli       Claude       A paragraph several levels below the one before it
+*   2026-12-22  Bruli       Claude       The room around a new text's lines: of a text only, each a length
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -9713,6 +10169,11 @@ static int spec_check(const one_outline_spec *spec, const struct dsc$descriptor 
         ok = p.level >= 1u && p.level <= ONE_LEVEL_MAX &&
              p.style < ONE_STYLE_COUNT && p.list <= ONE_LIST_NUMBER && p.keep <= 1u && p.pic <= 1u &&
              (p.align == ONE_ALIGN_LEFT || (p.align <= ONE_ALIGN_RIGHT && !p.keep && !p.rows && !p.pic));
+        /* room around its lines: a new text's, each given length a length */
+        ok = ok && p.has_space < (1u << ONE_SPACE_COUNT) && (!p.has_space || (!p.keep && !p.rows && !p.pic)) &&
+             (!(p.has_space & (1u << ONE_SPACE_BEFORE)) || p.space_before <= ONE_SPACE_MAX_BITS) &&
+             (!(p.has_space & (1u << ONE_SPACE_AFTER)) || p.space_after <= ONE_SPACE_MAX_BITS) &&
+             (!(p.has_space & (1u << ONE_SPACE_LINE)) || p.space_line <= ONE_SPACE_MAX_BITS);
         /* a new picture: no text, no table, its sizes in bounds (a NaN fails
          * every test) */
         ok = ok && (!p.pic || (!p.keep && !p.rows && !p.cols && p.text_len == 0 && p.nruns == 0 &&
@@ -10013,6 +10474,7 @@ static void ch_table(nchange *ch, const one_outline_spec *spec, size_t i, const 
 *   2026-12-22  Bruli       Claude       A paragraph's alignment
 *   2026-12-22  Bruli       Claude       Note tags: their definitions (w_tag_object), each paragraph's (nset_tags)
 *   2026-12-22  Bruli       Claude       A paragraph several levels below its parent (OutlineElementChildLevel)
+*   2026-12-22  Bruli       Claude       A new text's room around its lines (ParagraphSpaceBefore, -After, line)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10156,6 +10618,11 @@ static int ch_outline(pkw *w, nchange *ch, one_rand_fn rnd, const one_outline_sp
                 nset_u32(t, PRID_ALIGN_IN_PARENT, p.align + 1u);
                 nset_u32(t, PRID_ALIGN_SELF, p.align + 1u);
             }
+            /* the room around its lines, as the text it stands for had it:
+             * a float is four bytes, and they go as they came */
+            if (p.has_space & (1u << ONE_SPACE_BEFORE)) nset_u32(t, PRID_SPACE_BEFORE, p.space_before);
+            if (p.has_space & (1u << ONE_SPACE_AFTER)) nset_u32(t, PRID_SPACE_AFTER, p.space_after);
+            if (p.has_space & (1u << ONE_SPACE_LINE)) nset_u32(t, PRID_LINE_SPACING, p.space_line);
             dsc64_part(&text, &spec->text, p.text_at, p.text_len);
             nset_text(t, PRID_RICH_TEXT, &text);
             if (spec_formatted(spec, &p)) {
@@ -10400,10 +10867,13 @@ static int w_image(pkw *w, nchange *ch, one_rand_fn rnd, const one_para *p, cons
 *              them); the page space's object group (w_redeclared_group: the
 *              changed node again, with its new children, and the new objects),
 *              revision manifest - on its current revision, no root declared -
-*              and cell manifest; the new storage index with only what changes:
-*              the page cell's mapping (its Cell ID copied, its new cell
-*              manifest) and the revision's; then the expected storage index as
-*              the host sent it.
+*              and cell manifest; where the change has objects of a second
+*              space (ch->also), that space's group of them, declared anew,
+*              with a revision on its current one and its cell manifest; the
+*              new storage index with only what changes: the page cell's
+*              mapping (its Cell ID copied, its new cell manifest) and the
+*              revision's, and the same of the second space; then the expected
+*              storage index as the host sent it.
 *
 * Parameters:
 *
@@ -10422,6 +10892,7 @@ static int w_image(pkw *w, nchange *ch, one_rand_fn rnd, const one_para *p, cons
 *   2026-12-18  Bruli       Claude       Any change to a page's space; a picture's files
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       A picture's BLOBs written under their files' GUIDs (w_image)
+*   2026-12-22  Bruli       Claude       A second space's revision in the same request (nchange.also)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -10430,21 +10901,29 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
 {
     BLK_IN(w, pkw);
     BLK_IN(ch, nchange);
-    struct dsc$descriptor_a made;
+    struct dsc$descriptor_a made, also;
     const struct dsc64$descriptor *b;
     welem old;
-    wspace s;
-    wmap m;
-    one_xguid si, x, y;
+    wspace s, s2;
+    wmap m, m2;
+    one_xguid si, x, y, x2, y2;
     size_t i;
     uint64_t n;
 
     /* the storage index read, the page's space and its cell's mapping,
-     * copied out of their tables; the objects made so far as a view */
+     * copied out of their tables; the objects made so far as a view - and
+     * the same of the second space, where the change has one (ch_also) */
     arr_get(&old, sizeof old, &w->el, w->si_el);
     arr_get(&s, sizeof s, &w->sp, 0);
     arr_get(&m, sizeof m, &w->wm, s.map);
     arr_head(&made, &ch->obj, ch->nobj);
+    arr_head(&also, &ch->also, ch->nalso);
+    mem_fill(&s2, 0, sizeof s2);
+    mem_fill(&m2, 0, sizeof m2);
+    if (ch->nalso) {
+        arr_get(&s2, sizeof s2, &w->sp, 1);
+        arr_get(&m2, sizeof m2, &w->wm, s2.map);
+    }
     w->len = 0;
     w->ser = 0;
     xg_of(w, &si, CH_SI);
@@ -10476,6 +10955,24 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
     w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x));
     w_xguid(w, &x);
     w_end(w, SO_DATA_ELEMENT);
+    /* the second space: a group of the objects declared anew in it, a
+     * revision on its current one, its cell */
+    xg_of(w, &y2, CH_GROUP2);
+    xg_of(w, &x2, CH_REV2);
+    if (ch->nalso) {
+        w_new_group(w, &y2, &also);
+        w_elem_start(w, CH_RMAN2, DE_REVISION_MANIFEST);
+        w_start(w, SO_RM, 0, sz_xguid(&x2) + sz_xguid(&s2.rev));
+        w_xguid(w, &x2);
+        w_xguid(w, &s2.rev);
+        w_start(w, SO_RM_GROUP, 0, sz_xguid(&y2));
+        w_xguid(w, &y2);
+        w_end(w, SO_DATA_ELEMENT);
+        w_elem_start(w, CH_CMAN2, DE_CELL_MANIFEST);
+        w_start(w, SO_CM_CURRENT, 0, sz_xguid(&x2));
+        w_xguid(w, &x2);
+        w_end(w, SO_DATA_ELEMENT);
+    }
     /* the new storage index: only what changes */
     w_elem_start(w, CH_SI, DE_STORAGE_INDEX);
     xg_of(w, &y, CH_CMAN);
@@ -10483,11 +10980,25 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
     w_src(w, m.own, m.cell_end - m.own);
     w_xguid(w, &y);
     w_serial(w);
+    if (ch->nalso) {
+        xg_of(w, &y, CH_CMAN2);
+        w_start(w, SO_SI_CELL, 0, (m2.cell_end - m2.own) + sz_xguid(&y) + sz_serial(w));
+        w_src(w, m2.own, m2.cell_end - m2.own);
+        w_xguid(w, &y);
+        w_serial(w);
+    }
     xg_of(w, &y, CH_RMAN);
     w_start(w, SO_SI_REVISION, 0, sz_xguid(&x) + sz_xguid(&y) + sz_serial(w));
     w_xguid(w, &x);
     w_xguid(w, &y);
     w_serial(w);
+    if (ch->nalso) {
+        xg_of(w, &y, CH_RMAN2);
+        w_start(w, SO_SI_REVISION, 0, sz_xguid(&x2) + sz_xguid(&y) + sz_serial(w));
+        w_xguid(w, &x2);
+        w_xguid(w, &y);
+        w_serial(w);
+    }
     w_end(w, SO_DATA_ELEMENT);
     /* the expected storage index: the one read, as the host sent it */
     w_src(w, old.at, old.end - old.at);
@@ -10496,17 +11007,19 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
 }
 
 /*
-* Function: ch_begin
+* Function: ch_begin_in
 *
-* Description: The start of every change to a page's space: the cobalt answer
-*              file read as a save reads it (w_begin, as a view of its own);
-*              the node key - the page node, or an outline - found in the
-*              current revision of the space as an edited object is (w_space:
-*              element 0 of w->ob); the request's GUIDs drawn from rnd; ch
-*              made, with room for cap new objects. 1, or 0 with the reason in
-*              w (ONE_E_GONE where the node is not there: someone took it away
-*              meanwhile). Whatever is allocated is freed by ch_end, also after
-*              a failure.
+* Description: The start of every change to a cell of a page's space - its cell
+*              in the context ctx, or, with ctx NULL, in the default context,
+*              which is the page a reader is shown: the cobalt answer file read
+*              as a save reads it (w_begin, as a view of its own); the node key
+*              - the page node, an outline, the root of the page's history -
+*              found in the current revision of that cell as an edited object
+*              is (w_space: element 0 of w->ob); the request's GUIDs drawn from
+*              rnd; ch made, with room for cap new objects. 1, or 0 with the
+*              reason in w (ONE_E_GONE where the node or the cell is not there:
+*              someone took it away meanwhile). Whatever is allocated is freed
+*              by ch_end, also after a failure.
 *
 * Parameters:
 *
@@ -10517,6 +11030,7 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
 *       zone       unsigned int        -               IN
 *       file       dsc64$descriptor *  const           IN
 *       rnd        one_rand_fn         -               IN
+*       ctx        one_xguid *         const           IN
 *       space      one_xguid *         const           IN
 *       key        one_xguid *         const           IN
 *       cap        size_t              -               IN
@@ -10531,12 +11045,14 @@ static void w_emit_change(pkw *w, const nchange *ch, const wsplit *sp)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-20  Bruli       Claude       The paragraphs' old elements and the user's name made ready (authors)
 *   2026-12-22  Bruli       Claude       The change's table of note tags begins empty
+*   2026-12-22  Bruli       Claude       Renamed from ch_begin: the cell's context as a parameter (a history)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, const struct dsc64$descriptor *file,
-                    one_rand_fn rnd, const one_xguid *space, const one_xguid *key, size_t cap)
+static int ch_begin_in(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone,
+                       const struct dsc64$descriptor *file, one_rand_fn rnd, const one_xguid *ctx,
+                       const one_xguid *space, const one_xguid *key, size_t cap)
 {
     DSC64_IN(file);
     struct dsc64$descriptor src;
@@ -10568,6 +11084,7 @@ static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, c
     arr_view(&c->obj, (void *) 0, sizeof(nobj), 0);
     arr_view(&c->kids, (void *) 0, sizeof(one_xguid), 0);
     arr_view(&c->old, (void *) 0, sizeof(olde), 0);
+    arr_view(&c->also, (void *) 0, sizeof(nobj), 0);
     arr_view(&c->tags, (void *) 0, sizeof(wtag), 0);
     dsc64_init(&c->name);
     c->next = CH_OBJ;
@@ -10584,6 +11101,10 @@ static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, c
     }
     mem_fill(&s, 0, sizeof s);
     mem_move(&s.osid, space, sizeof s.osid);
+    if (ctx) {
+        mem_move(&s.ctx, ctx, sizeof s.ctx);
+        s.has_ctx = 1;
+    }
     arr_put(&w->sp, 0, &s, sizeof s);
     w->nsp = 1;
     if (!w_space(w, 0)) { W_FAIL(w, ONE_E_CORRUPT, "cobalt: the page's object space cannot be read"); return 0; }
@@ -10598,6 +11119,44 @@ static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, c
         return 0;
     }
     return 1;
+}
+
+/*
+* Function: ch_begin
+*
+* Description: The start of a change to a page as a reader is shown it: its
+*              space's cell in the default context (ch_begin_in, which says
+*              what is found and made).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       w          pkw *               -               OUT
+*       pe         one_pkg_edit *      -               OUT
+*       ch         nchange **          -               OUT
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       key        one_xguid *         const           IN
+*       cap        size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New: what it did is ch_begin_in's, which takes the cell's context
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_begin(pkw *w, one_pkg_edit *pe, nchange **ch, unsigned int zone, const struct dsc64$descriptor *file,
+                    one_rand_fn rnd, const one_xguid *space, const one_xguid *key, size_t cap)
+{
+    DSC64_IN(file);
+    return ch_begin_in(w, pe, ch, zone, file, rnd, (const one_xguid *) 0, space, key, cap);
 }
 
 /*
@@ -10701,6 +11260,7 @@ static unsigned int ch_end(pkw *w, nchange *ch, const struct dsc64$descriptor *o
         arr_free1(&ch->obj, zone);
         arr_free1(&ch->kids, zone);
         arr_free1(&ch->old, zone);
+        arr_free1(&ch->also, zone);
         arr_free1(&ch->tags, zone);
         /* no block any more, before its memory goes back (dsc.h) */
         mem_fill(&ch->blk, 0, sizeof ch->blk);
@@ -11200,6 +11760,72 @@ unsigned int one_pkg_remove(unsigned int zone, const struct dsc64$descriptor *fi
 }
 
 /*
+* Function: one_pkg_remove_version
+*
+* Description: The Put Changes request that takes a version off a page's
+*              history, in the section read from the cobalt answer file
+*              (onepkg.h): the history's cell - the context hctx of the page's
+*              space - read and its root found (ch_begin_in), the root's new
+*              property set without the version's proxy (w_set_children,
+*              KIDS_ONE with no new child: ONE_E_GONE where the root does not
+*              list it; a root left without a version has no list at all,
+*              wsplit.bare), the request written (ch_finish) - the root again,
+*              no new object. The proxy and the version's own cell stay in the
+*              section, listed by nothing.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       hctx       one_xguid *         const           IN
+*       root       one_xguid *         const           IN
+*       proxy      one_xguid *         const           IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a version of a page deleted)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_remove_version(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                    const one_xguid *space, const one_xguid *hctx, const one_xguid *root,
+                                    const one_xguid *proxy, struct dsc64$descriptor *out,
+                                    const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    pkw w;
+    one_pkg_edit pe;
+    nchange *ch = (nchange *) 0;
+    wsplit sp;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space || !hctx || !root || !proxy) {
+        ONE_WHY(why, "no section, no page, no history, no version, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    mem_fill(&sp, 0, sizeof sp);
+    sp.bare = 1;
+    if (ch_begin_in(&w, &pe, &ch, zone, file, rnd, hctx, space, root, 0u)) {
+        /* nothing in the place of what is taken away */
+        arr_head(&sp.kids, &ch->kids, 0);
+        if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_ONE, proxy, &sp)) ch_finish(&w, ch, &sp, out);
+    }
+    return ch_end(&w, ch, out, why);
+}
+
+/*
 * Function: w_set_place
 *
 * Description: The property set of the first edited object (w->ob, element 0)
@@ -11643,7 +12269,7 @@ static int ch_files(pkw *w, nchange *ch, const struct dsc64$descriptor *file, co
     BLK_IN(w, pkw);
     BLK_IN(ch, nchange);
     DSC64_IN(file);
-    one_pkg_sink sink = { files_space, files_object };
+    one_pkg_sink sink = { files_space, files_object, NULL };
     const struct dsc$descriptor *why = NULL;
     chfiles c;
     uint64_t n;
@@ -12374,4 +13000,2216 @@ unsigned int one_pkg_arrange(unsigned int zone, const struct dsc64$descriptor *f
     }
     arr_free1(&sp.made, zone);
     return ch_end(&w, ch, out, why);
+}
+
+/* ---- a page copied into a section: the source read, the request made --------
+ *
+ * (The comment "a page copied into a section", above w_copy_object, says
+ * what the request holds and why.) */
+
+/*
+* Function: pset_value
+*
+* Description: Where the value of the property prid lies in the property set
+*              set ([MS-ONESTORE] 2.6.1: its streams, then the count of its
+*              properties, their IDs and their values in the IDs' order): its
+*              first byte in *at, its length in *len - of a value with a length
+*              in front the bytes behind the length. 1, or 0 where the set has
+*              no such property, the property has no bytes of its own (a
+*              boolean, a reference), or the set is not one this writer follows
+*              (a property that holds properties, a value past the set's end).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       set        dsc64$descriptor *  const           IN
+*       prid       uint32_t            -               IN
+*       at         size_t *            -               OUT
+*       len        uint64_t *          -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if set is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int pset_value(const struct dsc64$descriptor *set, uint32_t prid, size_t *at, uint64_t *len)
+{
+    DSC64_IN(set);
+    size_t end = (size_t) set->dsc64$q_length, off, prids_at, k;
+    uint32_t h, id, type, nprops = 0;
+    uint64_t vsize, v = 0;
+    int ok, found = 0;
+    /* the streams: OIDs, then OSIDs unless OsidStreamNotPresent, then
+     * ContextIDs if the OSIDs' header says ExtendedStreamsPresent - every
+     * read through rd_try: a place outside the set is the file's error */
+    ok = rd_try(set, 0, 4, &v);
+    h = (uint32_t) v;
+    off = 4u + 4u * (size_t) (h & 0xFFFFFFu);
+    if (ok && !(h & 0x80000000u)) {
+        ok = rd_try(set, off, 4, &v);
+        h = (uint32_t) v;
+        off += 4u + 4u * (size_t) (h & 0xFFFFFFu);
+        if (ok && (h & 0x40000000u)) {
+            ok = rd_try(set, off, 4, &v);
+            off += 4u + 4u * (size_t) ((uint32_t) v & 0xFFFFFFu);
+        }
+    }
+    ok = ok && rd_try(set, off, 2, &v);
+    nprops = (uint32_t) v;
+    prids_at = off + 2u;
+    off = prids_at + 4u * (size_t) nprops;
+    ok = ok && off <= end;
+    for (k = 0; ok && !found && k < nprops; k++) {
+        ok = rd_try(set, prids_at + 4u * k, 4, &v);
+        id = (uint32_t) v;
+        type = (id >> 26) & 0x1Fu;
+        vsize = 0;
+        if (type == 0x3u) vsize = 1;
+        else if (type == 0x4u) vsize = 2;
+        else if (type == 0x5u) vsize = 4;
+        else if (type == 0x6u) vsize = 8;
+        else if (type == 0x7u || type == 0x9u || type == 0xBu || type == 0xDu) {
+            ok = ok && rd_try(set, off, 4, &v);
+            vsize = type == 0x7u ? 4u + (uint64_t) (uint32_t) v : 4u;
+        } else if (type != 0x1u && type != 0x2u && type != 0x8u && type != 0xAu && type != 0xCu) {
+            ok = 0;
+        }
+        ok = ok && vsize <= (uint64_t) (end - off);
+        if (ok && (id & 0x7FFFFFFFu) == (prid & 0x7FFFFFFFu) && vsize) {
+            found = 1;
+            *at = type == 0x7u ? off + 4u : off;
+            *len = type == 0x7u ? vsize - 4u : vsize;
+        }
+        if (ok) off += (size_t) vsize;
+    }
+    return ok && found;
+}
+
+/*
+* Function: cp_room
+*
+* Description: 1 if the table a of the copy cp, used elements of which are in
+*              use, has room for need more - made larger where it has not. 0 if
+*              the zone has none (cp->oom is set).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       cp         ncopy *             -               IN/OUT
+*       a          dsc$descriptor_a *  -               IN/OUT
+*       used       size_t              -               IN
+*       need       size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if cp is not a
+*               valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cp_room(ncopy *cp, struct dsc$descriptor_a *a, size_t used, size_t need)
+{
+    BLK_IN(cp, ncopy);
+    size_t room = arr_count(a), want = used + need;
+    int ok = want <= room ||
+             $VMS_STATUS_SUCCESS(arr_grow(a, want > room * 2u ? (want > 64u ? want : 64u) : room * 2u, cp->zone));
+    if (!ok) cp->oom = 1;
+    return ok;
+}
+
+/*
+* Function: cp_hash
+*
+* Description: The hash of an object's identity for a copy's index (FNV-1a over
+*              the GUID's 16 bytes and the number's four, byte by byte - as the
+*              model's index hashes one, onemodel.c, key_hash).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       k          one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t cp_hash(const one_xguid *k)
+{
+    uint32_t h = 2166136261u;
+    struct dsc64$descriptor g;
+    size_t i;
+    /* the GUID's bytes, read through a view of the field */
+    dsc64_view(&g, k->guid, sizeof k->guid);
+    for (i = 0; i < sizeof k->guid; i++) { h ^= rd_u8(&g, i); h *= 16777619u; }
+    for (i = 0; i < 4; i++) { h ^= (uint8_t) (k->n >> (8u * i)); h *= 16777619u; }
+    return (size_t) h;
+}
+
+/*
+* Function: cp_find
+*
+* Description: Which of the objects the copy cp has read has the identity key:
+*              its index, or cp->nobj where none has - looked up in the copy's
+*              hash table (cp->hix), from the entry the identity's hash names
+*              to the first free one.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       cp         ncopy *      const           IN
+*       key        one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if cp is not a
+*               valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t cp_find(const ncopy *cp, const one_xguid *key)
+{
+    BLK_IN(cp, ncopy);
+    size_t room = arr_count(&cp->hix), m = room - 1u, h, at, found = cp->nobj;
+    cobj c;
+    /* an empty table (room 0) has no entry to begin at */
+    for (h = cp_hash(key) & m; room && found == cp->nobj && (at = arr_sz(&cp->hix, h)) != 0; h = (h + 1u) & m) {
+        arr_get(&c, sizeof c, &cp->objs, at - 1u);
+        if (xeq(&c.key, key)) found = at - 1u;
+    }
+    return found;
+}
+
+/*
+* Function: cp_enter
+*
+* Description: Enters object i of the copy cp, the one added last, into its
+*              index. The table is kept at most half full, so that a look-up
+*              ends at a free entry soon: where one more object would fill it
+*              further, a table twice as large takes its place and every object
+*              is entered again. 1; 0 if the zone had no room for the table
+*              (cp->oom is set).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       cp         ncopy *   -               IN/OUT
+*       i          size_t    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if cp is not a
+*               valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cp_enter(ncopy *cp, size_t i)
+{
+    BLK_IN(cp, ncopy);
+    size_t room = arr_count(&cp->hix), k = i, m, h;
+    cobj c;
+    int ok = 1;
+    if ((cp->nobj + 1u) * 2u > room) {
+        /* a new table, all free (arr_get1 zeroes it), for every object */
+        room = room ? room * 2u : 1024u;
+        arr_free1(&cp->hix, cp->zone);
+        ok = $VMS_STATUS_SUCCESS(arr_get1(&cp->hix, sizeof(size_t), room, cp->zone));
+        if (!ok) cp->oom = 1;
+        k = 0;
+    }
+    m = room - 1u;
+    for (; ok && k < cp->nobj; k++) {
+        arr_get(&c, sizeof c, &cp->objs, k);
+        for (h = cp_hash(&c.key) & m; arr_sz(&cp->hix, h) != 0; h = (h + 1u) & m) { }
+        arr_set_sz(&cp->hix, h, k + 1u);
+    }
+    return ok;
+}
+
+/*
+* Function: cp_space
+*
+* Description: The reader's call for each object space (one_pkg_sink.space),
+*              for a copy: the source page's space is read (ONE_CTX_READ), and
+*              no other (ONE_CTX_SKIP) - a section of a hundred pages is not
+*              read through for one of them.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       user       void *       -               IN/OUT
+*       osid       one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cp_space(void *user, const one_xguid *osid)
+{
+    ncopy *cp = (ncopy *) user;
+    BLK_IN(cp, ncopy);
+    cp->in_space = xeq(osid, &cp->space);
+    return cp->in_space ? ONE_CTX_READ : ONE_CTX_SKIP;
+}
+
+/*
+* Function: cp_object
+*
+* Description: The reader's call for each object (one_pkg_sink.object), for a
+*              copy: an object of the source page's space is noted - its
+*              identity, its JCID, where its property set lies in the source,
+*              what it references (every entry, the null ones too: its property
+*              set counts them all), how many object spaces, and a file data
+*              object's bytes. A later declaration of an identity takes the
+*              place of the earlier one, as it is the newer state of the
+*              object. Past CP_OBJECTS_MAX objects none is noted any more
+*              (cp->many). 1: go on - also where the zone had no room, which
+*              cp->oom says.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       user       void *            -               IN/OUT
+*       o          one_pkg_object *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid one_pkg_object.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cp_object(void *user, const one_pkg_object *o)
+{
+    BLK_IN(o, one_pkg_object);
+    ncopy *cp = (ncopy *) user;
+    BLK_IN(cp, ncopy);
+    size_t at, k, n = arr_count(&o->all);
+    struct dsc64$descriptor bytes;
+    one_xguid r;
+    cobj c;
+    int take = cp->in_space && !cp->oom && !cp->many, fresh = 0;
+    if (take) {
+        at = cp_find(cp, &o->key);
+        fresh = at == cp->nobj;
+        if (fresh && cp->nobj == CP_OBJECTS_MAX) cp->many = 1;
+        take = !cp->many && cp_room(cp, &cp->refs, cp->nref, n) && (!fresh || cp_room(cp, &cp->objs, cp->nobj, 1)) &&
+               (!o->blob.dsc64$q_length || cp_room(cp, &cp->blobs, cp->nblob, 1));
+    }
+    if (take) {
+        mem_fill(&c, 0, sizeof c);
+        mem_move(&c.key, &o->key, sizeof c.key);
+        c.jcid = o->jcid;
+        c.pset_at = (size_t) o->pset.stp;
+        c.pset_len = (size_t) o->pset.cb;
+        c.refs_at = cp->nref;
+        c.nrefs = n;
+        for (k = 0; k < n; k++) {
+            arr_get(&r, sizeof r, &o->all, k);
+            arr_put(&cp->refs, cp->nref++, &r, sizeof r);
+        }
+        c.ncells = o->ncells;
+        if (o->blob.dsc64$q_length) {
+            dsc64_part(&bytes, &o->blob, 0, o->blob.dsc64$q_length);
+            arr_put(&cp->blobs, cp->nblob, &bytes, sizeof bytes);
+            c.blob = ++cp->nblob;
+        }
+        arr_put(&cp->objs, at, &c, sizeof c);
+        /* a new object is one more, and enters the index (which says
+         * itself, in cp->oom, that it had no room) */
+        if (fresh) {
+            cp->nobj++;
+            (void) cp_enter(cp, at);
+        }
+    }
+    return 1;
+}
+
+/*
+* Function: cp_take
+*
+* Description: Makes the copy of what cp has read: marks the page node page and
+*              every object it reaches through its references as copied
+*              (cobj.take), gives each its number under the request's GUID -
+*              the page node PG_PAGE, the number a new page's node has, so that
+*              the page manifest names it; the others from CP_OBJ on, in the
+*              source's order -, writes their references anew with those
+*              identities (a null one for one the source does not have), and
+*              gives each file data object that has bytes a GUID of its own -
+*              one random GUID, its first field counted up from file to file:
+*              its BLOB is named by it, and its property set is the source's
+*              with that GUID (a set without the property stays as it is). 1;
+*              or 0 with the reason in w: ONE_E_GONE where the page node is not
+*              in the source, ONE_E_UNSUPPORTED where an object that would be
+*              copied references an object space.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       cp         ncopy *      -               IN/OUT
+*       rnd        one_rand_fn  -               IN
+*       page       one_xguid *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or cp is not a valid ncopy.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int cp_take(pkw *w, ncopy *cp, one_rand_fn rnd, const one_xguid *page)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(cp, ncopy);
+    struct dsc$descriptor_a todo;
+    struct dsc64$descriptor sets, set, own, guid;
+    uint8_t g[16];
+    one_xguid r, none;
+    cobj c, d;
+    size_t start = cp_find(cp, page), top = 0, i, j, k, at = 0;
+    uint64_t len = 0;
+    uint32_t next = CP_OBJ, nfile = 0, first = 0;
+    int ok;
+
+    mem_fill(&none, 0, sizeof none);
+    mem_fill(&c, 0, sizeof c);
+    mem_fill(g, 0, sizeof g);
+    arr_view(&todo, (void *) 0, sizeof(size_t), 0);
+    if (start < cp->nobj) arr_get(&c, sizeof c, &cp->objs, start);
+    ok = start < cp->nobj && c.jcid == JCID_PAGE_NODE;
+    if (!ok) W_FAIL(w, ONE_E_GONE, "cobalt: the page to copy is not in its section any more");
+    if (ok && !$VMS_STATUS_SUCCESS(arr_get1(&todo, sizeof(size_t), cp->nobj, cp->zone))) {
+        W_FAIL(w, ONE_E_NOMEM, "out of memory");
+        ok = 0;
+    }
+    if (ok) {
+        /* what the page node reaches: each object once on the list */
+        c.take = 1;
+        arr_put(&cp->objs, start, &c, sizeof c);
+        arr_set_sz(&todo, top++, start);
+        while (top) {
+            i = arr_sz(&todo, --top);
+            arr_get(&c, sizeof c, &cp->objs, i);
+            for (k = 0; k < c.nrefs; k++) {
+                arr_get(&r, sizeof r, &cp->refs, c.refs_at + k);
+                j = xnull(&r) ? cp->nobj : cp_find(cp, &r);
+                if (j < cp->nobj) {
+                    arr_get(&d, sizeof d, &cp->objs, j);
+                    if (!d.take) {
+                        d.take = 1;
+                        arr_put(&cp->objs, j, &d, sizeof d);
+                        arr_set_sz(&todo, top++, j);
+                    }
+                }
+            }
+        }
+        arr_free1(&todo, cp->zone);
+    }
+    /* their numbers; none of them may reference an object space */
+    for (i = 0; ok && i < cp->nobj; i++) {
+        arr_get(&c, sizeof c, &cp->objs, i);
+        if (c.take && c.ncells) {
+            W_FAIL(w, ONE_E_UNSUPPORTED, "cobalt: an object of the page references an object space, which is not copied");
+            ok = 0;
+        } else if (c.take) {
+            c.n = i == start ? (uint32_t) PG_PAGE : next++;
+            arr_put(&cp->objs, i, &c, sizeof c);
+        }
+    }
+    /* the references anew, and the files' own GUIDs and property sets */
+    for (i = 0; ok && i < cp->nobj; i++) {
+        arr_get(&c, sizeof c, &cp->objs, i);
+        for (k = 0; c.take && k < c.nrefs; k++) {
+            arr_get(&r, sizeof r, &cp->refs, c.refs_at + k);
+            j = xnull(&r) ? cp->nobj : cp_find(cp, &r);
+            mem_move(&r, &none, sizeof r);
+            if (j < cp->nobj) {
+                arr_get(&d, sizeof d, &cp->objs, j);
+                if (d.take) xg_of(w, &r, d.n);
+            }
+            arr_put(&cp->refs, c.refs_at + k, &r, sizeof r);
+        }
+        if (c.take && (c.jcid & JCID_IS_FILE_DATA) && c.blob) {
+            /* the files' GUIDs: one random GUID, its first field counted
+             * up from file to file - each as unique as it, and a page of
+             * many files needs no more random bytes than a page of one */
+            if (!nfile && !w_guid(rnd, &g)) {
+                W_FAIL(w, ONE_E_BADARG, "no random bytes for a new GUID");
+                ok = 0;
+            } else if (!cp_room(cp, &cp->sets, cp->nset, c.pset_len)) {
+                W_FAIL(w, ONE_E_NOMEM, "out of memory");
+                ok = 0;
+            } else {
+                dsc64_view(&guid, g, sizeof g);
+                if (!nfile) first = rd_le32(&guid, 0);
+                wr_le32(&guid, 0, first + nfile);
+                nfile++;
+                mem_move(c.file.guid, g, sizeof c.file.guid);
+                c.file.n = 1u;
+                c.has_file = 1;
+                c.set_at = cp->nset;
+                cp->nset += c.pset_len;
+                arr_bytes(&sets, &cp->sets);
+                dsc64_part(&own, &sets, c.set_at, c.pset_len);
+                dsc64_part(&set, &cp->src, c.pset_at, c.pset_len);
+                wr_set(&own, 0, &set);
+                if (pset_value(&own, PRID_FDO_GUID, &at, &len) && len == sizeof g) wr_set(&own, at, &guid);
+                arr_put(&cp->objs, i, &c, sizeof c);
+            }
+        }
+    }
+    return ok;
+}
+
+/*
+* Function: one_pkg_copy_page
+*
+* Description: The Put Changes request that adds to the section read from the
+*              cobalt answer file a page with the content of the page of source
+*              whose object space is space and whose page node is page
+*              (onepkg.h says what goes in and out; the comment "a page copied
+*              into a section" what the request holds and why). The answer is
+*              read as for a new page, the section node found and extended by a
+*              page series (w_set_children); the source read (one_pkg_read,
+*              cp_object), what the page node reaches made the copy (cp_take);
+*              the page manifest, the page's metadata and its series made as a
+*              new page's are (w_page_objects) - with the entity GUID the
+*              source's metadata has where keep is set and it has one -; the
+*              request sized, allocated in zone and written (w_emit_page).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       source     dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       page       one_xguid *         const           IN
+*       title      dsc64$descriptor *  const           IN
+*       keep       int                 -               IN
+*       created    uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file, source
+*               or title are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_copy_page(unsigned int zone, const struct dsc64$descriptor *file,
+                               const struct dsc64$descriptor *source, one_rand_fn rnd, const one_xguid *space,
+                               const one_xguid *page, const struct dsc64$descriptor *title, int keep, uint64_t created,
+                               struct dsc64$descriptor *out, const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    DSC64_IN_OPT(source);
+    DSC64_IN(title);
+    static const one_pkg_sink sink = { cp_space, cp_object, NULL };
+    pkw w;
+    one_pkg_edit pe;
+    struct dsc64$descriptor src, none, set;
+    const struct dsc$descriptor *sw = NULL;
+    npage *pg = (npage *) 0;
+    ncopy *cp = (ncopy *) 0;
+    wsplit sp;
+    wspace s;
+    wobj o;
+    delem d;
+    cobj c;
+    one_xguid section, ser;
+    uint8_t pguid[16], series[16];
+    size_t i, sized, at = 0;
+    uint64_t len = 0;
+    int read;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !source || !rnd || !space || !page) {
+        ONE_WHY(why, "no section, no page to copy, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if ((title->dsc64$q_length & 1u) || title->dsc64$q_length > PG_TITLE_MAX) {
+        ONE_WHY(why, "a title of an odd number of bytes, or longer than 255 characters");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    dsc64_init(&none);
+    /* the answer as a view of its own (as w_save) */
+    dsc64_part(&src, file, 0, file->dsc64$q_length);
+    if (!w_begin(&w, zone, &src, 1)) goto done;
+    /* the root object space: the storage manifest's data root (2.7.1) */
+    for (i = 0; i < w.p.nel; i++) {
+        arr_get(&d, sizeof d, &w.p.el, i);
+        if (d.type == DE_STORAGE_MANIFEST &&
+            !so_each(&w.p, d.body, SO_DATA_ELEMENT, manifest_part, (void *) 0, (size_t *) 0)) {
+            W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the storage manifest cannot be read");
+            goto done;
+        }
+    }
+    if (!w.p.has_data) { W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the answer names no root object space"); goto done; }
+    /* the section node: the root space's content root ([MS-ONE] 2.1.14) */
+    if (!w_root_of(&w, &w.p.data_cell.b, ROLE_CONTENT, &section)) goto done;
+    mem_fill(&pe, 0, sizeof pe);
+    blk_init(&pe.blk, one_pkg_edit_BID, sizeof pe);
+    mem_move(&pe.osid, &w.p.data_cell.b, sizeof pe.osid);
+    mem_move(&pe.key, &section, sizeof pe.key);
+    dsc64_init(&pe.pset);
+    /* the one edit as an array of one element (a view of pe, which lives
+     * until the request is written) */
+    arr_view(&w.ed, &pe, sizeof pe, 1);
+    w.ned = 1;
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&w.sp, sizeof(wspace), 1, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&w.ob, sizeof(wobj), 1, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
+    pg = (npage *) zalloc(zone, sizeof(npage));
+    cp = (ncopy *) zalloc(zone, sizeof(ncopy));
+    if (!pg || !cp) { W_FAIL(&w, ONE_E_NOMEM, "out of memory"); goto done; }
+    mem_fill(pg, 0, sizeof(npage));
+    blk_init(&pg->blk, npage_BID, sizeof *pg);
+    dsc64_init(&pg->pset);
+    mem_fill(cp, 0, sizeof(ncopy));
+    blk_init(&cp->blk, ncopy_BID, sizeof *cp);
+    cp->zone = zone;
+    dsc64_part(&cp->src, source, 0, source->dsc64$q_length);
+    mem_move(&cp->space, space, sizeof cp->space);
+    arr_view(&cp->objs, (void *) 0, sizeof(cobj), 0);
+    arr_view(&cp->hix, (void *) 0, sizeof(size_t), 0);
+    arr_view(&cp->refs, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&cp->sets, (void *) 0, 1, 0);
+    arr_view(&cp->blobs, (void *) 0, sizeof(struct dsc64$descriptor), 0);
+    mem_fill(&s, 0, sizeof s);
+    mem_move(&s.osid, &w.p.data_cell.b, sizeof s.osid);
+    arr_put(&w.sp, 0, &s, sizeof s);
+    w.nsp = 1;
+    if (!w_space(&w, 0)) {
+        W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section's root object space cannot be read");
+        goto done;
+    }
+    arr_get(&o, sizeof o, &w.ob, 0);
+    if (!o.found) {
+        W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section node is not in its space's current revision");
+        goto done;
+    }
+    /* the request's GUIDs: its parts', its serial numbers', the page's and
+     * its series' NotebookManagementEntityGuid */
+    if (!w_guid(rnd, &w.gid) || !w_guid(rnd, &w.gser) || !w_guid(rnd, &pguid) || !w_guid(rnd, &series)) {
+        W_FAIL(&w, ONE_E_BADARG, "no random bytes for a new GUID");
+        goto done;
+    }
+    /* the source: the objects of the page's space, as a reader gets them */
+    read = one_cobalt_is(source) ? one_pkg_read_cobalt(zone, source, &sink, cp, (one_pkg_stats *) 0, &sw)
+                                 : one_pkg_read(zone, source, &sink, cp, (one_pkg_stats *) 0, &sw);
+    if (cp->oom) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
+    if (!read) {
+        W_FAIL(&w, ONE_E_CORRUPT, "the section the page is copied from cannot be read");
+        goto done;
+    }
+    if (cp->many) {
+        W_FAIL(&w, ONE_E_UNSUPPORTED, "the page has more objects than this server copies");
+        goto done;
+    }
+    if (!cp_take(&w, cp, rnd, page)) goto done;
+    /* a page that is moved keeps the GUID its metadata names it by */
+    for (i = 0; keep && i < cp->nobj; i++) {
+        arr_get(&c, sizeof c, &cp->objs, i);
+        dsc64_part(&set, &cp->src, c.pset_at, c.pset_len);
+        if (c.jcid == JCID_PAGE_META && pset_value(&set, PRID_ENTITY_GUID, &at, &len) && len == sizeof pguid) {
+            rd_get(pguid, sizeof pguid, &set, at);
+            keep = 0;
+        }
+    }
+    /* the new series after the section's: its identity lives as long as
+     * the split that points at it (sp.kids), until the request is written */
+    xg_of(&w, &ser, PG_SERIES);
+    arr_view(&sp.kids, &ser, sizeof ser, 1);
+    if (!w_set_children(&w, &pg->pset, &pg->nref, KIDS_APPEND, (const one_xguid *) 0, &sp)) goto done;
+    w_page_objects(&w, pg, title, &none, created, &pguid, &series);
+    /* size, allocate, write */
+    w.writing = 0;
+    w_emit_page(&w, pg, cp, &sp);
+    if (w.st != ONE_S_OK) goto done;
+    sized = w.len;
+    if (!$VMS_STATUS_SUCCESS(dsc64_get1(&w.out, (uint64_t) sized, zone))) {
+        W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+        goto done;
+    }
+    w.writing = 1;
+    w_emit_page(&w, pg, cp, &sp);
+    /* the writing pass wrote what the sizing pass counted: anything else is
+     * this code's error, not the file's (README, coding standard 20) */
+    PROGRAM_ERROR_IF(w.st == ONE_S_OK && w.len != sized, "the two passes of the writer disagree");
+    if (w.st == ONE_S_OK) {
+        mem_move(out, &w.out, sizeof *out);
+        dsc64_init(&w.out);
+    }
+done:
+    /* success is a request (onepkg.h): a step that stopped without saying
+     * why is a failure all the same, never an empty success */
+    if (w.st == ONE_S_OK && !out->dsc64$pq_pointer) W_FAIL(&w, ONE_E_CORRUPT, "cobalt: the section cannot be read");
+    if (w.out.dsc64$pq_pointer) dsc64_free1(&w.out, zone);
+    if (pg) {
+        if (pg->pset.dsc64$pq_pointer) dsc64_free1(&pg->pset, zone);
+        /* no block any more, before its memory goes back (dsc.h) */
+        mem_fill(&pg->blk, 0, sizeof pg->blk);
+        zfree(zone, pg);
+    }
+    if (cp) {
+        arr_free1(&cp->objs, zone);
+        arr_free1(&cp->hix, zone);
+        arr_free1(&cp->refs, zone);
+        arr_free1(&cp->sets, zone);
+        arr_free1(&cp->blobs, zone);
+        mem_fill(&cp->blk, 0, sizeof cp->blk);
+        zfree(zone, cp);
+    }
+    pk_free(&w.p);
+    arr_free1(&w.el, zone);
+    arr_free1(&w.wm, zone);
+    arr_free1(&w.sp, zone);
+    arr_free1(&w.ob, zone);
+    if (w.st != ONE_S_OK && why) *why = w.p.why;
+    return w.st;
+}
+
+/* ---- a page made a subpage, or a subpage a page ---------------------------------
+ *
+ * Increase Indent and Decrease Indent of the page list's menu (onepkg.h,
+ * one_pkg_page_level). What a subpage is, in the sections SharePoint keeps
+ * (110 seen, 458 page series their section nodes list): a page series is a
+ * page with its subpages ([MS-ONE] 2.2.48) - every series that is listed
+ * begins with a page of level 1, and the pages after it in the series have
+ * the levels 2 and 3. A page's level is the PageLevel of its metadata, which
+ * is kept twice: in the page's own object space, and in the section's root
+ * space as an object its series references (MetaDataObjectsAboveGraphSpace)
+ * - a copy of a page is one with the page's
+ * NotebookManagementEntityGuid, not the one at the page's place: a series
+ * can list more copies than pages. Of the 851 pages 71 have more than one
+ * copy in their series - where OneNote wrote a new one, the one before it
+ * stays listed, before the new one or after it - and 9 series list a copy
+ * of a page they do not name (any more). Every copy a page's series lists of
+ * the page says the page's level, for all pages seen.
+ *
+ * So a level is changed in the page's own metadata and in every copy of it
+ * its series lists, in one request - whichever of the copies a reader
+ * takes, it reads the page's level. (A copy is the page's by its GUID:
+ * where another page of the series has the same one, nothing is changed.)
+ * And where a page crosses between the levels 1 and 2 the series change
+ * with it:
+ *
+ *   2 <-> 3   the page stays where it is, a subpage of its series: the two
+ *             metadata objects again, each with the new level - a save of
+ *             two property sets (one_pkg_put_changes);
+ *   1 -> 2    the page, which heads a series, becomes a subpage of the page
+ *             before it: the series before takes the pages and the copies
+ *             of the page's series after its own, the section node lists
+ *             the page's series no more;
+ *   2 -> 1    the page becomes a page of its own: its series ends before
+ *             it, a new series holds it and the pages after it, with every
+ *             copy of theirs - a copy of no page that goes stays where it
+ *             is -, and the section node lists the new series after the
+ *             old one.
+ *
+ * Only the page named changes its level; the pages after it keep theirs.
+ * A change that would leave a page more than one level below the page
+ * before it is refused - a list no reader expects: a subpage of level 2
+ * goes deeper only below another subpage, and becomes a page of its own
+ * only if the page after it is not of level 3. The view offers a change by
+ * the same rule (onemodel.c, one_doc_page_may_level), from the levels it
+ * has; what decides is what is read here, of the section as the host has
+ * it now.
+ *
+ * How it is written. A series node references object spaces, which no
+ * rewriting of a property set in place does here (w_set_children refuses
+ * such a node): a series that changes is declared again as a new object is
+ * (nobj), under its own identity, with the properties a series has - the
+ * spaces, its NotebookManagementEntityGuid, the time it was made, the
+ * copies; a LastModifiedTime, where it has one, is the time of the change. A series
+ * with a property this does not know is refused. The section's copy of the
+ * page's metadata is declared again the same way, its property set the old
+ * one with the new level in it; the page's own metadata likewise, in a
+ * revision of the page's space that the same request carries (nchange.also,
+ * w_emit_change). The section node is the node the change rewrites
+ * (w_set_children). A series the section lists no more stays in the file,
+ * as a deleted page's does. */
+#define LV_PAGES_MAX   NSET_REFS   /* pages of one series, and copies it lists  */
+#define LV_SERIES_MAX  4096u       /* page series a section's root space holds  */
+#define LV_META_MAX    16384u      /* ... and copies of pages' metadata         */
+#define LV_COPIES_MAX  16u         /* copies of one page's metadata its series
+                                    * lists (5 at most in the sections seen)   */
+#define PRID_LAST_MODIFIED_SERIES 0x14001D7Au   /* a series' LastModifiedTime    */
+
+/* a page series as the root space declares it: where its property set is,
+ * the object spaces it names (cells: nc of them from cells_at on) and the
+ * copies of metadata it lists (refs: nm from metas_at on) */
+typedef struct {
+    one_xguid key;
+    size_t    pset_at, pset_len;
+    size_t    cells_at, nc;
+    size_t    metas_at, nm;
+} lseries;
+
+/* a metadata object: its identity, where its property set is, how many
+ * objects and spaces it references (a metadata object references none),
+ * and - once it is looked for (lv_copies) - where in the image the value
+ * of its PageLevel is */
+typedef struct {
+    one_xguid key;
+    size_t    pset_at, pset_len;
+    size_t    nrefs, ncells;
+    size_t    level_at;
+} lmeta;
+
+/* a page that leaves its series for a new one, by the
+ * NotebookManagementEntityGuid of its metadata, and whether a copy of that
+ * metadata was found to go with it */
+typedef struct {
+    uint8_t g[16];
+    int     seen;
+} lent;
+
+/* what a change of a page's level reads of its section. Handed to the
+ * reader's callbacks, and it holds descriptors: a control block (dsc.h) */
+typedef struct {
+    blk_head  blk;               /* block id, length (dsc.h, "control blocks") */
+    unsigned int zone;
+    struct dsc64$descriptor src; /* the cobalt answer, a view                  */
+    one_xguid root;              /* the section's root object space: the first
+                                  * the reader hands on (has_root)             */
+    int       has_root;
+    one_xguid page;              /* the page's object space                    */
+    int       in_root;           /* the reader is handing on the root space's  */
+    size_t    in_page;           /* ... or the space of page in_page - 1 of
+                                  * the page's series; 0: neither              */
+    int       rooted;            /* the root space is read: the series is known */
+    one_xguid section;           /* the section node ...                       */
+    int       has_section;
+    struct dsc$descriptor_a kids; size_t nkid;     /* one_xguid: ... and the
+                                                    * series it lists          */
+    struct dsc$descriptor_a ser; size_t nser;      /* lseries                  */
+    struct dsc$descriptor_a cells; size_t ncell;   /* one_xguid: the spaces
+                                                    * the series name          */
+    struct dsc$descriptor_a refs; size_t nref;     /* one_xguid: the copies
+                                                    * the series list          */
+    struct dsc$descriptor_a metas; size_t nmeta;   /* lmeta: the root space's
+                                                    * metadata objects         */
+    size_t    r;                 /* the page's series: its place in ser ...    */
+    size_t    at;                /* ... and the page's place in the series     */
+    int       found;             /* a listed series names the page             */
+    struct dsc$descriptor_a pages;                 /* lmeta: the own metadata
+                                                    * of each page of the
+                                                    * series (pset_len 0: not
+                                                    * met)                     */
+    int       oom;               /* the zone had no room                       */
+    int       many;              /* more than this reads                       */
+    /* what the request is made of - tables of the zone, not of the stack:
+     * together they are more than a page of it, and for a frame that
+     * large the compiler puts a call of the stack probe into the Windows
+     * object, which this source does not have (test/os_calls.txt) */
+    struct dsc$descriptor_a keys;                  /* one_xguid: the copies a
+                                                    * series written anew
+                                                    * lists (LV_PAGES_MAX)     */
+    struct dsc$descriptor_a ents;                  /* lent: the pages that go
+                                                    * to a new series
+                                                    * (LV_PAGES_MAX)           */
+    struct dsc$descriptor_a cps;                   /* lmeta: the copies of the
+                                                    * page's metadata
+                                                    * (LV_COPIES_MAX)          */
+    struct dsc$descriptor_a edits;                 /* one_pkg_edit: a save of
+                                                    * those and of the page's
+                                                    * own (one more)           */
+} nlevel;
+#define nlevel_BID BLK$K_NLEVEL
+
+/*
+* Function: lv_room
+*
+* Description: 1 if the table a of the level change lv, used elements of which
+*              are in use, has room for need more - made larger where it has
+*              not. 0 if the zone has none (lv->oom is set).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       lv         nlevel *            -               IN/OUT
+*       a          dsc$descriptor_a *  -               IN/OUT
+*       used       size_t              -               IN
+*       need       size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_room(nlevel *lv, struct dsc$descriptor_a *a, size_t used, size_t need)
+{
+    BLK_IN(lv, nlevel);
+    size_t room = arr_count(a), want = used + need;
+    int ok = want <= room ||
+             $VMS_STATUS_SUCCESS(arr_grow(a, want > room * 2u ? (want > 64u ? want : 64u) : room * 2u, lv->zone));
+    if (!ok) lv->oom = 1;
+    return ok;
+}
+
+/*
+* Function: lv_series_of
+*
+* Description: The root space is read: finds, among the series the section node
+*              lists, the one that names the page's object space - lv->r, the
+*              page's place in it lv->at, lv->found - and makes the table of
+*              that series' pages, one entry a page, none met yet. A series the
+*              section node lists and the root space does not declare is passed
+*              over.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lv         nlevel *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void lv_series_of(nlevel *lv)
+{
+    BLK_IN(lv, nlevel);
+    size_t k, j, c;
+    one_xguid kid, sp;
+    lseries s;
+    lmeta none;
+    lv->rooted = 1;
+    for (k = 0; !lv->found && k < lv->nkid; k++) {
+        arr_get(&kid, sizeof kid, &lv->kids, k);
+        for (j = 0; !lv->found && j < lv->nser; j++) {
+            arr_get(&s, sizeof s, &lv->ser, j);
+            for (c = 0; xeq(&s.key, &kid) && !lv->found && c < s.nc; c++) {
+                arr_get(&sp, sizeof sp, &lv->cells, s.cells_at + c);
+                if (xeq(&sp, &lv->page)) {
+                    lv->r = j;
+                    lv->at = c;
+                    lv->found = 1;
+                }
+            }
+        }
+    }
+    if (lv->found) {
+        arr_get(&s, sizeof s, &lv->ser, lv->r);
+        mem_fill(&none, 0, sizeof none);
+        if ($VMS_STATUS_SUCCESS(arr_get1(&lv->pages, sizeof(lmeta), s.nc, lv->zone))) {
+            for (c = 0; c < s.nc; c++) arr_put(&lv->pages, c, &none, sizeof none);
+        } else {
+            lv->oom = 1;
+        }
+    }
+}
+
+/*
+* Function: lv_space
+*
+* Description: The reader's call for each object space (one_pkg_sink.space),
+*              for a change of a page's level: the section's root space - the
+*              first space the reader hands on - is read, and of the others
+*              those the page's series names, known once the root space is read
+*              (lv_series_of), each for its page's own metadata; every other
+*              space is passed over (ONE_CTX_SKIP).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       user       void *       -               IN/OUT
+*       osid       one_xguid *  const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_space(void *user, const one_xguid *osid)
+{
+    nlevel *lv = (nlevel *) user;
+    BLK_IN(lv, nlevel);
+    size_t c;
+    one_xguid sp;
+    lseries s;
+    lv->in_page = 0;
+    /* the root space is the first the reader hands on (pk_body: the
+     * storage manifest's data root); a package that begins otherwise has
+     * no section node there, and nothing is found */
+    if (!lv->has_root) {
+        mem_move(&lv->root, osid, sizeof lv->root);
+        lv->has_root = 1;
+    }
+    lv->in_root = xeq(osid, &lv->root);
+    if (!lv->in_root && !lv->rooted) lv_series_of(lv);
+    if (!lv->in_root && lv->found && !lv->oom) {
+        arr_get(&s, sizeof s, &lv->ser, lv->r);
+        for (c = 0; !lv->in_page && c < s.nc; c++) {
+            arr_get(&sp, sizeof sp, &lv->cells, s.cells_at + c);
+            if (xeq(&sp, osid)) lv->in_page = c + 1u;
+        }
+    }
+    return lv->in_root || lv->in_page ? ONE_CTX_READ : ONE_CTX_SKIP;
+}
+
+/*
+* Function: lv_object
+*
+* Description: The reader's call for each object (one_pkg_sink.object), for a
+*              change of a page's level. In the root space: the section node
+*              and the series it lists, each series with the spaces it names
+*              and the copies it lists, and every metadata object; a later
+*              declaration of a series or a metadata object takes the place of
+*              the earlier one. In the space of a page of the page's series:
+*              the page's own metadata (the last one declared). More than
+*              LV_SERIES_MAX series, LV_META_MAX metadata objects or
+*              LV_PAGES_MAX pages or copies in a series: lv->many. 1: go on -
+*              also where the zone had no room, which lv->oom says.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       user       void *            -               IN/OUT
+*       o          one_pkg_object *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid one_pkg_object.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_object(void *user, const one_pkg_object *o)
+{
+    BLK_IN(o, one_pkg_object);
+    nlevel *lv = (nlevel *) user;
+    BLK_IN(lv, nlevel);
+    size_t k, at, n = arr_count(&o->refs), nc = arr_count(&o->spaces);
+    one_xguid x;
+    lseries s;
+    lmeta m;
+    int ok = !lv->oom && !lv->many;
+
+    mem_fill(&m, 0, sizeof m);
+    mem_move(&m.key, &o->key, sizeof m.key);
+    m.pset_at = (size_t) o->pset.stp;
+    m.pset_len = (size_t) o->pset.cb;
+    m.nrefs = arr_count(&o->all);
+    m.ncells = o->ncells;
+    if (ok && lv->in_root && o->jcid == JCID_SECTION_NODE) {
+        /* the section node: the series it lists, in the section's order */
+        mem_move(&lv->section, &o->key, sizeof lv->section);
+        lv->has_section = 1;
+        lv->nkid = 0;
+        if (n > LV_SERIES_MAX) lv->many = 1;
+        for (k = 0; !lv->many && k < n && lv_room(lv, &lv->kids, lv->nkid, 1); k++) {
+            arr_get(&x, sizeof x, &o->refs, k);
+            arr_put(&lv->kids, lv->nkid++, &x, sizeof x);
+        }
+    } else if (ok && lv->in_root && o->jcid == JCID_PAGE_SERIES) {
+        at = lv->nser;
+        for (k = 0; at == lv->nser && k < lv->nser; k++) {
+            arr_get(&s, sizeof s, &lv->ser, k);
+            if (xeq(&s.key, &o->key)) at = k;
+        }
+        if (nc > LV_PAGES_MAX || n > LV_PAGES_MAX || (at == lv->nser && lv->nser == LV_SERIES_MAX)) lv->many = 1;
+        if (!lv->many && lv_room(lv, &lv->cells, lv->ncell, nc) && lv_room(lv, &lv->refs, lv->nref, n) &&
+            (at < lv->nser || lv_room(lv, &lv->ser, lv->nser, 1))) {
+            mem_fill(&s, 0, sizeof s);
+            mem_move(&s.key, &o->key, sizeof s.key);
+            s.pset_at = m.pset_at;
+            s.pset_len = m.pset_len;
+            s.cells_at = lv->ncell;
+            s.nc = nc;
+            for (k = 0; k < nc; k++) {
+                arr_get(&x, sizeof x, &o->spaces, k);
+                arr_put(&lv->cells, lv->ncell++, &x, sizeof x);
+            }
+            s.metas_at = lv->nref;
+            s.nm = n;
+            for (k = 0; k < n; k++) {
+                arr_get(&x, sizeof x, &o->refs, k);
+                arr_put(&lv->refs, lv->nref++, &x, sizeof x);
+            }
+            arr_put(&lv->ser, at, &s, sizeof s);
+            if (at == lv->nser) lv->nser++;
+        }
+    } else if (ok && lv->in_root && o->jcid == JCID_PAGE_META) {
+        lmeta was;
+        at = lv->nmeta;
+        for (k = 0; at == lv->nmeta && k < lv->nmeta; k++) {
+            arr_get(&was, sizeof was, &lv->metas, k);
+            if (xeq(&was.key, &o->key)) at = k;
+        }
+        if (at == lv->nmeta && lv->nmeta == LV_META_MAX) lv->many = 1;
+        if (!lv->many && (at < lv->nmeta || lv_room(lv, &lv->metas, lv->nmeta, 1))) {
+            arr_put(&lv->metas, at, &m, sizeof m);
+            if (at == lv->nmeta) lv->nmeta++;
+        }
+    } else if (ok && lv->in_page && o->jcid == JCID_PAGE_META) {
+        arr_put(&lv->pages, lv->in_page - 1u, &m, sizeof m);
+    }
+    return 1;
+}
+
+/*
+* Function: lv_meta
+*
+* Description: What a metadata object of the section says of its page: of the
+*              property set at at..at+len of the cobalt answer the
+*              NotebookManagementEntityGuid into *entity and the PageLevel into
+*              *level, with where the level's four bytes lie in the set
+*              (*level_at, from the set's start). 1, or 0 where the set has not
+*              both, each of its size.
+*
+* Parameters:
+*
+*       Parameter              Datatype               const/volatile  Input/Output/Both
+*       lv                     nlevel *               const           IN
+*       m                      lmeta *                const           IN
+*       uint8_t (*entity)[16]  uint8_t (*entity)[16]  -               IN
+*       level                  uint32_t *             -               OUT
+*       level_at               size_t *               -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_meta(const nlevel *lv, const lmeta *m, uint8_t (*entity)[16], uint32_t *level, size_t *level_at)
+{
+    BLK_IN(lv, nlevel);
+    struct dsc64$descriptor set;
+    size_t at = 0;
+    uint64_t len = 0;
+    int ok = m->pset_len != 0;
+    if (ok) {
+        dsc64_part(&set, &lv->src, m->pset_at, m->pset_len);
+        ok = pset_value(&set, PRID_ENTITY_GUID, &at, &len) && len == sizeof *entity;
+        if (ok) rd_get(*entity, sizeof *entity, &set, at);
+        ok = ok && pset_value(&set, PRID_PAGE_LEVEL, &at, &len) && len == 4u;
+        if (ok) {
+            *level = rd_le32(&set, at);
+            *level_at = at;
+        }
+    }
+    return ok;
+}
+
+/*
+* Function: lv_find
+*
+* Description: The metadata object of the section's root space whose identity
+*              is key, as the level change lv read it, into *m. 1, or 0 where
+*              the root space declares no such metadata object.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       lv         nlevel *     const           IN
+*       key        one_xguid *  const           IN
+*       m          lmeta *      -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_find(const nlevel *lv, const one_xguid *key, lmeta *m)
+{
+    BLK_IN(lv, nlevel);
+    size_t j;
+    lmeta x;
+    int found = 0;
+    for (j = 0; !found && j < lv->nmeta; j++) {
+        arr_get(&x, sizeof x, &lv->metas, j);
+        if (xeq(&x.key, key)) {
+            mem_move(m, &x, sizeof *m);
+            found = 1;
+        }
+    }
+    return found;
+}
+
+/*
+* Function: lv_copies
+*
+* Description: Adds to the table cps (lmeta elements, *n of them in use) the
+*              copies the series s lists of the page whose
+*              NotebookManagementEntityGuid is entity: every metadata object
+*              among the series' copies that has that GUID and a PageLevel,
+*              each once, with where its level is in the image (level_at). A
+*              series can list several (see the comment above): each is written
+*              with the new level. *odd is set where one of them references an
+*              object or a space - a metadata object references none, and it is
+*              declared again as one that does not. 1, or 0 where the table has
+*              no room for one more.
+*
+* Parameters:
+*
+*       Parameter                    Datatype                     const/volatile  Input/Output/Both
+*       lv                           nlevel *                     const           IN
+*       s                            lseries *                    const           IN
+*       const uint8_t (*entity)[16]  const uint8_t (*entity)[16]  -               IN
+*       cps                          dsc$descriptor_a *           -               IN/OUT
+*       n                            size_t *                     -               IN/OUT
+*       odd                          int *                        -               OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_copies(const nlevel *lv, const lseries *s, const uint8_t (*entity)[16], struct dsc$descriptor_a *cps,
+                     size_t *n, int *odd)
+{
+    BLK_IN(lv, nlevel);
+    ARR_IN(cps);
+    size_t k, j, la = 0;
+    uint8_t e[16];
+    uint32_t level = 0;
+    one_xguid ref;
+    lmeta m, have;
+    int ok = 1, listed;
+    for (k = 0; ok && k < s->nm; k++) {
+        arr_get(&ref, sizeof ref, &lv->refs, s->metas_at + k);
+        if (lv_find(lv, &ref, &m) && lv_meta(lv, &m, &e, &level, &la) && mem_eq(e, *entity, sizeof e)) {
+            /* a copy the list names twice is one object: once */
+            listed = 0;
+            for (j = 0; j < *n; j++) {
+                arr_get(&have, sizeof have, cps, j);
+                if (xeq(&have.key, &m.key)) listed = 1;
+            }
+            if (m.nrefs || m.ncells) *odd = 1;
+            ok = listed || *n < arr_count(cps);
+            if (ok && !listed) {
+                m.level_at = la;
+                arr_put(cps, (*n)++, &m, sizeof m);
+            }
+        }
+    }
+    return ok;
+}
+
+/*
+* Function: nobj_raw
+*
+* Description: Makes *o an object that is declared with a property set as it
+*              stands: the JCID jcid, the identity key, the bytes of set - a
+*              whole ObjectSpaceObjectPropSet that references nothing -, with
+*              the four bytes at patch_at of it set to value (a metadata object
+*              with another level). 1, or 0 where the set does not fit an
+*              object's room.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       o          nobj *              -               IN/OUT
+*       jcid       uint32_t            -               IN
+*       key        one_xguid *         const           IN
+*       set        dsc64$descriptor *  const           IN
+*       patch_at   size_t              -               IN
+*       value      uint32_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if set is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int nobj_raw(nobj *o, uint32_t jcid, const one_xguid *key, const struct dsc64$descriptor *set, size_t patch_at,
+                    uint32_t value)
+{
+    DSC64_IN(set);
+    struct dsc64$descriptor room;
+    /* the object's room for a property set, and the set's length */
+    size_t most = sizeof o->set, n = (size_t) set->dsc64$q_length;
+    int ok = n <= most && patch_at + 4u <= n;
+    mem_fill(o, 0, sizeof *o);
+    o->jcid = jcid;
+    mem_move(&o->key, key, sizeof o->key);
+    if (ok) {
+        dsc64_view(&room, o->set, sizeof o->set);
+        wr_set(&room, 0, set);
+        wr_le32(&room, patch_at, value);
+        o->nset = (size_t) set->dsc64$q_length;
+    }
+    return ok;
+}
+
+/*
+* Function: lv_series
+*
+* Description: Makes *o a page series declared anew: the identity key, the
+*              object spaces cells[from..to) of the level change's table as
+*              Cell IDs of the default context, the
+*              NotebookManagementEntityGuid entity, the time made (a FILETIME)
+*              as its TopologyCreationTimeStamp - the one it had, for a series
+*              that is declared again under its identity - and, with t32 not 0,
+*              t32 as its LastModifiedTime, and the copies keys (an array of
+*              identities). 1, or 0 where it does not fit an object's room.
+*
+* Parameters:
+*
+*       Parameter                    Datatype                     const/volatile  Input/Output/Both
+*       o                            nobj *                       -               OUT
+*       lv                           nlevel *                     const           IN
+*       key                          one_xguid *                  const           IN
+*       from                         size_t                       -               IN
+*       to                           size_t                       -               IN
+*       const uint8_t (*entity)[16]  const uint8_t (*entity)[16]  -               IN
+*       made                         uint64_t                     -               IN
+*       t32                          uint32_t                     -               IN
+*       keys                         dsc$descriptor_a *           const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int lv_series(nobj *o, const nlevel *lv, const one_xguid *key, size_t from, size_t to,
+                     const uint8_t (*entity)[16], uint64_t made, uint32_t t32, const struct dsc$descriptor_a *keys)
+{
+    BLK_IN(lv, nlevel);
+    ARR_IN(keys);
+    struct dsc$descriptor_a cells;
+    cellid cell;
+    size_t k;
+    mem_fill(o, 0, sizeof *o);
+    o->jcid = JCID_PAGE_SERIES;
+    mem_move(&o->key, key, sizeof o->key);
+    /* the spaces: one property that counts them all (nset_space counts one) */
+    ARR_OF(cells, o->cells);
+    if (to - from > NSET_REFS) {
+        o->full = 1;
+    } else {
+        for (k = from; k < to; k++) {
+            xg_const(&cell.a, &K_ROOT_DATA, 1u);
+            arr_get(&cell.b, sizeof cell.b, &lv->cells, k);
+            arr_put(&cells, o->ncells++, &cell, sizeof cell);
+        }
+        nset_u32(o, PRID_CHILD_SPACES, (uint32_t) (to - from));
+    }
+    nset_guid(o, PRID_ENTITY_GUID, entity);
+    nset_u64(o, PRID_TOPOLOGY_TIME, made);
+    if (t32) nset_u32(o, PRID_LAST_MODIFIED_SERIES, t32);
+    nset_refs(o, PRID_META_ABOVE, keys);
+    return nset_done(o);
+}
+
+/*
+* Function: lv_open
+*
+* Description: What a change of a page's place among its section's page series
+*              reads of the section (a change of its level, a page taken out of
+*              a series of several): makes the control block *plv in zone, its
+*              tables with their room, reads the cobalt answer file (lv_space,
+*              lv_object) and finds the series that names the page whose object
+*              space is space. ONE_S_OK with the series found (lv->r, lv->at);
+*              ONE_E_NOMEM, ONE_E_CORRUPT, ONE_E_UNSUPPORTED (more series or
+*              pages than this follows) or ONE_E_GONE (no series the section
+*              lists names the page) with the reason in *why. *plv is given
+*              back with lv_close in each case; it is NULL only where the zone
+*              had no room for the block itself.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       space      one_xguid *         const           IN
+*       plv        nlevel **           -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (taken out of one_pkg_page_level, for a page out of a series too)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int lv_open(unsigned int zone, const struct dsc64$descriptor *file, const one_xguid *space,
+                            nlevel **plv, const struct dsc$descriptor **why)
+{
+    DSC64_IN(file);
+    static const one_pkg_sink sink = { lv_space, lv_object, NULL };
+    static const $DESCRIPTOR(y_mem, "out of memory");
+    static const $DESCRIPTOR(y_many, "the section has more page series, or the series more pages, than this writer "
+                                     "follows");
+    static const $DESCRIPTOR(y_gone, "cobalt: no page series the section lists names the page any more");
+    const struct dsc$descriptor *sw = NULL;
+    unsigned int st = ONE_S_OK;
+    nlevel *lv = (nlevel *) zalloc(zone, sizeof(nlevel));
+    *plv = lv;
+    if (!lv) {
+        if (why) *why = &y_mem;
+        return ONE_E_NOMEM;
+    }
+    mem_fill(lv, 0, sizeof(nlevel));
+    blk_init(&lv->blk, nlevel_BID, sizeof *lv);
+    lv->zone = zone;
+    dsc64_part(&lv->src, file, 0, file->dsc64$q_length);
+    mem_move(&lv->page, space, sizeof lv->page);
+    arr_view(&lv->kids, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&lv->ser, (void *) 0, sizeof(lseries), 0);
+    arr_view(&lv->cells, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&lv->refs, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&lv->metas, (void *) 0, sizeof(lmeta), 0);
+    arr_view(&lv->pages, (void *) 0, sizeof(lmeta), 0);
+    arr_view(&lv->keys, (void *) 0, sizeof(one_xguid), 0);
+    arr_view(&lv->ents, (void *) 0, sizeof(lent), 0);
+    arr_view(&lv->cps, (void *) 0, sizeof(lmeta), 0);
+    arr_view(&lv->edits, (void *) 0, sizeof(one_pkg_edit), 0);
+    if (!$VMS_STATUS_SUCCESS(arr_get1(&lv->keys, sizeof(one_xguid), LV_PAGES_MAX, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&lv->ents, sizeof(lent), LV_PAGES_MAX, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&lv->cps, sizeof(lmeta), LV_COPIES_MAX, zone)) ||
+        !$VMS_STATUS_SUCCESS(arr_get1(&lv->edits, sizeof(one_pkg_edit), LV_COPIES_MAX + 1u, zone))) {
+        st = ONE_E_NOMEM;
+        if (why) *why = &y_mem;
+    }
+    /* the section: its root space, and the pages of the page's series */
+    if (st == ONE_S_OK && !one_pkg_read_cobalt(zone, file, &sink, lv, (one_pkg_stats *) 0, &sw)) {
+        st = ONE_E_CORRUPT;
+        ONE_WHY(why, "cobalt: the section cannot be read");
+        if (sw && why) *why = sw;
+    }
+    if (st == ONE_S_OK && !lv->rooted) lv_series_of(lv);
+    if (st == ONE_S_OK && lv->oom) { st = ONE_E_NOMEM; if (why) *why = &y_mem; }
+    if (st == ONE_S_OK && lv->many) { st = ONE_E_UNSUPPORTED; if (why) *why = &y_many; }
+    if (st == ONE_S_OK && (!lv->has_section || !lv->found)) { st = ONE_E_GONE; if (why) *why = &y_gone; }
+    return st;
+}
+
+/*
+* Function: lv_close
+*
+* Description: Gives back what lv_open made: the tables of the control block lv
+*              and the block itself, to the zone it names.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       lv         nlevel *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if lv is not a
+*               valid nlevel.
+*               Can give the memory of lv back (it is empty then).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (taken out of one_pkg_page_level, for a page out of a series too)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void lv_close(nlevel *lv)
+{
+    BLK_IN(lv, nlevel);
+    unsigned int zone = lv->zone;
+    arr_free1(&lv->kids, zone);
+    arr_free1(&lv->ser, zone);
+    arr_free1(&lv->cells, zone);
+    arr_free1(&lv->refs, zone);
+    arr_free1(&lv->metas, zone);
+    arr_free1(&lv->pages, zone);
+    arr_free1(&lv->keys, zone);
+    arr_free1(&lv->ents, zone);
+    arr_free1(&lv->cps, zone);
+    arr_free1(&lv->edits, zone);
+    /* no block any more, before its memory goes back (dsc.h) */
+    mem_fill(&lv->blk, 0, sizeof lv->blk);
+    zfree(zone, lv);
+}
+
+/*
+* Function: ch_also
+*
+* Description: Gives the change ch a second object space, space, whose current
+*              revision the request builds on too (w->sp, element 1: w_space
+*              finds its cell and that revision), with room for cap objects
+*              that are declared anew in it (ch->also; w_emit_change writes
+*              them). 1, or 0 with the reason in w.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       w          pkw *        -               IN/OUT
+*       ch         nchange *    -               IN/OUT
+*       space      one_xguid *  const           IN
+*       cap        size_t       -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
+*               valid pkw or ch is not a valid nchange.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int ch_also(pkw *w, nchange *ch, const one_xguid *space, size_t cap)
+{
+    BLK_IN(w, pkw);
+    BLK_IN(ch, nchange);
+    wspace s;
+    int ok = $VMS_STATUS_SUCCESS(arr_grow(&w->sp, 2u, w->p.zone)) &&
+             $VMS_STATUS_SUCCESS(arr_get1(&ch->also, sizeof(nobj), cap, w->p.zone));
+    if (!ok) W_FAIL(w, ONE_E_NOMEM, "out of memory");
+    if (ok) {
+        mem_fill(&s, 0, sizeof s);
+        mem_move(&s.osid, space, sizeof s.osid);
+        arr_put(&w->sp, 1, &s, sizeof s);
+        w->nsp = 2;
+        ok = w_space(w, 1);
+        if (!ok) W_FAIL(w, ONE_E_CORRUPT, "cobalt: the page's object space cannot be read");
+    }
+    return ok;
+}
+
+/*
+* Function: one_pkg_page_level
+*
+* Description: The Put Changes request that makes the page whose object space
+*              is space a level deeper (deeper) or a level less deep, in the
+*              section read from the cobalt answer file (onepkg.h; the comment
+*              "a page made a subpage, or a subpage a page" says what is
+*              written and why). The section's root space and the own metadata
+*              of the pages of the page's series are read (lv_space,
+*              lv_object); the page's level and where it stands in its series
+*              say which of the three changes it is, and the copies of its
+*              metadata its series lists are found (lv_copies). Between the
+*              levels 2 and 3: the copies and the page's own metadata saved
+*              with the new level (one_pkg_put_changes). Between 1 and 2: the
+*              section node's list (w_set_children), the series that change and
+*              the copies declared anew (lv_series, nobj_raw), and the page's
+*              own metadata in a revision of its space (ch_also).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       deeper     int                 -               IN
+*       now        uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page made a subpage)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_page_level(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                const one_xguid *space, int deeper, uint64_t now, struct dsc64$descriptor *out,
+                                const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    static const $DESCRIPTOR(y_mem, "out of memory");
+    static const $DESCRIPTOR(y_many, "the two series have more pages, or list more copies, than this writer "
+                                     "follows");
+    static const $DESCRIPTOR(y_meta, "the page's metadata, or the section's copy of it, does not say the page's "
+                                     "level where this writer changes it");
+    static const $DESCRIPTOR(y_copies, "the section lists more copies of the page's metadata than this writer "
+                                       "follows");
+    static const $DESCRIPTOR(y_twice, "another page of the series, or a copy the series before it lists, has the "
+                                      "page's GUID: whose level a copy says cannot be told");
+    static const $DESCRIPTOR(y_place, "the page does not stand in its series where a page of its level stands: "
+                                      "its level is not changed");
+    static const $DESCRIPTOR(y_end, "the page is at the level asked for already, or cannot go further");
+    static const $DESCRIPTOR(y_first, "the section's first page has no page before it to be a subpage of");
+    static const $DESCRIPTOR(y_below, "the page after it would be two levels below it");
+    static const $DESCRIPTOR(y_above, "the page would be two levels below the page before it");
+    nlevel *lv = (nlevel *) 0;
+    nchange *ch = (nchange *) 0;
+    pkw w;
+    one_pkg_edit pe;
+    struct dsc$descriptor_a edits, keys, two, cps, ents;
+    struct dsc64$descriptor set, sset, pm, pp;
+    one_xguid two_[2], ref, have, newkey;
+    lseries s, sa;
+    lmeta pb, pn, cp;
+    lent e;
+    wsplit sp;
+    uint8_t ent[16], sent[16], nent[16], cent[16];
+    uint32_t level = 0, nlev = 0, to = 0, t32;
+    uint64_t secs = now / FT_PER_SECOND, len = 0, made = now;
+    size_t lat = 0, nlat = 0, k, j, kpos, at = 0, nk = 0, tail = 0, from, ncp = 0, before = 0, total = 0, off = 0, ne = 0;
+    unsigned int st = ONE_S_OK;
+    int merge = 0, split = 0, had_lm, odd = 0, hit;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space) {
+        ONE_WHY(why, "no section, no page, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    t32 = secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
+    dsc64_init(&pm);
+    dsc64_init(&pp);
+    mem_fill(&sp, 0, sizeof sp);
+    mem_fill(&s, 0, sizeof s);
+    mem_fill(&sa, 0, sizeof sa);
+    mem_fill(&pb, 0, sizeof pb);
+    /* the section: its series, and the pages of the page's series */
+    st = lv_open(zone, file, space, &lv, why);
+    if (!lv) return st;
+    arr_head(&cps, &lv->cps, st == ONE_S_OK ? LV_COPIES_MAX : 0u);
+    arr_head(&ents, &lv->ents, st == ONE_S_OK ? LV_PAGES_MAX : 0u);
+    if (st == ONE_S_OK) {
+        /* the page's series and its own metadata, which references
+         * nothing */
+        arr_get(&s, sizeof s, &lv->ser, lv->r);
+        at = lv->at;
+        arr_get(&pb, sizeof pb, &lv->pages, at);
+        if (!lv_meta(lv, &pb, &ent, &level, &lat) || pb.nrefs || pb.ncells) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_meta;
+        }
+    }
+    if (st == ONE_S_OK) {
+        /* which change: by the page's level and where it stands. A page of
+         * level 1 heads its series, a subpage does not */
+        if ((level == 1u) != (at == 0u)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_place;
+        } else if (deeper ? level >= 3u : level <= 1u) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_end;
+        } else {
+            to = deeper ? level + 1u : level - 1u;
+            merge = deeper && level == 1u;
+            split = !deeper && level == 2u;
+        }
+    }
+    /* where the series the page heads stands in the section's list, and
+     * the series before it, which takes its pages */
+    kpos = lv->nkid;
+    for (k = 0; st == ONE_S_OK && kpos == lv->nkid && k < lv->nkid; k++) {
+        arr_get(&ref, sizeof ref, &lv->kids, k);
+        if (xeq(&ref, &s.key)) kpos = k;
+    }
+    if (st == ONE_S_OK && merge) {
+        from = lv->nser;
+        if (kpos > 0u && kpos < lv->nkid) {
+            arr_get(&ref, sizeof ref, &lv->kids, kpos - 1u);
+            for (j = 0; from == lv->nser && j < lv->nser; j++) {
+                arr_get(&sa, sizeof sa, &lv->ser, j);
+                if (xeq(&sa.key, &ref)) from = j;
+            }
+        }
+        if (from == lv->nser) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = kpos == 0u ? &y_first : &y_place;
+        } else if (sa.nc + s.nc > LV_PAGES_MAX || sa.nm + s.nm > LV_PAGES_MAX) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_many;
+        }
+    }
+    if (st == ONE_S_OK && deeper && level == 2u) {
+        /* a subpage goes a level deeper below a subpage only: not two
+         * levels below the page before it, which is a page of its series
+         * (a subpage does not head one) */
+        arr_get(&pn, sizeof pn, &lv->pages, at - 1u);
+        if (!lv_meta(lv, &pn, &nent, &nlev, &nlat)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_meta;
+        } else if (nlev < 2u) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_above;
+        }
+    }
+    if (st == ONE_S_OK && split && at + 1u < s.nc) {
+        /* the page after it stays its subpage: not two levels below */
+        arr_get(&pn, sizeof pn, &lv->pages, at + 1u);
+        if (!lv_meta(lv, &pn, &nent, &nlev, &nlat)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_meta;
+        } else if (nlev > 2u) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_below;
+        }
+    }
+    /* The copies of the page's metadata are found by the page's GUID, so
+     * they are the page's only where nothing else has that GUID: no other
+     * page of its series - their own metadata is read - and, where the
+     * series before takes the page, no copy that series lists (its pages
+     * are not read; neither OneNote's way of parting a series nor this
+     * one's leaves a page's copy behind in the series before). Two pages
+     * under one GUID are not what a section has; where it is so, nothing
+     * is changed */
+    for (j = 0; st == ONE_S_OK && j < s.nc; j++) {
+        arr_get(&pn, sizeof pn, &lv->pages, j);
+        if (j != at && lv_meta(lv, &pn, &nent, &nlev, &nlat) && mem_eq(nent, ent, sizeof ent)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_twice;
+        }
+    }
+    if (st == ONE_S_OK && merge && (!lv_copies(lv, &sa, &ent, &cps, &before, &odd) || before)) {
+        st = ONE_E_UNSUPPORTED;
+        if (why) *why = &y_twice;
+    }
+    if (st == ONE_S_OK) {
+        /* the copies its own series lists: one at least. Each is written
+         * with the new level; each references nothing */
+        odd = 0;
+        if (!lv_copies(lv, &s, &ent, &cps, &ncp, &odd)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_copies;
+        } else if (!ncp || odd) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_meta;
+        }
+    }
+
+    if (st == ONE_S_OK && !merge && !split) {
+        /* between the levels 2 and 3: the copies and the page's own
+         * metadata saved with the new level, nothing else - each its
+         * property set with four bytes changed, which references what it
+         * did. The copies' sets one after the other in one piece of memory */
+        for (k = 0; k < ncp; k++) {
+            arr_get(&cp, sizeof cp, &cps, k);
+            total += cp.pset_len;
+        }
+        dsc64_part(&sset, &lv->src, pb.pset_at, pb.pset_len);
+        if (!$VMS_STATUS_SUCCESS(dsc64_get1(&pm, total, zone)) ||
+            !$VMS_STATUS_SUCCESS(dsc64_get1(&pp, sset.dsc64$q_length, zone))) {
+            st = ONE_E_NOMEM;
+            if (why) *why = &y_mem;
+        } else {
+            wr_set(&pp, 0, &sset);
+            wr_le32(&pp, lat, to);
+            arr_head(&edits, &lv->edits, ncp + 1u);
+            for (k = 0; k <= ncp; k++) {
+                one_pkg_edit *ed = (one_pkg_edit *) arr_ref(&edits, k, sizeof(one_pkg_edit));
+                mem_fill(ed, 0, sizeof *ed);
+                blk_init(&ed->blk, one_pkg_edit_BID, sizeof *ed);
+                if (k < ncp) {
+                    arr_get(&cp, sizeof cp, &cps, k);
+                    dsc64_part(&set, &lv->src, cp.pset_at, cp.pset_len);
+                    wr_set(&pm, off, &set);
+                    wr_le32(&pm, off + cp.level_at, to);
+                    mem_move(&ed->osid, &lv->root, sizeof ed->osid);
+                    mem_move(&ed->key, &cp.key, sizeof ed->key);
+                    ed->pset_old.stp = (uint64_t) cp.pset_at;
+                    ed->pset_old.cb = (uint64_t) cp.pset_len;
+                    dsc64_part(&ed->pset, &pm, off, cp.pset_len);
+                    off += cp.pset_len;
+                } else {
+                    mem_move(&ed->osid, &lv->page, sizeof ed->osid);
+                    mem_move(&ed->key, &pb.key, sizeof ed->key);
+                    ed->pset_old.stp = (uint64_t) pb.pset_at;
+                    ed->pset_old.cb = (uint64_t) pb.pset_len;
+                    dsc64_part(&ed->pset, &pp, 0, pp.dsc64$q_length);
+                }
+            }
+            st = one_pkg_put_changes(zone, file, &edits, rnd, out, why);
+        }
+    } else if (st == ONE_S_OK) {
+        /* between the levels 1 and 2: the section node, the series, the
+         * copies - in the root space - and the page's own metadata in its
+         * space, one request */
+        arr_head(&keys, &lv->keys, LV_PAGES_MAX);
+        ARR_OF(two, two_);
+        dsc64_part(&sset, &lv->src, s.pset_at, s.pset_len);
+        if (ch_begin(&w, &pe, &ch, zone, file, rnd, &lv->root, &lv->section, 2u + ncp) &&
+            ch_also(&w, ch, &lv->page, 1u)) {
+            int ok;
+            nobj *o0 = nobj_at(&ch->obj, 0), *o1 = nobj_at(&ch->obj, 1);
+            nobj *oa = nobj_at(&ch->also, 0);
+            if (merge) {
+                /* the series before: its pages and copies, then those of
+                 * the page's series - the spaces put together at the end
+                 * of the table, which lv_series reads a stretch of; a
+                 * copy both list is listed once */
+                dsc64_part(&set, &lv->src, sa.pset_at, sa.pset_len);
+                had_lm = pset_value(&set, PRID_LAST_MODIFIED_SERIES, &nlat, &len);
+                /* the series keeps the time it was made: listing a page
+                 * more does not make it anew (in the sections seen, 55 of
+                 * the 64 series of several pages are older than one of
+                 * their pages' copies) */
+                if (pset_value(&set, PRID_TOPOLOGY_TIME, &nlat, &len) && len == 8u) made = rd_le64(&set, nlat);
+                ok = pset_value(&set, PRID_ENTITY_GUID, &nlat, &len) && len == sizeof sent &&
+                     lv_room(lv, &lv->cells, lv->ncell, sa.nc + s.nc);
+                if (ok) rd_get(sent, sizeof sent, &set, nlat);
+                from = lv->ncell;
+                for (k = 0; ok && k < sa.nc + s.nc; k++) {
+                    arr_get(&ref, sizeof ref, &lv->cells, k < sa.nc ? sa.cells_at + k : s.cells_at + (k - sa.nc));
+                    arr_put(&lv->cells, lv->ncell++, &ref, sizeof ref);
+                }
+                for (k = 0; ok && k < sa.nm + s.nm; k++) {
+                    arr_get(&ref, sizeof ref, &lv->refs, k < sa.nm ? sa.metas_at + k : s.metas_at + (k - sa.nm));
+                    hit = 0;
+                    for (j = 0; j < nk; j++) {
+                        arr_get(&have, sizeof have, &keys, j);
+                        if (xeq(&have, &ref)) hit = 1;
+                    }
+                    if (!hit) arr_put(&keys, nk++, &ref, sizeof ref);
+                }
+                arr_head(&keys, &keys, nk);
+                ok = ok && lv_series(o0, lv, &sa.key, from, lv->ncell, &sent, made, had_lm ? t32 : 0u, &keys);
+                ch->nobj = 1;
+                /* the section node without the page's series */
+                arr_head(&sp.kids, &two, 0);
+            } else {
+                /* the page's series up to the page, and a new one from the
+                 * page on. Every copy of a page that goes - found by the
+                 * page's own NotebookManagementEntityGuid - goes with it,
+                 * in the order the copies have; one that is no such
+                 * page's stays where it is */
+                had_lm = pset_value(&sset, PRID_LAST_MODIFIED_SERIES, &nlat, &len);
+                /* the page's series keeps the time it was made; the new
+                 * one is made now */
+                if (pset_value(&sset, PRID_TOPOLOGY_TIME, &nlat, &len) && len == 8u) made = rd_le64(&sset, nlat);
+                ok = pset_value(&sset, PRID_ENTITY_GUID, &nlat, &len) && len == sizeof sent && w_guid(rnd, &nent);
+                if (ok) rd_get(sent, sizeof sent, &sset, nlat);
+                xg_of(&w, &newkey, ch->next++);
+                for (j = at; ok && j < s.nc; j++) {
+                    arr_get(&pn, sizeof pn, &lv->pages, j);
+                    mem_fill(&e, 0, sizeof e);
+                    ok = lv_meta(lv, &pn, &e.g, &nlev, &nlat);
+                    if (ok) arr_put(&ents, ne++, &e, sizeof e);
+                }
+                /* a page that stays under the GUID of one that goes: whose
+                 * copies go could not be told */
+                for (j = 0; ok && j < at; j++) {
+                    arr_get(&pn, sizeof pn, &lv->pages, j);
+                    if (lv_meta(lv, &pn, &cent, &nlev, &nlat)) {
+                        for (k = 0; k < ne; k++) {
+                            arr_get(&e, sizeof e, &ents, k);
+                            if (mem_eq(e.g, cent, sizeof cent)) ok = 0;
+                        }
+                    }
+                }
+                for (k = 0; ok && k < s.nm; k++) {
+                    arr_get(&ref, sizeof ref, &lv->refs, s.metas_at + k);
+                    hit = 0;
+                    if (lv_find(lv, &ref, &cp) && lv_meta(lv, &cp, &cent, &nlev, &nlat)) {
+                        for (j = 0; j < ne; j++) {
+                            arr_get(&e, sizeof e, &ents, j);
+                            if (mem_eq(e.g, cent, sizeof cent)) {
+                                hit = 1;
+                                e.seen = 1;
+                                arr_put(&ents, j, &e, sizeof e);
+                            }
+                        }
+                    }
+                    if (hit) {
+                        /* with the new series: after the copies the table
+                         * holds, where lv_series reads a stretch too */
+                        ok = lv_room(lv, &lv->refs, lv->nref, 1);
+                        if (ok) arr_put(&lv->refs, lv->nref++, &ref, sizeof ref);
+                        if (ok) tail++;
+                    } else {
+                        arr_put(&keys, nk++, &ref, sizeof ref);
+                    }
+                }
+                /* every page that goes has a copy that goes with it */
+                for (j = 0; ok && j < ne; j++) {
+                    arr_get(&e, sizeof e, &ents, j);
+                    ok = e.seen;
+                }
+                arr_head(&keys, &keys, nk);
+                ok = ok && lv_series(o0, lv, &s.key, s.cells_at, s.cells_at + at, &sent, made, had_lm ? t32 : 0u, &keys);
+                arr_tail(&keys, &lv->refs, lv->nref - tail);
+                arr_head(&keys, &keys, tail);
+                ok = ok && lv_series(o1, lv, &newkey, s.cells_at + at, s.cells_at + s.nc, &nent, now, had_lm ? t32 : 0u,
+                                     &keys);
+                ch->nobj = 2;
+                /* the section node: the new series after the page's */
+                arr_put(&two, 0, &s.key, sizeof s.key);
+                arr_put(&two, 1, &newkey, sizeof newkey);
+                arr_head(&sp.kids, &two, 2);
+            }
+            /* every copy of the page's metadata with the new level, after
+             * the series; the page's own in its space */
+            for (k = 0; ok && k < ncp; k++) {
+                arr_get(&cp, sizeof cp, &cps, k);
+                dsc64_part(&set, &lv->src, cp.pset_at, cp.pset_len);
+                ok = nobj_raw(nobj_at(&ch->obj, ch->nobj), JCID_PAGE_META, &cp.key, &set, cp.level_at, to);
+                if (ok) ch->nobj++;
+            }
+            dsc64_part(&set, &lv->src, pb.pset_at, pb.pset_len);
+            ok = ok && nobj_raw(oa, JCID_PAGE_META, &pb.key, &set, lat, to);
+            ch->nalso = 1;
+            if (!ok && lv->oom) {
+                W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+            } else if (!ok) {
+                W_FAIL(&w, ONE_E_UNSUPPORTED, "a page series of the section is not one this writer declares anew");
+            } else if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_ONE, &s.key, &sp)) {
+                ch_finish(&w, ch, &sp, out);
+            }
+        }
+        st = ch_end(&w, ch, out, why);
+    }
+    if (pm.dsc64$pq_pointer) dsc64_free1(&pm, zone);
+    if (pp.dsc64$pq_pointer) dsc64_free1(&pp, zone);
+    lv_close(lv);
+    return st;
+}
+
+/* ---- a page taken out of a page series of several ------------------------------
+ *
+ * Delete in the page list's menu, for a page that shares its page series: a
+ * subpage, or a page that has subpages (onepkg.h, one_pkg_page_out). A page
+ * that is alone in its series goes with the series, off the section node's
+ * list (one_pkg_remove on that node); here the series stays and is declared
+ * anew without the page - as a change of a page's level declares one anew
+ * (above), from what the same reading gives (lv_open).
+ *
+ * No other page's level changes, so what is left must be a list a reader
+ * expects by itself - every series beginning at level 1, no page more than
+ * one level below the page before it, as in all 458 series seen:
+ *
+ *   a subpage    its series again, without the page's object space and
+ *                without every copy of its metadata the series lists (found
+ *                by the page's NotebookManagementEntityGuid). Refused where
+ *                the page after it would then stand two levels below the
+ *                page before it;
+ *   a page with  the pages after it keep their levels and so become the
+ *   subpages     subpages of the page before it: the series before takes
+ *                them, with the copies of both but the page's, and the
+ *                section node lists the page's series no more. Refused for
+ *                the section's first page, whose subpages have no page
+ *                before them.
+ *
+ * The page's own object space stays in the file, listed by nothing, as a
+ * deleted page's does in the sections SharePoint keeps. A series keeps the
+ * time it was made; its LastModifiedTime, where it has one, is the time of
+ * the change. The section node is declared again in either case - with the
+ * list it had where the series stays -, as the node whose revision the
+ * request is built on (ch_begin). */
+
+/*
+* Function: one_pkg_page_out
+*
+* Description: The Put Changes request that takes the page whose object space
+*              is space out of a page series that names several pages, in the
+*              section read from the cobalt answer file (onepkg.h; the comment
+*              above says what is written and why). The section's root space
+*              and the own metadata of the pages of the page's series are read
+*              (lv_open); where the page stands in its series says which of the
+*              two changes it is. A subpage: its series declared anew without
+*              it and without the copies of its metadata (lv_series), the
+*              section node again with its list (w_set_children). A page with
+*              subpages: the series before declared anew with the pages after
+*              the page and the copies of both but the page's, the section node
+*              without the page's series.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       zone       unsigned int        -               IN
+*       file       dsc64$descriptor *  const           IN
+*       rnd        one_rand_fn         -               IN
+*       space      one_xguid *         const           IN
+*       now        uint64_t            -               IN
+*       out        dsc64$descriptor *  -               OUT
+*       why        dsc$descriptor **   const           OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page out of a series of several)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int one_pkg_page_out(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                              const one_xguid *space, uint64_t now, struct dsc64$descriptor *out,
+                              const struct dsc$descriptor **why)
+{
+    DSC64_IN_OPT(file);
+    static const $DESCRIPTOR(y_many, "the two series have more pages, or list more copies, than this writer "
+                                     "follows");
+    static const $DESCRIPTOR(y_meta, "the page's metadata does not say its GUID and its level");
+    static const $DESCRIPTOR(y_alone, "the page is alone in its page series: the series goes with it, off the "
+                                      "section's list");
+    static const $DESCRIPTOR(y_place, "the page, or the page after it, does not stand in its series where a page "
+                                      "of its level stands");
+    static const $DESCRIPTOR(y_twice, "another page of the series has the page's GUID: which copies of metadata "
+                                      "are the page's cannot be told");
+    static const $DESCRIPTOR(y_below, "the page after it would be two levels below the page before it");
+    static const $DESCRIPTOR(y_first, "the section's first page has subpages: no page is before them to be "
+                                      "subpages of");
+    nlevel *lv = (nlevel *) 0;
+    nchange *ch = (nchange *) 0;
+    pkw w;
+    one_pkg_edit pe;
+    struct dsc$descriptor_a keys, one;
+    struct dsc64$descriptor set;
+    one_xguid one_[1], ref, have;
+    lseries s, sa, keep;
+    lmeta pb, pn, cp;
+    wsplit sp;
+    uint8_t ent[16], sent[16], oent[16];
+    uint32_t level = 0, plev = 0, nlev = 0, t32;
+    uint64_t secs = now / FT_PER_SECOND, len = 0, made = now;
+    size_t lat = 0, nlat = 0, k, j, kpos, at = 0, nk = 0, from = 0;
+    unsigned int st = ONE_S_OK;
+    int head = 0, had_lm, hit, ok;
+
+    if (!out) { ONE_WHY(why, "no place for the request"); return ONE_E_BADARG; }
+    dsc64_init(out);
+    if (!file || !rnd || !space) {
+        ONE_WHY(why, "no section, no page, or no random source for new GUIDs");
+        return ONE_E_BADARG;
+    }
+    if (!one_cobalt_is(file)) { ONE_WHY(why, "not an answer of MS-FSSHTTPB (cobalt)"); return ONE_E_BADARG; }
+    t32 = secs > FT_TO_1980 && secs - FT_TO_1980 < 0xFFFFFFFFull ? (uint32_t) (secs - FT_TO_1980) : 0u;
+    mem_fill(&sp, 0, sizeof sp);
+    mem_fill(&s, 0, sizeof s);
+    mem_fill(&sa, 0, sizeof sa);
+    mem_fill(&pb, 0, sizeof pb);
+    /* the section: its series, and the pages of the page's series */
+    st = lv_open(zone, file, space, &lv, why);
+    if (!lv) return st;
+    if (st == ONE_S_OK) {
+        /* the page's series, and its own metadata for its GUID and level */
+        arr_get(&s, sizeof s, &lv->ser, lv->r);
+        at = lv->at;
+        arr_get(&pb, sizeof pb, &lv->pages, at);
+        head = at == 0u;
+        if (s.nc < 2u) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_alone;
+        } else if (!lv_meta(lv, &pb, &ent, &level, &lat)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_meta;
+        } else if ((level == 1u) != head) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_place;
+        }
+    }
+    /* the copies of the page's metadata are found by the page's GUID: they
+     * are the page's only where no other page of the series has it */
+    for (j = 0; st == ONE_S_OK && j < s.nc; j++) {
+        arr_get(&pn, sizeof pn, &lv->pages, j);
+        if (j != at && lv_meta(lv, &pn, &oent, &nlev, &nlat) && mem_eq(oent, ent, sizeof ent)) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_twice;
+        }
+    }
+    if (st == ONE_S_OK && !head && at + 1u < s.nc) {
+        /* a subpage: the page after it stands behind the page before it
+         * then - not two levels below that one */
+        arr_get(&pn, sizeof pn, &lv->pages, at - 1u);
+        ok = lv_meta(lv, &pn, &oent, &plev, &nlat);
+        arr_get(&pn, sizeof pn, &lv->pages, at + 1u);
+        ok = ok && lv_meta(lv, &pn, &oent, &nlev, &nlat);
+        if (!ok) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_meta;
+        } else if (nlev > plev + 1u) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_below;
+        }
+    }
+    if (st == ONE_S_OK && head) {
+        /* a page with subpages: the page after it is its subpage, of level
+         * 2, and the series before it - there is one - takes the subpages */
+        arr_get(&pn, sizeof pn, &lv->pages, 1u);
+        kpos = lv->nkid;
+        for (k = 0; kpos == lv->nkid && k < lv->nkid; k++) {
+            arr_get(&ref, sizeof ref, &lv->kids, k);
+            if (xeq(&ref, &s.key)) kpos = k;
+        }
+        from = lv->nser;
+        if (kpos > 0u && kpos < lv->nkid) {
+            arr_get(&ref, sizeof ref, &lv->kids, kpos - 1u);
+            for (j = 0; from == lv->nser && j < lv->nser; j++) {
+                arr_get(&sa, sizeof sa, &lv->ser, j);
+                if (xeq(&sa.key, &ref)) from = j;
+            }
+        }
+        if (!lv_meta(lv, &pn, &oent, &nlev, &nlat) || nlev != 2u) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_place;
+        } else if (from == lv->nser) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = kpos == 0u ? &y_first : &y_place;
+        } else if (sa.nc + s.nc > LV_PAGES_MAX || sa.nm + s.nm > LV_PAGES_MAX) {
+            st = ONE_E_UNSUPPORTED;
+            if (why) *why = &y_many;
+        }
+    }
+
+    if (st == ONE_S_OK) {
+        /* the series that is declared anew: the page's own without the
+         * page, or the one before it with the pages after the page */
+        mem_move(&keep, head ? &sa : &s, sizeof keep);
+        arr_head(&keys, &lv->keys, LV_PAGES_MAX);
+        ARR_OF(one, one_);
+        if (ch_begin(&w, &pe, &ch, zone, file, rnd, &lv->root, &lv->section, 1u)) {
+            nobj *o0 = nobj_at(&ch->obj, 0);
+            dsc64_part(&set, &lv->src, keep.pset_at, keep.pset_len);
+            had_lm = pset_value(&set, PRID_LAST_MODIFIED_SERIES, &nlat, &len);
+            /* it keeps the time it was made (as where a level changes) */
+            if (pset_value(&set, PRID_TOPOLOGY_TIME, &nlat, &len) && len == 8u) made = rd_le64(&set, nlat);
+            ok = pset_value(&set, PRID_ENTITY_GUID, &nlat, &len) && len == sizeof sent &&
+                 lv_room(lv, &lv->cells, lv->ncell, sa.nc + s.nc);
+            if (ok) rd_get(sent, sizeof sent, &set, nlat);
+            /* its object spaces, put together at the end of the table,
+             * which lv_series reads a stretch of: those of the series
+             * before, where that one takes the rest, and the page's series'
+             * but the page's own */
+            from = lv->ncell;
+            for (k = 0; ok && head && k < sa.nc; k++) {
+                arr_get(&ref, sizeof ref, &lv->cells, sa.cells_at + k);
+                arr_put(&lv->cells, lv->ncell++, &ref, sizeof ref);
+            }
+            for (k = 0; ok && k < s.nc; k++) {
+                arr_get(&ref, sizeof ref, &lv->cells, s.cells_at + k);
+                if (k != at) arr_put(&lv->cells, lv->ncell++, &ref, sizeof ref);
+            }
+            /* its copies likewise, each once - but those of the page's
+             * metadata: every copy the page's series lists under the
+             * page's GUID */
+            for (k = 0; ok && k < (head ? sa.nm : 0u) + s.nm; k++) {
+                size_t ns = head ? sa.nm : 0u;
+                arr_get(&ref, sizeof ref, &lv->refs, k < ns ? sa.metas_at + k : s.metas_at + (k - ns));
+                hit = k >= ns && lv_find(lv, &ref, &cp) && lv_meta(lv, &cp, &oent, &nlev, &nlat) &&
+                      mem_eq(oent, ent, sizeof ent);
+                for (j = 0; j < nk; j++) {
+                    arr_get(&have, sizeof have, &keys, j);
+                    if (xeq(&have, &ref)) hit = 1;
+                }
+                if (!hit) arr_put(&keys, nk++, &ref, sizeof ref);
+            }
+            arr_head(&keys, &keys, nk);
+            ok = ok && lv_series(o0, lv, &keep.key, from, lv->ncell, &sent, made, had_lm ? t32 : 0u, &keys);
+            ch->nobj = 1;
+            /* the section node: without the page's series where the series
+             * before took its pages, else with the list it had */
+            arr_put(&one, 0, &s.key, sizeof s.key);
+            arr_head(&sp.kids, &one, head ? 0u : 1u);
+            if (!ok && lv->oom) {
+                W_FAIL(&w, ONE_E_NOMEM, "out of memory");
+            } else if (!ok) {
+                W_FAIL(&w, ONE_E_UNSUPPORTED, "a page series of the section is not one this writer declares anew");
+            } else if (w_set_children(&w, &ch->pset, &ch->nref, KIDS_ONE, &s.key, &sp)) {
+                ch_finish(&w, ch, &sp, out);
+            }
+        }
+        st = ch_end(&w, ch, out, why);
+    }
+    lv_close(lv);
+    return st;
 }

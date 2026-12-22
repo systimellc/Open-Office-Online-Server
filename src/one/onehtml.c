@@ -432,6 +432,7 @@ static int key_text(buf *out, const one_xguid *x)
 *   2026-12-18  Bruli       Claude       Any attribute name (an outline's, a picture's identity)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-22  Bruli       Claude       The identity's text through key_text
+*   2026-12-22  Bruli       Claude       No attribute for a node without an identity (a version's page)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -441,10 +442,15 @@ static int id_attr(buf *out, const struct dsc$descriptor *name, const one_node *
     BLK_IN(out, buf);
     DSC_IN(name);
     static const $DESCRIPTOR(k_q, "\"");
+    static const uint8_t k_none[16];    /* all zero: no identity */
     one_xguid x;
+    /* a node without an identity - of a version of a page (onemodel.h,
+     * one_doc_open_version) - has no such attribute: nothing the editing
+     * page sends could name it */
+    int has = n->oid_n != 0 || !mem_eq(n->oid_guid, k_none, sizeof k_none);
     mem_move(x.guid, n->oid_guid, sizeof x.guid);
     x.n = n->oid_n;
-    return buf_append(out, name) && key_text(out, &x) && buf_append(out, &k_q);
+    return !has || (buf_append(out, name) && key_text(out, &x) && buf_append(out, &k_q));
 }
 
 /*
@@ -1073,12 +1079,47 @@ static int link_open(buf *out, const struct dsc64$descriptor *t, uint64_t at, ui
 }
 
 /*
+* Function: gap_px
+*
+* Description: One of the three lengths around a paragraph's lines in whole CSS
+*              pixels: bits are the 32 bits of the float the file has
+*              (half-inches), given says whether the file has it at all. 0
+*              where it does not, or has something that is no length (onepkg.h,
+*              ONE_SPACE_MAX_BITS).
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       given      uint32_t  -               IN
+*       bits       uint32_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the room around a paragraph's lines)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t gap_px(uint32_t given, uint32_t bits)
+{
+    float f = 0.0f;
+    int length = given && bits <= ONE_SPACE_MAX_BITS;
+    if (length) mem_move(&f, &bits, sizeof f);
+    return length ? px_of(f) : 0;
+}
+
+/*
 * Function: run_html
 *
 * Description: Appends the bytes from..to of the text t as a run of the format
 *              f shows them: in a <span> with that look as its style (css_fmt)
-*              where it has one of its own (fmt_any), else as they are. 1, or 0
-*              if out has failed.
+*              where it has one of its own (fmt_any), else as they are - in a
+*              <span> without a style where the paragraph gives its lines a
+*              height (spanned; runs_append says why). 1, or 0 if out has
+*              failed.
 *
 * Parameters:
 *
@@ -1088,6 +1129,7 @@ static int link_open(buf *out, const struct dsc64$descriptor *t, uint64_t at, ui
 *       f          one_fmt *           const           IN
 *       from       uint64_t            -               IN
 *       to         uint64_t            -               IN
+*       spanned    int                 -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
 *               valid descriptor.
@@ -1098,21 +1140,26 @@ static int link_open(buf *out, const struct dsc64$descriptor *t, uint64_t at, ui
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New: out of runs_append (hyperlinks)
+*   2026-12-22  Bruli       Claude       A run in a span where the paragraph gives its lines a height
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int run_html(buf *out, const struct dsc64$descriptor *t, const one_fmt *f, uint64_t from, uint64_t to)
+static int run_html(buf *out, const struct dsc64$descriptor *t, const one_fmt *f, uint64_t from, uint64_t to,
+                    int spanned)
 {
     BLK_IN(out, buf);
     DSC64_IN(t);
     static const $DESCRIPTOR(k_span, "<span style=\"");
     static const $DESCRIPTOR(k_gt, "\">");
+    static const $DESCRIPTOR(k_plain, "<span>");
     static const $DESCRIPTOR(k_span_end, "</span>");
     int ok;
     if (fmt_any(f)) {
         ok = buf_append(out, &k_span) && css_fmt(out, f) && buf_append(out, &k_gt) && text_part(out, t, from, to) &&
              buf_append(out, &k_span_end);
+    } else if (spanned) {
+        ok = buf_append(out, &k_plain) && text_part(out, t, from, to) && buf_append(out, &k_span_end);
     } else {
         ok = text_part(out, t, from, to);
     }
@@ -1175,6 +1222,16 @@ static uint64_t address_end(const one_node *t, uint32_t k, uint64_t n)
 *              (text_append). A run's place is given in UTF-16 code units
 *              (onemodel.h) and found in the UTF-8 text by unit_offset.
 *
+*              Where the paragraph gives its lines a height
+*              (ParagraphLineSpacingExact; gap_css), every run stands in a
+*              <span>, one without a look of its own too: that height is the
+*              least a line has - OneNote for Windows calls it "Line spacing at
+*              least" - and a style sheet can say so only of text in an element
+*              (app.c: the paragraph's line-height is the least, a span in it
+*              takes what its letters need). Text beside a span would get the
+*              height exactly, and larger letters would run into the line
+*              above.
+*
 * Parameters:
 *
 *       Parameter  Datatype    const/volatile  Input/Output/Both
@@ -1193,6 +1250,7 @@ static uint64_t address_end(const one_node *t, uint32_t k, uint64_t n)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       Hyperlinks: the field code hidden, the link text a link
 *   2026-12-21  Bruli       Claude       An address typed as text a link
+*   2026-12-22  Bruli       Claude       Each run in a span where the paragraph gives its lines a height
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1201,6 +1259,8 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_a_end, "</a>");
+    static const $DESCRIPTOR(k_plain, "<span>");
+    static const $DESCRIPTOR(k_plain_end, "</span>");
     uint64_t from = 0, to, at = 0, len = 0, url = 0, ulen = 0;
     uint32_t k;
     one_run r;
@@ -1209,8 +1269,11 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
      * written and not closed yet - 1 one with a field code, 2 an address
      * typed as text */
     int ok = 1, field = 0, open = 0;
+    /* the paragraph gives its lines a height: each run in a span */
+    int spanned = gap_px(t->para_space_has & (1u << ONE_SPACE_LINE), t->para_space_line) > 0;
     if (!t->nruns) {
-        ok = text_append(out, &t->text, n);
+        ok = (!spanned || buf_append(out, &k_plain)) && text_append(out, &t->text, n) &&
+             (!spanned || buf_append(out, &k_plain_end));
     } else {
         /* each run from where the one before ended; a run that ends where
          * it begins (past the shown text, which leaves out blanks at the
@@ -1235,18 +1298,18 @@ static int runs_append(buf *out, const one_node *t, uint64_t n)
                     ok = ok && link_open(out, &t->text, from, 0, from, address_end(t, k, n) - from);
                     open = 2;
                 }
-                ok = ok && run_html(out, &t->text, &f, from, to);
+                ok = ok && run_html(out, &t->text, &f, from, to, spanned);
             } else if (to > from && (f.flags & ONE_FMT_LINK) && field) {
                 ok = open || link_open(out, &t->text, at, len, url, ulen);
                 open = 1;
-                ok = ok && run_html(out, &t->text, &f, from, to);
+                ok = ok && run_html(out, &t->text, &f, from, to, spanned);
             } else if (to > from) {
                 /* text of no link: one before it ends, and so does the
                  * field code before it */
                 ok = !open || buf_append(out, &k_a_end);
                 open = 0;
                 field = 0;
-                ok = ok && run_html(out, &t->text, &f, from, to);
+                ok = ok && run_html(out, &t->text, &f, from, to, spanned);
             }
             if (to > from) from = to;
         }
@@ -1553,6 +1616,129 @@ static int author_attrs(buf *out, const one_node *el, const one_node **au)
 }
 
 /*
+* Function: gap_word
+*
+* Description: Appends one of the three lengths around a paragraph's lines as
+*              the attribute data-sp says it (gap_attr): the 32 bits of its
+*              float as a decimal number, or "-" where the file does not give
+*              it (given 0) or gives something that is no length (onepkg.h,
+*              ONE_SPACE_MAX_BITS). 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       out        buf *     -               IN/OUT
+*       given      uint32_t  -               IN
+*       bits       uint32_t  -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the room around a paragraph's lines)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int gap_word(buf *out, uint32_t given, uint32_t bits)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_none, "-");
+    return given && bits <= ONE_SPACE_MAX_BITS ? buf_append_u64(out, bits) : buf_append(out, &k_none);
+}
+
+/*
+* Function: gap_attr
+*
+* Description: Appends, where the file gives the paragraph t any of the three
+*              lengths around its lines, the attribute they go back to the
+*              server in when the editing page rewrites the paragraph (data-sp;
+*              web/onenote.js, describePara): before, after and the line's
+*              height, each the 32 bits of its float as a decimal number - so
+*              that the section gets back the very value it had, which a number
+*              of pixels would not give - or "-" for one the file does not
+*              give, or gives as something that is no length. The attribute
+*              before it is still open and is closed here; this one stays open
+*              for what follows, as the others of para_open do.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       t          one_node *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the room around a paragraph's lines)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int gap_attr(buf *out, const one_node *t)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_space, "\" data-sp=\"");
+    static const $DESCRIPTOR(k_blank, " ");
+    return !t->para_space_has ||
+           (buf_append(out, &k_space) && gap_word(out, t->para_space_has & (1u << ONE_SPACE_BEFORE), t->para_space_before) &&
+            buf_append(out, &k_blank) && gap_word(out, t->para_space_has & (1u << ONE_SPACE_AFTER), t->para_space_after) &&
+            buf_append(out, &k_blank) && gap_word(out, t->para_space_has & (1u << ONE_SPACE_LINE), t->para_space_line));
+}
+
+/*
+* Function: gap_css
+*
+* Description: Appends the room around the lines of the paragraph t to its
+*              style attribute, which is open: the space before it and after it
+*              as its margins - of two paragraphs that follow each other the
+*              browser shows the larger of the two between them, which is how
+*              Microsoft's Office Online Server shows such a page - and the
+*              height of a line, which is the least a line of the paragraph
+*              has: the style sheet lets a run that needs more take more
+*              (app.c, "p[data-sp] span"), as the length's name in OneNote for
+*              Windows says, "Line spacing at least". Nothing for a length of
+*              0.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       t          one_node *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the room around a paragraph's lines)
+*   2026-12-22  Bruli       Claude       Says where the larger of two lengths was seen: Office Online Server
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int gap_css(buf *out, const one_node *t)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_before, "margin-top:");
+    static const $DESCRIPTOR(k_after, "margin-bottom:");
+    static const $DESCRIPTOR(k_line, "line-height:");
+    static const $DESCRIPTOR(k_px, "px;");
+    uint64_t before = gap_px(t->para_space_has & (1u << ONE_SPACE_BEFORE), t->para_space_before);
+    uint64_t after = gap_px(t->para_space_has & (1u << ONE_SPACE_AFTER), t->para_space_after);
+    uint64_t line = gap_px(t->para_space_has & (1u << ONE_SPACE_LINE), t->para_space_line);
+    return (!before || (buf_append(out, &k_before) && buf_append_u64(out, before) && buf_append(out, &k_px))) &&
+           (!after || (buf_append(out, &k_after) && buf_append_u64(out, after) && buf_append(out, &k_px))) &&
+           (!line || (buf_append(out, &k_line) && buf_append_u64(out, line) && buf_append(out, &k_px)));
+}
+
+/*
 * Function: para_open
 *
 * Description: Appends the opening tag of the paragraph of the run node t: <p>
@@ -1560,17 +1746,19 @@ static int author_attrs(buf *out, const one_node *el, const one_node **au)
 *              note tags (tag_attr, tag_css) and, in an outline (level from 1
 *              on): its level (data-l), its style (data-s, ONE_STYLE_*), its
 *              alignment where it is not left (data-al, ONE_ALIGN_*; drawn by
-*              the style sheet), its list (data-li "b" or "n") with the marker
-*              the view draws in front of it (data-n: the bullet, or the number
-*              and a full stop; the view's style sheet puts it there, app.c)
-*              and a style attribute - indented a step a level, and the look
-*              its paragraph style sets (css_fmt). The editing page reads
-*              level, style, alignment and list back from these
-*              (web/onenote.js). A bullet of a symbol font (a code unit from
-*              0x80 to 0xFF: Wingdings and the like draw something else there)
-*              is shown as "•", and so is one that is no printable character,
-*              half of a surrogate pair, or a character HTML gives a meaning in
-*              an attribute (the quotation marks, the ampersand, the angle
+*              the style sheet), the room around its lines where the file gives
+*              any (data-sp, gap_attr; drawn by the style attribute, gap_css),
+*              its list (data-li "b" or "n") with the marker the view draws in
+*              front of it (data-n: the bullet, or the number and a full stop;
+*              the view's style sheet puts it there, app.c) and a style
+*              attribute - indented a step a level, and the look its paragraph
+*              style sets (css_fmt). The editing page reads level, style,
+*              alignment, room and list back from these (web/onenote.js). A
+*              bullet of a symbol font (a code unit from 0x80 to 0xFF:
+*              Wingdings and the like draw something else there) is shown as
+*              "•", and so is one that is no printable character, half of a
+*              surrogate pair, or a character HTML gives a meaning in an
+*              attribute (the quotation marks, the ampersand, the angle
 *              brackets) - the marker goes into the attribute as it is,
 *              unescaped.
 *
@@ -1613,6 +1801,7 @@ static int author_attrs(buf *out, const one_node *el, const one_node **au)
 *   2026-12-20  Bruli       Claude       Marks who changed the paragraph last, as OneNote shows it
 *   2026-12-22  Bruli       Claude       A paragraph's alignment (data-al)
 *   2026-12-22  Bruli       Claude       Its note tags (tag_attr, tag_css)
+*   2026-12-22  Bruli       Claude       The room around its lines (data-sp and the style: gap_attr, gap_css)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1640,7 +1829,8 @@ static int para_open(buf *out, const one_node *t, const one_node *el, unsigned l
     if (ok && level) {
         ok = buf_append(out, &k_level) && buf_append_u64(out, level) && buf_append(out, &k_style) &&
              buf_append_u64(out, t->style < ONE_STYLE_COUNT ? t->style : ONE_STYLE_P) &&
-             (t->align == ONE_ALIGN_LEFT || (buf_append(out, &k_align) && buf_append_u64(out, t->align)));
+             (t->align == ONE_ALIGN_LEFT || (buf_append(out, &k_align) && buf_append_u64(out, t->align))) &&
+             gap_attr(out, t);
         if (ok && list == ONE_LIST_BULLET) {
             /* the bullet in UTF-8 (a code unit of the BMP: one to three
              * bytes, written through the field's descriptor by wr_utf8) */
@@ -1659,7 +1849,7 @@ static int para_open(buf *out, const one_node *t, const one_node *el, unsigned l
             ok = buf_append(out, &k_number) && buf_append_u64(out, num) && buf_append(out, &k_dot);
         }
         ok = ok && buf_append(out, &k_css) && buf_append(out, &k_margin) &&
-             buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) && buf_append(out, &k_px) &&
+             buf_append_u64(out, (uint64_t) (level - 1u) * LEVEL_PX) && buf_append(out, &k_px) && gap_css(out, t) &&
              (!t->has_pstyle || css_fmt(out, &t->pstyle)) && tag_css(out, t) && buf_append(out, &k_q);
     }
     if (ok && level && el && au) ok = author_attrs(out, el, au);
@@ -2837,14 +3027,21 @@ static int page_stacked(const one_node *page, const one_node *title)
 * Function: box_html
 *
 * Description: Appends the element c of a page - an outline, a picture - as a
-*              box where the file puts it, as wide as OneNote made it, with
-*              what it holds (items). What the editing page may change through
-*              cobalt (a section read from the server packaging or a cobalt
-*              answer): an outline it can rebuild (outline_simple) says its
-*              identity, to rewrite it or take it away (data-o); a picture on
-*              the page its identity, to take it away or move it (data-p). z:
-*              where the box lies on the others (z-index), 0 for where it is
-*              written (page_stacked says when).
+*              box where the file puts it, with what it holds (items). An
+*              outline is as wide as the file says (LayoutMaxWidth) and wider
+*              where a picture or a table in it is: Microsoft's Office Online
+*              Server shows an outline as wide as what does not fit in it, with
+*              its text running to that width (seen on a page whose outline the
+*              file gives 421 pixels and whose widest picture has 650), and the
+*              view does the same. So an outline's width is the least one
+*              (min-width), and the style sheet keeps the text from widening it
+*              (the class w; app.c); a picture's is its own. What the editing
+*              page may change through cobalt (a section read from the server
+*              packaging or a cobalt answer): an outline it can rebuild
+*              (outline_simple) says its identity, to rewrite it or take it
+*              away (data-o); a picture on the page its identity, to take it
+*              away or move it (data-p). z: where the box lies on the others
+*              (z-index), 0 for where it is written (page_stacked says when).
 *
 * Parameters:
 *
@@ -2861,6 +3058,9 @@ static int page_stacked(const one_node *page, const one_node *title)
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (taken out of page_html; where it lies)
 *   2026-12-22  Bruli       Claude       An outline deeper than the editor goes is none it rewrites (levels_fit)
+*   2026-12-22  Bruli       Claude       As wide as the file says at least: a picture or table widens it (class w)
+*   2026-12-22  Bruli       Claude       Its description names where the widened outline was seen (Office Online Server)
+*   2026-12-22  Bruli       Claude       Says where the widened outline was seen: Office Online Server
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2869,25 +3069,31 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_el, "<div class=\"el\"");
+    static const $DESCRIPTOR(k_el_wide, "<div class=\"el w\"");
     static const $DESCRIPTOR(k_el_outline, " data-o=\"");
     static const $DESCRIPTOR(k_el_picture, " data-p=\"");
     static const $DESCRIPTOR(k_el_style, " style=\"");
     static const $DESCRIPTOR(k_z, ";z-index:");
     static const $DESCRIPTOR(k_w, ";width:");
+    static const $DESCRIPTOR(k_min_w, ";min-width:");
     static const $DESCRIPTOR(k_px_end, "px\">\n");
     static const $DESCRIPTOR(k_open_end, "\">\n");
     static const $DESCRIPTOR(k_div_end, "</div>\n");
     const one_node *au = (const one_node *) 0;
     int rich = c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_OUTLINE && outline_simple(c, 0) && levels_fit(c, 0u, 0);
-    if (!buf_append(out, &k_el)) return 0;
+    int wide = c->pos.has_w && px_of(c->pos.w);
+    /* an outline's width is the least it has; a picture's is its own */
+    int grows = wide && c->kind == ONE_OUTLINE;
+    if (!buf_append(out, grows ? &k_el_wide : &k_el)) return 0;
     if (rich && !id_attr(out, &k_el_outline, c)) return 0;
     if (c->src_decl_id == ONE_DECL_PKG && c->kind == ONE_IMAGE && !id_attr(out, &k_el_picture, c)) return 0;
     if (!(buf_append(out, &k_el_style) &&
           place(out, c->pos.has_x ? c->pos.x : 0.0f, c->pos.has_y ? c->pos.y : 0.0f)))
         return 0;
     if (z && !(buf_append(out, &k_z) && buf_append_u64(out, z))) return 0;
-    if (c->pos.has_w && px_of(c->pos.w)) {
-        if (!(buf_append(out, &k_w) && buf_append_u64(out, px_of(c->pos.w)) && buf_append(out, &k_px_end)))
+    if (wide) {
+        if (!(buf_append(out, grows ? &k_min_w : &k_w) && buf_append_u64(out, px_of(c->pos.w)) &&
+              buf_append(out, &k_px_end)))
             return 0;
     } else if (!buf_append(out, &k_open_end)) {
         return 0;
@@ -2924,6 +3130,7 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
 *       doc        one_doc *   const           IN
 *       page       one_node *  const           IN
 *       n          size_t      -               IN
+*       ver        size_t      -               IN
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
 *               valid buf.
@@ -2940,14 +3147,19 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
 *   2026-12-21  Bruli       Claude       Boxes by next_box, box_html; where each lies (page_stacked)
 *   2026-12-21  Bruli       Claude       The title says nothing of where it lies (page_stacked)
 *   2026-12-22  Bruli       Claude       The title's note tags; the page's definitions of tags
+*   2026-12-22  Bruli       Claude       A version's article: its own address and class (ver)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t n)
+static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t n, size_t ver)
 {
     BLK_IN(out, buf);
     static const $DESCRIPTOR(k_art, "<article class=\"page\" id=\"");
+    /* a version of page n (ver, from 1): "<page>v<ver>", and the class the
+     * editing page knows it by */
+    static const $DESCRIPTOR(k_art_ver, "<article class=\"page ver\" id=\"");
+    static const $DESCRIPTOR(k_v, "v");
     static const $DESCRIPTOR(k_art_id_end, "\"");
     static const $DESCRIPTOR(k_art_page, " data-g=\"");
     static const $DESCRIPTOR(k_art_cv, "><div class=\"cv\">\n<div class=\"ttl\" style=\"");
@@ -2974,7 +3186,8 @@ static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t 
     stacked = page_stacked(page, title);
     /* a page of a section the editing page may change through cobalt: its
      * identity, which a change names it by (data-g) */
-    if (!(buf_append(out, &k_art) && buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) n) &&
+    if (!(buf_append(out, ver ? &k_art_ver : &k_art) && buf_append(out, &k_page_id) &&
+          buf_append_u64(out, (uint64_t) n) && (!ver || (buf_append(out, &k_v) && buf_append_u64(out, (uint64_t) ver))) &&
           buf_append(out, &k_art_id_end)))
         return 0;
     if (page->src_decl_id == ONE_DECL_PKG && !id_attr(out, &k_art_page, page)) return 0;
@@ -3010,20 +3223,88 @@ static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t 
 }
 
 /*
+* Function: unix_of
+*
+* Description: The FILETIME when - 100 nanoseconds since 1601-01-01 UTC, as a
+*              version's proxy keeps its time - in seconds since 1970-01-01
+*              UTC; 0 for a time before that, which is no time a version was
+*              made at.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       when       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t unix_of(uint64_t when)
+{
+    /* 369 years, 89 of them leap years, between the two beginnings */
+    const uint64_t from_1601 = 11644473600u;
+    uint64_t s = when / 10000000u;
+    return s > from_1601 ? s - from_1601 : 0u;
+}
+
+/*
+* Function: one_html_page_name
+*
+* Description: The name the page list gives page i of doc (onehtml.h): the text
+*              of the first run of its title a reader would see, as far as a
+*              reader sees it (shown_len) - a view of the document's own text
+*              in *name, empty for a page without one or a page that is none.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       doc        one_doc *           const           IN
+*       i          size_t              -               IN
+*       name       dsc64$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied: the title its copy is listed by)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void one_html_page_name(const one_doc *doc, size_t i, struct dsc64$descriptor *name)
+{
+    const one_node *page = one_doc_page(doc, i);
+    const one_node *run = page ? first_shown_run(page_title(page), 0) : (const one_node *) 0;
+    dsc64_init(name);
+    if (run) dsc64_part(name, &run->text, 0, shown_len(&run->text));
+}
+
+/*
 * Function: one_html_pages
 *
 * Description: Appends the section doc to out as the view shows it, the way
 *              OneNote's reading view does: first the section's colour as a
 *              line the service reads ("<!--colour rrggbb-->", when it has
 *              one), then the page list (a <nav> of the pages' titles, each a
-*              link to its page, a subpage's marked with its level), then the
-*              pages, each an <article> with the place "{{@}}-n", then the rule
-*              that marks the link of the page shown. Which page is shown is
-*              the browser's to choose from the address (CSS :target - the view
-*              runs no script); the section's tab, its name and its place in
-*              the notebook are the service's to write, which knows the
-*              section's name from the host and puts the section's prefix in
-*              place of {{@}}. Returns 1, or 0 if out failed (it is sticky:
+*              link to its page, a subpage's marked with its level, a page that
+*              can be taken out of the section - alone in its page series, and
+*              not the section's only page - with data-x, a page that has
+*              versions with their number, data-v, and after it an entry for
+*              each version, hidden: its address, its time and who made it),
+*              then the pages, each an <article> with the place "{{@}}-n", then
+*              the rule that marks the link of the page shown. Which page is
+*              shown is the browser's to choose from the address (CSS :target -
+*              the view runs no script); the section's tab, its name and its
+*              place in the notebook are the service's to write, which knows
+*              the section's name from the host and puts the section's prefix
+*              in place of {{@}}. Returns 1, or 0 if out failed (it is sticky:
 *              out->failed).
 *
 * Parameters:
@@ -3044,6 +3325,13 @@ static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t 
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-22  Bruli       Claude       Hands the document to page_html, for the tags a page defines
+*   2026-12-22  Bruli       Claude       A page that can be taken out of the section says so (data-x)
+*   2026-12-22  Bruli       Claude       A page's versions listed after it, hidden (data-v, the class pv)
+*   2026-12-22  Bruli       Claude       A page's name through one_html_page_name, which a copy's title uses too
+*   2026-12-22  Bruli       Claude       A version's entry names the context its page is in (data-c)
+*   2026-12-22  Bruli       Claude       A page that may change its level says so (data-i, data-d)
+*   2026-12-22  Bruli       Claude       No data-x where the section node cannot be written anew
+*   2026-12-22  Bruli       Claude       data-x also for a subpage and a page with subpages (may_leave)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3062,6 +3350,31 @@ int one_html_pages(const one_doc *doc, buf *out)
     static const $DESCRIPTOR(k_link_l, "<a class=\"l");
     static const $DESCRIPTOR(k_link_lh, "\" href=\"#");
     static const $DESCRIPTOR(k_link_mid, "\">");
+    /* a page the editing page may take out of the section (web/onenote.js,
+     * the page list's menu; lokworker.c, "unpage"): in a section that keeps
+     * a page, one that is alone in its page series, a subpage, or a page
+     * whose subpages the page before it can take (onemodel.h,
+     * one_doc_page_may_leave) */
+    static const $DESCRIPTOR(k_link_out, "\" data-x=\"1");
+    /* a page that may be made a subpage, or a level deeper (data-i), and
+     * one that may go a level less deep (data-d): what the page list's
+     * menu offers as Increase Indent and Decrease Indent (onemodel.h,
+     * one_doc_page_may_level; lokworker.c, "level") */
+    static const $DESCRIPTOR(k_link_in, "\" data-i=\"1");
+    static const $DESCRIPTOR(k_link_de, "\" data-d=\"1");
+    /* a page with versions says how many (data-v), and each has an entry
+     * after its page's, hidden until the editing page shows the versions
+     * (web/onenote.js, "the versions of a page"): its address - the page's
+     * with "v" and the version's number, the oldest 1, as Office Online
+     * Server counts them -, when it was made (data-t, seconds since 1970
+     * UTC; the page writes the date in its language) and who made it */
+    static const $DESCRIPTOR(k_link_vers, "\" data-v=\"");
+    static const $DESCRIPTOR(k_ver, "<a class=\"pv\" hidden href=\"#");
+    static const $DESCRIPTOR(k_ver_v, "v");
+    static const $DESCRIPTOR(k_ver_t, "\" data-t=\"");
+    /* the context the version's page is in: what names the version to the
+     * request that deletes it (its number changes when one before it goes) */
+    static const $DESCRIPTOR(k_ver_c, "\" data-c=\"");
     static const $DESCRIPTOR(k_link_end, "</a>\n");
     static const $DESCRIPTOR(k_untitled, "{{one.untitled}}");
     static const $DESCRIPTOR(k_list_end, "</nav>\n");
@@ -3080,6 +3393,7 @@ int one_html_pages(const one_doc *doc, buf *out)
     static const $DESCRIPTOR(k_comma, ",\n");
     static const $DESCRIPTOR(k_mark_end, "{background:#fff}</style>\n");
     size_t np = doc ? one_doc_page_count(doc) : 0, i, shown = np < ONE_HTML_MAX_PAGES ? np : ONE_HTML_MAX_PAGES;
+    size_t nv, v;
     uint32_t colour = doc ? one_doc_colour(doc) : ONE_NO_COLOUR;
 
     if (colour != ONE_NO_COLOUR) {
@@ -3093,16 +3407,37 @@ int one_html_pages(const one_doc *doc, buf *out)
     /* the page list: OneNote's second column, a page's title as its link */
     if (!buf_append(out, &k_list)) return 0;
     for (i = 0; i < shown; i++) {
-        const one_node *page = one_doc_page(doc, i);
-        const one_node *run = page ? first_shown_run(page_title(page), 0) : (const one_node *) 0;
+        struct dsc64$descriptor name;
         unsigned lv = one_doc_page_level(doc, i);
+        int out_ok = one_doc_page_may_leave(doc, i);
         if (lv > 1 ? !(buf_append(out, &k_link_l) && buf_append_u64(out, lv) && buf_append(out, &k_link_lh))
                    : !buf_append(out, &k_link))
             return 0;
-        if (!(buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) i + 1) && buf_append(out, &k_link_mid)))
+        nv = one_doc_version_count(doc, i);
+        if (!(buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) i + 1) &&
+              (!out_ok || buf_append(out, &k_link_out)) &&
+              (!one_doc_page_may_level(doc, i, 1) || buf_append(out, &k_link_in)) &&
+              (!one_doc_page_may_level(doc, i, 0) || buf_append(out, &k_link_de)) &&
+              (!nv || (buf_append(out, &k_link_vers) && buf_append_u64(out, (uint64_t) nv))) &&
+              buf_append(out, &k_link_mid)))
             return 0;
-        if (run ? !text_append(out, &run->text, shown_len(&run->text)) : !buf_append(out, &k_untitled)) return 0;
+        one_html_page_name(doc, i, &name);
+        if (name.dsc64$q_length ? !text_append(out, &name, name.dsc64$q_length)
+                                : !buf_append(out, &k_untitled))
+            return 0;
         if (!buf_append(out, &k_link_end)) return 0;
+        for (v = 0; v < nv; v++) {
+            uint64_t when = 0;
+            struct dsc64$descriptor who;
+            one_xguid vs, vc;
+            if (one_doc_version(doc, i, v, &when, &who, &vs, &vc) &&
+                !(buf_append(out, &k_ver) && buf_append(out, &k_page_id) && buf_append_u64(out, (uint64_t) i + 1) &&
+                  buf_append(out, &k_ver_v) && buf_append_u64(out, (uint64_t) (nv - v)) &&
+                  buf_append(out, &k_ver_t) && buf_append_u64(out, unix_of(when)) && buf_append(out, &k_ver_c) &&
+                  key_text(out, &vc) && buf_append(out, &k_link_mid) &&
+                  esc_part(out, &who, 0, who.dsc64$q_length) && buf_append(out, &k_link_end)))
+                return 0;
+        }
     }
     if (np > ONE_HTML_MAX_PAGES &&
         !(buf_append(out, &k_more) && buf_append_u64(out, (uint64_t) (np - ONE_HTML_MAX_PAGES)) &&
@@ -3115,7 +3450,7 @@ int one_html_pages(const one_doc *doc, buf *out)
     if (np == 0 && !buf_append(out, &k_empty)) return 0;
     for (i = 0; i < shown; i++) {
         const one_node *page = one_doc_page(doc, i);
-        if (page && !page_html(out, doc, page, i + 1)) return 0;
+        if (page && !page_html(out, doc, page, i + 1, 0)) return 0;
     }
     if (shown) {
         if (!buf_append(out, &k_mark)) return 0;
@@ -3128,4 +3463,44 @@ int one_html_pages(const one_doc *doc, buf *out)
         if (!buf_append(out, &k_mark_end)) return 0;
     }
     return !out->failed;
+}
+
+/*
+* Function: one_html_version
+*
+* Description: Appends a version of a page as the editing page shows it when
+*              its entry in the page list is chosen: doc is the version read as
+*              a document of its own (onemodel.h, one_doc_open_version), page
+*              the place of the page it is a version of among the section's
+*              pages (from 1), ver its number (from 1, the oldest). One
+*              <article>, with the address "{{@}}-<page>v<ver>" - the service
+*              puts the section's prefix in place of {{@}}, as in the section's
+*              own page - and the class ver; nothing in it names an object, so
+*              nothing of it can be changed. 1; 0 if doc has no page or out
+*              failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       doc        one_doc *  const           IN
+*       page       size_t     -               IN
+*       ver        size_t     -               IN
+*       out        buf *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int one_html_version(const one_doc *doc, size_t page, size_t ver, buf *out)
+{
+    BLK_IN(out, buf);
+    const one_node *pg = doc && page && ver ? one_doc_page(doc, 0) : (const one_node *) 0;
+    return pg && page_html(out, doc, pg, page, ver) && !out->failed;
 }

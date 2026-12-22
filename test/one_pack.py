@@ -73,6 +73,19 @@
 #            the section's colour in its metadata. No one's notebook is in it,
 #            so the end-to-end test and the fuzzer can start from it in every
 #            run (make check).
+# --history  gives the sample's first page a version history, as SharePoint
+#            keeps one: two versions, each a page of its own in a context of
+#            the page's space, listed by the space's history context
+# --kept     gives the sample what a section SharePoint keeps has for each
+#            of its pages, and what a change of a page's level writes anew
+#            (onepkg.c, one_pkg_page_level): a NotebookManagementEntityGuid
+#            and the level in each page's own metadata, and in the page
+#            series - which has a GUID and a time of its own - a copy of
+#            each page's metadata, kept in the section's space. And what
+#            such sections also have: a third page, a subpage too, of whose
+#            metadata the series lists two copies - an earlier one, with
+#            another title, before the current one -, and a copy of the
+#            metadata of a page the series names no more
 # --nested   gives the sample's first page an outline as OneNote writes one
 #            with paragraphs below another: the element of "Parent" names
 #            the elements below it before its own text, one of them two
@@ -96,6 +109,9 @@ DESKTOP_FMT = gbytes("109ADD3F-911B-49F5-A5D0-1791EDC8AED8")
 SCHEMA_ONE  = gbytes("1F937CB4-B26F-445F-B9F8-17E20160E461")
 ROOT_HEADER = gbytes("1A5A319C-C26B-41AA-B9C5-9BD8C44E07D4")
 DEFAULT_CTX = gbytes("84DEFAB9-AAA3-4A0D-A3A8-520C77AC7073")
+# the context of a page's version history ([MS-ONE] 2.1.8): its root lists
+# the page's versions, each in a context of its own
+HISTORY_CTX = gbytes("7111497F-1B6B-4209-9491-C98B04CF4C5A")
 HEADER_OSID = gbytes("111E4CF3-7FEF-4087-AF6A-B9544ACD334D")
 HEADER_ROOT = gbytes("B4760B1A-FBDF-4AE3-9D08-53219D8A8D21")
 REV_ROOT    = gbytes("4A3717F8-1C14-49E7-9526-81D942DE1741")
@@ -438,6 +454,42 @@ class Packer:
             self.cell(((DEFAULT_CTX, 1), osid), chain[-1][0])
         if osid != self.sec.root_osid:
             self.version(osid)
+            self.history(osid)
+
+    def history(self, osid):
+        """the page's version history, where the section has one for it
+        (Sample: --history), as SharePoint keeps it: each version's page in
+        a cell of the page's space in a context of its own, and the space's
+        cell in the history's context, whose root (jcidVersionHistoryContent)
+        lists the versions - each a jcidVersionProxy with the time it was
+        made (the FILETIME Office Online Server lists it under, and a
+        Time32), its author object and the version's context"""
+        versions = getattr(self.sec, "history", {}).get(osid)
+        if not versions:
+            return
+        gp = hashlib.md5(b"history" + osid[0]).digest()
+        kids, objs = [], []
+        for k, (ctx, when, who, page) in enumerate(versions):
+            gid = self.group(page, osid)
+            rid = self.newid()
+            self.revision(rid, None, [(page[0][0], 1)], [gid])
+            self.cell((ctx, osid), rid)
+            name = (who + "\0").encode("utf-16-le")
+            proxy, author = (gp, 10 + 2 * k), (gp, 11 + 2 * k)
+            objs.append((proxy, 0x0006003D,
+                         history_pset(1, 1, [(0x14001D09, struct.pack("<I", time32(when))),
+                                             (0x18001D77, struct.pack("<Q", when)), (0x20001D79, b""),
+                                             (0x3400347B, struct.pack("<I", 1))]),
+                         [author], [], [ctx], None))
+            objs.append((author, 0x00120001,
+                         sample_pset(0, 0, [(0x1C001D75, struct.pack("<I", len(name)) + name)]), [], [], [], None))
+            kids.append(proxy)
+        root = ((HISTORY_CTX, 2), 0x0006003C,
+                sample_pset(len(kids), 0, [(0x24001C20, struct.pack("<I", len(kids)))]), kids, [], [], None)
+        gid = self.group([root] + objs, osid)
+        rid = self.newid()
+        self.revision(rid, None, [((HISTORY_CTX, 2), 1)], [gid])
+        self.cell(((HISTORY_CTX, 1), osid), rid)
 
     def version(self, osid):
         """the space's cell in a context of its own, as SharePoint keeps a
@@ -795,7 +847,8 @@ def xguid_parts(raw):
 
 def group_objects(raw):
     """an object group data element's objects, in their order: {identity (an
-    Extended GUID's bytes): {"jcid", "refs" (Extended GUIDs' bytes), "pset"}}
+    Extended GUID's bytes): {"jcid", "refs" (Extended GUIDs' bytes), "pset",
+    "cells" (the object spaces it references: (context, space) pairs)}}
     - a declaration (0x18) paired with its data (0x16): the JCID's partition
     and the property set's; the BLOBs' are left out"""
     _, _, j = _elem(raw)
@@ -820,16 +873,18 @@ def group_objects(raw):
             x, q = _xguid(v, q)
             refs.append(x)
         ncell, q = _cu64(v, q)
+        cells = []
         for _ in range(ncell):
-            _, q = _xguid(v, q)
-            _, q = _xguid(v, q)
+            ca, q = _xguid(v, q)
+            cb, q = _xguid(v, q)
+            cells.append((ca, cb))
         ln, q = _cu64(v, q)
         data = bytes(v[q:q + ln])
         o = out.setdefault(key, {})
         if part == 4:
             o["jcid"] = struct.unpack_from("<I", data, 0)[0]
         elif part == 1:
-            o["refs"], o["pset"] = refs, data
+            o["refs"], o["pset"], o["cells"] = refs, data, cells
     return out
 
 def request_objects(request):
@@ -1101,6 +1156,11 @@ J_INK, J_INK_DATA, J_STROKE, J_PEN = 0x00060014, 0x0002003B, 0x00020047, 0x00120
 # a page's metadata and its level; the section's metadata and its colour
 J_PAGE_META, J_SECTION_META = 0x00020030, 0x00020031
 P_PAGE_LEVEL, P_COLOUR = 0x14001DFF, 0x14001CBE
+# what names a page, or a page series, across object spaces; a series' time;
+# the copies of its pages' metadata a series lists; a page's title as its
+# metadata keeps it
+P_ENTITY, P_TOPOLOGY = 0x1C001C30, 0x18001C65
+P_COPIES, P_CACHED_TITLE = 0x24003442, 0x1C001CF3
 P_REF = 0x20003409                           # an object reference (one ID, no data)
 P_STROKES = 0x24003416                       # the strokes: an array of object IDs
 P_INK_PATH, P_INK_DIMS = 0x1C00340B, 0x1C00340A
@@ -1116,6 +1176,16 @@ def sample_pset(nrefs, ncells, props):
     out += b"".join(struct.pack("<I", (k + 1) << 8) for k in range(nrefs))
     if ncells:
         out += struct.pack("<I", ncells) + b"".join(struct.pack("<I", (k + 1) << 8) for k in range(ncells))
+    out += struct.pack("<H", len(props)) + b"".join(struct.pack("<I", p) for p, v in props)
+    return out + b"".join(v for p, v in props)
+
+def history_pset(nrefs, nctx, props):
+    """a property set that references contexts (2.6.1): the OIDs stream, an
+    OSIDs stream of none that says the extended streams follow, the
+    ContextIDs stream, then the property set - as a version proxy's is"""
+    out = struct.pack("<I", nrefs) + b"".join(struct.pack("<I", (k + 1) << 8) for k in range(nrefs))
+    out += struct.pack("<I", 0x40000000)
+    out += struct.pack("<I", nctx) + b"".join(struct.pack("<I", (k + 1) << 8) for k in range(nctx))
     out += struct.pack("<H", len(props)) + b"".join(struct.pack("<I", p) for p, v in props)
     return out + b"".join(v for p, v in props)
 
@@ -1168,7 +1238,7 @@ class Sample:
     """the same shape as Section, made up; colour is the section's (a
     COLORREF, 0x00BBGGRR), OneNote's green-grey unless another is asked for"""
 
-    def __init__(self, colour=0x00AEBA91, nested=False):
+    def __init__(self, colour=0x00AEBA91, nested=False, history=False, kept=False):
         png = sample_png()
         self.d = bytes(16) + hashlib.md5(b"sample file").digest() + png
         picture = gbytes("5A0D2C14-8E2B-4B64-9F13-6A1B2C3D4E5F")
@@ -1211,6 +1281,27 @@ class Sample:
                    obj(g1, 28, J_ELEMENT, refs=[29], props=[step(1), (P_CHILDREN, one)]),
                    obj(g1, 29, J_RICH, props=[sample_text("After it")])]
         p1b = [obj(g1, 8, J_RICH, props=[sample_text("Text of the second revision, which replaces the first.")])]
+        if history:
+            # page one's earlier states ([MS-ONE] 2.1.8; Packer.history):
+            # two versions, the newer first, each a page of its own with
+            # the identities of the page itself - a reader that put them
+            # into one table with the page would lose one of the two -
+            # and its time as a FILETIME: 17 and 12 May 2016
+            one4 = struct.pack("<I", 1)
+            def earlier(title, text):
+                return [obj(g1, 2, J_PAGE, refs=[3, 6], props=[(P_STRUCTURE, one4), (P_ELEMENTS, one4),
+                                                               (P_MARGIN_X, f32(2.0)), (P_MARGIN_Y, f32(1.0))]),
+                        obj(g1, 3, J_TITLE, refs=[4], props=[(P_ELEMENTS, one4)]),
+                        obj(g1, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, one4)]),
+                        obj(g1, 5, J_RICH, props=[sample_text(title)]),
+                        obj(g1, 6, J_OUTLINE, refs=[7], props=[(P_ELEMENTS, one4), (P_Y, f32(2.0))]),
+                        obj(g1, 7, J_ELEMENT, refs=[8], props=[(P_CHILDREN, one4)]),
+                        obj(g1, 8, J_RICH, props=[sample_text(text)])]
+            self.history = {(g1, 1): [
+                ((hashlib.md5(b"version two").digest(), 1), 131079527870000000, "Ada <Example>",
+                 earlier("Read from SharePoint", "Text of the newer version.")),
+                ((hashlib.md5(b"version one").digest(), 1), 131075289900000000, "Ben Example",
+                 earlier("First title", "Text of the oldest version."))]}
         u8 = lambda v: bytes([v])
         p2 = [obj(g2, 2, J_PAGE, refs=[3, 6, 9], props=[(P_STRUCTURE, struct.pack("<I", 1)),
                                                         (P_ELEMENTS, struct.pack("<I", 2))]),
@@ -1250,6 +1341,35 @@ class Sample:
         sec = [obj(gs, 2, J_SECTION, refs=[3], props=[(P_ELEMENTS, struct.pack("<I", 1))]),
                obj(gs, 3, J_SERIES, cells=[(g1, 1), (g2, 1)], props=[(P_SPACES, struct.pack("<I", 2))]),
                obj(gs, 4, J_SECTION_META, props=[(P_COLOUR, struct.pack("<I", colour))])]
+        g4 = hashlib.md5(b"page three").digest()
+        p4 = []
+        if kept:
+            # as a section SharePoint keeps (--kept, above): the metadata of
+            # each page with its GUID, its level and its title; the series
+            # with its own GUID, its time and the copies - of page one, an
+            # earlier one of page three (it had another title then), of page
+            # two, of page three, and of a page the series names no more
+            four = lambda v: struct.pack("<I", v)
+            data = lambda prid, b: (prid, four(len(b)) + b)
+            e1, e2, e4, e9, es = (hashlib.md5(t).digest() for t in (b"entity one", b"entity two", b"entity three",
+                                                                    b"entity gone", b"entity series"))
+            meta = lambda e, level, title: [data(P_CACHED_TITLE, title.encode("utf-16-le")), data(P_ENTITY, e),
+                                            (P_PAGE_LEVEL, four(level))]
+            p1.append(obj(g1, 12, J_PAGE_META, props=meta(e1, 1, "Read from SharePoint")))
+            p2[-1] = obj(g2, 17, J_PAGE_META, props=meta(e2, 2, "Second page"))
+            p4 = [obj(g4, 2, J_PAGE, refs=[3], props=[(P_STRUCTURE, four(1))]),
+                  obj(g4, 3, J_TITLE, refs=[4], props=[(P_ELEMENTS, four(1))]),
+                  obj(g4, 4, J_ELEMENT, refs=[5], props=[(P_CHILDREN, four(1))]),
+                  obj(g4, 5, J_RICH, props=[sample_text("Third page")]),
+                  obj(g4, 6, J_PAGE_META, props=meta(e4, 2, "Third page"))]
+            sec[1] = obj(gs, 3, J_SERIES, refs=[10, 11, 12, 13, 14], cells=[(g1, 1), (g2, 1), (g4, 1)],
+                         props=[(P_SPACES, four(3)), data(P_ENTITY, es),
+                                (P_TOPOLOGY, struct.pack("<Q", 131079527870000000)), (P_COPIES, four(5))])
+            sec += [obj(gs, 10, J_PAGE_META, props=meta(e1, 1, "Read from SharePoint")),
+                    obj(gs, 11, J_PAGE_META, props=meta(e4, 2, "Third")),
+                    obj(gs, 12, J_PAGE_META, props=meta(e2, 2, "Second page")),
+                    obj(gs, 13, J_PAGE_META, props=meta(e4, 2, "Third page")),
+                    obj(gs, 14, J_PAGE_META, props=meta(e9, 1, "Gone"))]
         def rev(tag, dep, root, groups):
             return {"rid": (hashlib.md5(tag).digest(), 1), "dep": dep, "roots": [(root, 1)], "groups": groups}
         r1 = rev(b"page one base", None, (g1, 2), [p1])
@@ -1260,6 +1380,8 @@ class Sample:
                        ((g3, 1), [rev(b"page deleted", None, (g3, 2), [p3])]),
                        ((g1, 1), [r1, r2]),
                        ((gs, 1), [rev(b"section", None, (gs, 2), [sec])])]
+        if kept:
+            self.spaces.insert(0, ((g4, 1), [rev(b"page three", None, (g4, 2), [p4])]))
 
 # ---- a notebook's index as SharePoint keeps it ---------------------------------
 
@@ -1335,13 +1457,15 @@ def main(argv):
     sample = "--sample" in flags
     forms = ("--fragment", "--wrap", "--blobref-null", "--no-guid", "--bare", "--ext-open")
     if len(args) != (1 if sample else 2) or ("--nested" in flags and not sample) or \
-       any(f not in ("--shuffle", "--extras", "--split", "--sample", "--nested") + forms for f in flags):
+       ("--history" in flags and not sample) or ("--kept" in flags and not sample) or \
+       any(f not in ("--shuffle", "--extras", "--split", "--sample", "--nested", "--history", "--kept") + forms
+           for f in flags):
         sys.stderr.write("usage: one_pack.py [--shuffle] [--extras] [--split] [--fragment] [--wrap]\n"
                          "                   [--blobref-null] [--no-guid] [--bare] [--ext-open] in.one out.one\n"
-                         "       one_pack.py --sample [--nested] [the same options] out.one\n")
+                         "       one_pack.py --sample [--nested] [--history] [--kept] [the same options] out.one\n")
         return 2
     if sample:
-        sec = Sample(nested="--nested" in flags)
+        sec = Sample(nested="--nested" in flags, history="--history" in flags, kept="--kept" in flags)
     else:
         with open(args[0], "rb") as f:
             d = f.read()

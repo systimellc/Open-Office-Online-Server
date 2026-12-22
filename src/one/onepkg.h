@@ -76,11 +76,24 @@ typedef struct {
     struct dsc$descriptor_a refs;   /* one_xguid elements: the objects it
                               * references, in the order of its OIDs stream;
                               * null entries left out                        */
+    struct dsc$descriptor_a all;    /* one_xguid elements: the same with the
+                              * null entries in their places - as many as
+                              * the object's property set counts, which is
+                              * what a copy of the object has to carry
+                              * (from 1.0.1700)                              */
     struct dsc$descriptor_a spaces; /* one_xguid elements: the object spaces
                               * it references (its Cell ID array, the space
                               * of each - a page series names its pages so),
                               * in their order; entries that name no space
                               * left out                                     */
+    struct dsc$descriptor_a ctxs;   /* one_xguid elements, one for each of
+                              * spaces: the context its cell is in - the
+                              * default one for a page a series names, a
+                              * version's own for the page a version proxy
+                              * names (from 1.0.1690)                        */
+    size_t           ncells; /* how many references to object spaces its
+                              * data holds, those that name none too: what
+                              * its property set counts (from 1.0.1700)      */
     struct dsc64$descriptor blob; /* a file data object (JCID.IsFileData):
                               * a view of the file's bytes - in the image,
                               * or, where the package carries them in
@@ -108,10 +121,27 @@ typedef struct {
  * current state, a later revision's declaration of an identity coming after
  * - and replacing - an earlier one's. object: one object. Either returns 0 to
  * stop the read (one_pkg_read then fails with "stopped by the reader's
- * caller"). */
+ * caller"). space may also return ONE_CTX_SKIP (from 1.0.1700): the space's
+ * objects are not read and not handed on - for a reader that wants one
+ * space of many. The spaces only a skipped space references are then met
+ * in the package's order, after the others, not in the section's.
+ *
+ * context (from 1.0.1690; may be NULL): a space has a cell for each context
+ * it has revisions in, and what is shown is the default context's - that is
+ * what space begins. The others are a page's version history ([MS-ONE]
+ * 2.1.8: the history's own context, which lists the versions, and a context
+ * for each version). A reader that gives context is asked, after a space's
+ * own objects, for each of its other cells - the space and the cell's
+ * context - whether it wants that cell's objects: ONE_CTX_READ, and they
+ * follow, up to the next call of space or context; ONE_CTX_SKIP, and they
+ * are not read; 0 stops the read. Their identities are the context's own:
+ * a version's page has the identities of the page it is a version of. */
+#define ONE_CTX_READ 1
+#define ONE_CTX_SKIP 2
 typedef struct {
     int (*space)(void *user, const one_xguid *osid);
     int (*object)(void *user, const one_pkg_object *obj);
+    int (*context)(void *user, const one_xguid *osid, const one_xguid *ctx);
 } one_pkg_sink;
 
 /* 1 if the image (a 64-bit descriptor, dsc.h) is a section or a table of
@@ -370,6 +400,20 @@ enum { ONE_LIST_NONE = 0, ONE_LIST_BULLET, ONE_LIST_NUMBER };
  * (ParagraphAlignment): at the outline's left edge, in its middle, at its
  * right edge */
 enum { ONE_ALIGN_LEFT = 0, ONE_ALIGN_CENTRE, ONE_ALIGN_RIGHT };
+/* the room around a paragraph's lines (one_para.space, one_node.para_space),
+ * each a float of half-inches in [MS-ONE]: before the paragraph, after it
+ * (ParagraphSpaceBefore, ParagraphSpaceAfter - of two paragraphs that follow
+ * each other OneNote shows the larger of the first one's "after" and the
+ * second one's "before", not their sum), and the height of a line, which
+ * the file calls ParagraphLineSpacingExact and OneNote's dialog "Line
+ * spacing at least" */
+enum { ONE_SPACE_BEFORE = 0, ONE_SPACE_AFTER, ONE_SPACE_LINE, ONE_SPACE_COUNT };
+/* such a float is taken as a length if its bits are at most these: 100
+ * half-inches. Read as an unsigned number, the bits of a float that is not
+ * negative and no NaN are in the order of the floats, so one comparison
+ * refuses a negative one (its sign bit makes it larger), an infinity, a NaN
+ * and anything beyond every page. */
+#define ONE_SPACE_MAX_BITS 0x42C80000u
 #define ONE_LEVEL_MAX 9u     /* how deep paragraphs nest in an outline       */
 
 /* One paragraph of an outline as the editor has it: its level (1 at the
@@ -426,6 +470,14 @@ typedef struct {
      * ntags of the spec's tags from tag_at on, at most ONE_TAGS_MAX; none
      * for any other paragraph: a kept content keeps its own. */
     uint32_t  tag_at, ntags;
+    /* The room around the lines of a paragraph's new text (from 1.0.1670):
+     * space_before, space_after and space_line hold the 32 bits of each
+     * float where its bit of has_space is set (1 << ONE_SPACE_BEFORE, ...),
+     * each at most ONE_SPACE_MAX_BITS - the paragraph that was rewritten
+     * had them, and the new text has them again. None (has_space 0) for
+     * any other paragraph: a kept content keeps its own. */
+    uint32_t  has_space;
+    uint32_t  space_before, space_after, space_line;
 } one_para;
 
 /* A note tag ([MS-ONE]: NoteTagStates of the text it is on, which reference
@@ -562,6 +614,95 @@ unsigned int one_pkg_new_picture(unsigned int zone, const struct dsc64$descripto
                                  const struct dsc$descriptor *ext, const struct dsc64$descriptor *web,
                                  const struct dsc64$descriptor *author, uint64_t created,
                                  struct dsc64$descriptor *out, const struct dsc$descriptor **why);
+
+/* The request that takes a page out of a page series that names several
+ * pages (from 1.0.1730: Delete of the page list's menu for a subpage and
+ * for a page that has subpages), in the section read from the cobalt answer
+ * file: the page whose object space is space. A subpage goes out of its
+ * series, which is declared anew without it and without the copies of its
+ * metadata. A page with subpages goes, and the pages after it - which keep
+ * their levels - go to the series before it, as subpages of the page before:
+ * that series is declared anew with them, and the section lists the page's
+ * series no more. No other page's level is changed, so what would leave a
+ * page two levels below the page before it is refused, and so is the
+ * section's first page where it has subpages. The page's object space
+ * stays in the file, and nothing lists it. A page that is alone in its
+ * series is not this one's: its series goes off the section node
+ * (one_pkg_remove on that node). now: a FILETIME, the time of the change.
+ * ONE_S_OK; ONE_E_BADARG; ONE_E_GONE (no series the section lists names the
+ * page); ONE_E_UNSUPPORTED (the page is alone in its series, it does not
+ * stand in the series where a page of its level stands, the page after it
+ * would be two levels below the page before it, the section's first page
+ * has subpages, the page's metadata does not say its GUID, another page of
+ * the series has that GUID, or a series is not one this writer declares
+ * anew); ONE_E_CORRUPT; ONE_E_NOMEM. */
+unsigned int one_pkg_page_out(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                              const one_xguid *space, uint64_t now, struct dsc64$descriptor *out,
+                              const struct dsc$descriptor **why);
+
+/* The request that makes a page of the section read from the cobalt answer
+ * file a level deeper (deeper not 0: Increase Indent of the page list's
+ * menu) or a level less deep (Decrease Indent), from 1.0.1720: the page
+ * whose object space is space. A page of level 1 becomes a subpage of the
+ * page before it, level 2 - its page series goes into the series before -;
+ * a subpage of level 2 becomes level 3, or a page of its own, which then
+ * heads a new series with the pages that follow it; one of level 3 becomes
+ * level 2. Only the page named changes its level. The level is written
+ * wherever a section keeps it: in the page's own metadata and in every
+ * copy of it the page's series lists (a series can list several), in one
+ * request. now: a FILETIME, the time of the change - of a series that is
+ * new; one declared again keeps the time it was made, and has now as its
+ * LastModifiedTime where it has one. No change leaves a page more than one
+ * level below the page before it. ONE_S_OK; ONE_E_BADARG; ONE_E_GONE (no
+ * series the section lists names the page); ONE_E_UNSUPPORTED (the page is
+ * at the end of the levels already, it does not stand in its series where
+ * a page of its level stands - the section's first page cannot become a
+ * subpage -, it or the page after it would be two levels below the page
+ * before, the section does not keep the level where this writes it, or
+ * another page of the series has the page's GUID, by which its copies are
+ * found);
+ * ONE_E_CORRUPT; ONE_E_NOMEM. */
+unsigned int one_pkg_page_level(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                const one_xguid *space, int deeper, uint64_t now, struct dsc64$descriptor *out,
+                                const struct dsc$descriptor **why);
+
+/* The request that takes a version off the history of a page of the
+ * section read from the cobalt answer file (from 1.0.1710: Delete on a
+ * version's bar): proxy, the version's proxy, off the list of root, the
+ * history's root, in the cell of the context hctx of the page's object
+ * space space - the four as the model names them (onemodel.h,
+ * one_doc_version_ids). The page itself, in its space's cell of the default
+ * context, is not touched. The proxy and the version's own cell stay in
+ * the section, listed by nothing, as they do in the sections SharePoint
+ * keeps (of 2498 versions' cells seen, 313 are listed by no history any
+ * more); a history left without a version has a root without the list, as
+ * those sections have it. ONE_S_OK; ONE_E_BADARG; ONE_E_GONE (the history
+ * does not list the version any more, or the page has no history);
+ * ONE_E_CORRUPT; ONE_E_UNSUPPORTED (a root this writer cannot rewrite);
+ * ONE_E_NOMEM. */
+unsigned int one_pkg_remove_version(unsigned int zone, const struct dsc64$descriptor *file, one_rand_fn rnd,
+                                    const one_xguid *space, const one_xguid *hctx, const one_xguid *root,
+                                    const one_xguid *proxy, struct dsc64$descriptor *out,
+                                    const struct dsc$descriptor **why);
+
+/* The request that adds to the section read from the cobalt answer file a
+ * page with the content of a page of source - a cobalt answer or a packaged
+ * section, the same section or another (from 1.0.1700: Move/copy of the
+ * page list's menu): the page whose object space is space and whose page
+ * node is page (one_doc_page_ids, of source). The new page is the section's
+ * last, a page of its own (not a subpage), with title as its cached title
+ * (UTF-16LE, at most 255 characters) and without the source page's
+ * versions; with keep it has the NotebookManagementEntityGuid of the source
+ * page - for a page that is moved and then taken out of its section -, else
+ * a new one. created: a FILETIME, the page's place in time among the
+ * section's. ONE_S_OK; ONE_E_BADARG; ONE_E_CORRUPT (either section cannot be
+ * read); ONE_E_GONE (the page is not in source); ONE_E_UNSUPPORTED (a page
+ * of more than 262144 objects, or one that references an object space);
+ * ONE_E_NOMEM. */
+unsigned int one_pkg_copy_page(unsigned int zone, const struct dsc64$descriptor *file,
+                               const struct dsc64$descriptor *source, one_rand_fn rnd, const one_xguid *space,
+                               const one_xguid *page, const struct dsc64$descriptor *title, int keep, uint64_t created,
+                               struct dsc64$descriptor *out, const struct dsc$descriptor **why);
 
 /* The request taking child - an outline or a picture of the page (space,
  * page as above) - off the page. ONE_S_OK; ONE_E_BADARG; ONE_E_CORRUPT;

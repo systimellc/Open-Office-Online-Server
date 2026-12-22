@@ -704,14 +704,16 @@ the error is in this program's own code, and there is nobody to decide.
 A block copied whole out of a table (`arr_get`, rule 21) is made as one
 copied with `mem_move` is: its head comes with it (`check_dsc.py` is told
 so in `standards.json`, "copy_ok").
-In the server 48 types are control blocks (`check_dsc.py` counts the
+In the server 50 types are control blocks (`check_dsc.py` counts the
 server's against this sentence): `rq`, `session`, `config`,
 `cfi`, `wopi_trace`, `http_get`, the frame reader `wfrd`, the documents,
 shows, warm workers, notebooks and who is editing of `app.c`, the OneNote library's
 stores, nodes, documents, packages, tables of contents, the builders and
 walks that hold its tables (rule 21), what a new page's request is
-made of, what a change reads of who wrote a page's paragraphs and what
-one change does with a page's ink, and the setup's options. The base library has its own - `url_t`,
+made of, what a change reads of who wrote a page's paragraphs, what
+one change does with a page's ink, what a page's copy reads of its
+page and what a change of a page's level reads of its section, and the
+setup's options. The base library has its own - `url_t`,
 `buf` and `json_val`, and the contexts of its cryptography - numbered
 below `BLK$K_PROGRAM`, so that no type of the server has the id of one of
 the base's, nor of the mail client's, which numbers its own the same
@@ -896,6 +898,13 @@ repository), and the headers nearly double them - 390 KB became 734 KB
 for the three together, 115 KB to 171 KB where a proxy in front of the
 server compresses. A browser fetches each once for a version of the
 server (`/oo/static/<version>/`, `immutable`).
+
+The comments stay in what is served. That was decided on 22 December 2026
+with this cost known - security before speed: what a browser runs is the
+file that was reviewed, byte for byte, and whoever opens the script in the
+browser's developer tools reads the reasons beside the code. A step that
+took the comments out would put a program between the repository and the
+browser whose output nobody reads, and nothing is built that way.
 
 Writing a header means reading the function, and reading all 479 of them
 found faults, which went with the same version. In a meeting, a slide the
@@ -4918,6 +4927,468 @@ test host, with SharePoint's answer form, after a coherency failure, and
 in Chromium. Not verified here: that SharePoint and OneNote take the new
 page - try it on a copy of a notebook.
 
+#### The page list's menu
+
+From 1.0.1680 a right click on a page of the page column - or the menu
+key, or Shift+F10, with the focus on it - opens a menu, as Microsoft's
+Office Online Server has one there. It holds what this server can do with
+a page. What it cannot do is not in the menu, not even greyed:
+
+| Office Online Server    | here |
+|-------------------------|------|
+| Copy, Paste             | not there as entries of their own: **Move/Copy…** copies a page, into its own section too |
+| Delete...               | **Delete…**, for every page that can go without another page's level changing (below; a subpage and a page with subpages from 1.0.1730) |
+| Move/copy               | **Move/Copy…**, for a page its section names by an identity (from 1.0.1700; "A page moved or copied", below) |
+| New Page                | **New Page**: what the page column's **+ Page** does |
+| Increase, Decrease Indent | **Increase Indent**, **Decrease Indent**, each for a page whose level may change that way (from 1.0.1720; "Subpages", below) |
+| Show Versions           | **Show Versions**, for a page that has versions (from 1.0.1690; "A page's versions", below) |
+| Copy Link to this Page  | not there: a page's address here belongs to a session, which ends |
+
+On the column's empty part the menu has New Page alone. The first entry
+has the focus; the arrow keys, Home and End move it, Escape and Tab close
+the menu and give the page its focus back, a click elsewhere closes it.
+
+**Delete…** asks first - the page's title, what deleting means here,
+**Delete** and **Cancel**, with Cancel in focus - and then takes the page
+out of the section (a change of its own, `unpage <page>`: `lokworker.c`,
+`run_onechange`). The page's own object space stays in the file and
+nothing lists it any more, which is how a section looks after OneNote
+deleted a page of it - the files SharePoint keeps are full of such
+spaces, and the reader passes them over (`onemodel.c`, `section_pages`).
+What is different from OneNote: the page does **not** go to the
+notebook's recycle bin, and this server cannot bring it back. The
+question says so. What was changed and is not saved yet is sent first; if
+any of it cannot be saved, the page stays and that is said. Gone, the
+section is read again with the page before it shown; the log says
+`OneNote: page changed: <section>: a page taken out of the section`.
+
+What is written depends on the page series that names the page - a page
+series is a page with its subpages ([MS-ONE] 2.2.48):
+
+| the page | what is written |
+|----------|-----------------|
+| is alone in its series | the series goes from the section node's list (the writer's `one_pkg_remove`, on the section node instead of a page) |
+| is a subpage (from 1.0.1730) | its series is declared anew without the page's object space and without every copy of the page's metadata the series lists; the section node is declared again with the list it had (`onepkg.c`, `one_pkg_page_out`) |
+| has subpages (from 1.0.1730) | the subpages keep their levels and so become the subpages of the page before it: the series before is declared anew with them and with the copies of both series but the page's, and the section node lists the page's series no more. The question says that the subpages stay |
+
+No other page's level is changed by a Delete - a level stands in a page's
+own object space, and a request that changed several pages would be one
+of many cells. So what is left must be a list a reader expects by itself
+(every series beginning at level 1, no page more than one level below
+the page before it, as in all 458 series seen), and these pages have no
+Delete in their menu:
+
+- **a subpage whose own subpage would be left two levels below the page
+  before it** - a subpage of the second level, under a page, with one of
+  the third after it. Delete that one first, or decrease its indent;
+- **the section's first page, where it has subpages**: no page is before
+  them to be subpages of. Decrease the indent of its first subpage,
+  which then takes the others, and the page is alone in its series;
+- **a section's only page.** A section whose node lists no series is read
+  as a file that does not list its pages (`onemodel.c`, `one_doc_open`),
+  and every page object in it - the deleted ones too - would show again;
+- **a page of a section whose section node itself references an object
+  space** - 2 of the 110 sections seen. This writer does not write such
+  a node anew (`onepkg.c`, `w_set_children`). Before 1.0.1720 Delete was
+  in the menu there, and the writer refused it; **Move** was offered
+  too, and left the page in both sections. (**New Page** is refused in
+  such a section for the same reason, and says so.);
+- **a page that shares its series in a section whose series have no GUID
+  and no copies of their pages' metadata** - none of the sections from
+  SharePoint ("Subpages", below).
+
+The view marks the pages that can go (`onehtml.c`: `data-x` on the page's
+link; `onemodel.c`, `one_doc_page_may_leave`), and the writer decides
+anew from the section as the host has it then: what does not fit is
+refused, and the log says why. Of the 865 pages the 112 section files
+seen list, 774 can be taken out: 336 are alone in their series, 383 are
+subpages, 55 have subpages. Of the other 91, 54 are their section's only
+page, 14 are in files that do not say what lists them, 10 are subpages
+whose own subpage would be left two levels below the page before it, 9
+are a section's first page with subpages, and 4 are in the two sections
+whose node references an object space.
+
+`make check-one-change` takes the page a request added out of the sample
+again, applies the request as a host does and reads the section back: one
+page fewer, every other page as it was, no cell gone, the section node
+the only object written. It takes pages out of series they share - a
+page with subpages, subpages one after the other down to a section of
+one page, a subpage whose series lists two copies of its metadata -,
+applies each request and reads the section back (`one_pageout_check.py`:
+one cell changed, the root space's; the section node and one series the
+only objects written; the pages that are left in their order, each as it
+was and with the level it had; every series beginning at level 1, no
+page two levels below the one before it; no series listing the page's
+space or a copy of its metadata any more, every other copy listed
+still), and asks for what the writer refuses. The end-to-end test asks
+the server for it - a page of its own series, a subpage, a page with a
+subpage, a page that shares a series without GUIDs, the only page, a
+page that is gone - and uses the menu in Chromium, with the mouse and
+with the keys. Locally, the writer was asked for every page of the real
+section files at hand that shares its series - 457 pages of 110
+sections: 438 requests made, 19 refused (the 10 subpages and the 9 first
+pages above), the view's mark saying the same for each; with the address
+and undefined-behaviour sanitizers on for all but the 19 largest
+sections. 65 of the requests - 14 for a page with subpages, 51 for a
+subpage, 3 of them with several copies of its metadata; four pages of
+each of the largest sections - were applied as a host applies them and
+the section read back: the other pages in their order, each as it was
+and with the level it had, no copy of another page lost (the files are
+not part of the repository). Not verified here: that SharePoint and
+OneNote for Windows take the section afterwards - try it on a copy of a
+notebook.
+
+#### A page's versions
+
+A section keeps earlier states of its pages, and Microsoft's Office
+Online Server lists them under their page. From 1.0.1690 the page list's
+menu has **Show Versions** for a page that has versions: they are listed
+under the page, the newest first, each with the day it was made - in the
+page's language and the browser's time zone - and who made it. A version
+that is chosen is shown in the place of the page, read-only, under a bar
+that says which it is: "Version 1 (read-only)", the oldest being 1 as
+Office Online Server counts them. **Hide Versions** - in the menu and on
+the bar - lists them no more and shows the page again.
+
+Where they are. An object space has a cell for each context it has
+revisions in ([MS-ONESTORE] 2.7.3), and what is shown is the default
+context's. A page's space has two more kinds ([MS-ONE] 2.1.8):
+
+- the history's context, `{7111497F-1B6B-4209-9491-C98B04CF4C5A}`: its
+  root is a `jcidVersionHistoryContent` whose children are the versions,
+  newest first, each a `jcidVersionProxy` with the time the version was
+  made (`0x18001D77`, a FILETIME: the day Office Online Server lists it
+  under), who made it (`AuthorMostRecent`, an author object of that
+  context) and the context its page is in;
+- a context for each version, holding a whole page - with the identities
+  of the page it is a version of.
+
+How they are read. The package reader hands the cells of other contexts
+to a reader that asks for them (`onepkg.h`, `one_pkg_sink.context`), and
+the model asks for the history's alone when it reads a section: its
+objects go to tables of their own, not into the object table, which is
+keyed by identity - a history's root has the same identity on every
+page, a version's objects those of the page (`onemodel.c`, "A page's
+version history"). So the section's page lists the versions (`onehtml.c`:
+after the page's link, hidden, each with its time and who made it) and
+does not hold them: a version is as large as its page, and the 106
+sections seen keep 2151 of them, for 660 of their 857 pages. One is read
+when it is chosen: `GET /oo/s/<session>/onever?s=<section>&p=<page>&n=<place>&v=<version>`
+reads the section from the host again, as a section's page is read, and
+the worker opens that one cell as a document of its own and writes its
+article (`lokworker.c`, `run_oneversion`; `one_doc_open_version`). The
+nodes of such a document carry no identity, so the article names no
+object: nothing the editing page could send would change it - or, worse,
+the page that has the same identities. The server does not keep a
+version; the answer is 404 where the page or the version is gone
+meanwhile, 502 where the section could not be read, and the log says
+`OneNote: version shown: <section>, version <n>`.
+
+**Delete…** on the bar (from 1.0.1710), as Office Online Server has it
+in the bar's menu, takes the version off the page's history. It asks
+first - which version, that it cannot be brought back here, **Delete**
+and **Cancel**, with Cancel in focus - and then sends a change of its
+own, `unversion <page> <context>`: the version is named by the context
+its page is in, which its entry in the page list carries (`data-c`), not
+by its number - a number changes when a version before it goes, and a
+request that came late would delete another. What is written
+(`onepkg.c`, `one_pkg_remove_version`; the worker's `chg_version`): a new
+revision of the history's cell - the page's object space in the
+history's context - that declares the history's root again, its list
+without the version's proxy. Nothing else: the page, in the default
+context's cell, is not touched, and the proxy and the version's own cell
+stay in the file, listed by nothing. That is how the sections SharePoint
+keeps look where a version went: of the 2498 versions' cells in the
+files at hand, 313 are listed by no history any more, and each of their
+proxies is still declared in an earlier revision. A history left without
+a version has a root without the list - not with a list of none: 232 of
+the 906 histories seen are so, and none has an empty list -, which the
+writer does for this node alone (`wsplit.bare`). For it the writer
+learned to revise a cell of a context that is named (`ch_begin_in`,
+`wspace.has_ctx`); every other change is made in the default context's,
+as before. Deleted, the section is read again with the page shown, and
+the versions that are left are numbered anew; one that someone else
+deleted meanwhile is answered `conflict`. The log says `OneNote: page
+changed: <section>: a version of a page taken off the page's history`.
+
+What is not there:
+
+- **Restore** of a version, and copying from a version to the page,
+  which Office Online Server offers on the bar: a restored page would be
+  the version's objects written as the page's new state, with a version
+  of what it was before - not built. Not offered, not even greyed;
+- versions in the reading view, which runs no script, and of a section
+  in the revision store form (a file OneNote for Windows wrote, not one
+  from SharePoint), whose versions this reader does not follow.
+
+`make check-one-change` reads the sample with a history (`one_pack.py
+--sample --history`: two versions of page one, with the page's own
+identities) - the list, each version, the page itself unchanged by them,
+a version that is not there, parameters that are not the service's -,
+then takes the older version off the history and then the last
+(`one_unversion_check.py`: one cell changed, the history's; the root the
+only object written; the pages as they were; the versions left still
+read; the last one's root without a list); and the end-to-end test asks
+the server for versions, through cobalt and by GetFile, deletes them -
+also one that is gone already - and uses them in Chromium, Delete with
+its question included. Locally, in the 110 real section files at hand,
+the newest and the oldest version of 170 pages were taken off their
+histories with the sanitizers on (251 requests), each applied as a host
+applies it and read back: one version fewer for that page, every page as
+it was. Compared with Office Online Server on a real section from
+SharePoint (not part of the repository): the same two entries, days and
+names, and the same page under "Version 1". Not verified here: that a
+host's answer to a cobalt Query Changes carries the versions' cells as
+the file itself does - where it does not, a page lists none -, and that
+SharePoint and OneNote for Windows take a history a version was taken
+off here: try it on a copy of a notebook.
+
+#### A page moved or copied
+
+Office Online Server's menu on a page has **Move/copy**: a box with the
+notebooks' sections and **Move**, **Copy**, **Cancel**. From 1.0.1700 the
+page list's menu here has **Move/Copy…** for every page its section names
+by an identity. Its box says which page it is for and lists the
+notebook's sections under their groups, as the tabs column lists them -
+the page's own section is chosen to begin with -, and has **Move**,
+**Copy** and **Cancel**. A click or the arrow keys, Home and End choose a
+section; Escape is Cancel. The page goes to the end of the section
+chosen, as a page of its own. Two things are different from Office
+Online Server: the box lists the sections of the notebook that is open,
+not those of other notebooks, and the page is added at the section's end,
+not at a place among its pages.
+
+What a copy is. Another section is another file of the host, so nothing
+of a page can be handed over by a reference: the page is written anew
+into the section it goes to, in one Put Changes request that is made as
+a new page's is - a new page space, and in the section's root space the
+section node again with one more page series (`onepkg.c`,
+`one_pkg_copy_page`, "a page copied into a section"). In the new space:
+
+- **taken over**: the page node and every object it reaches through its
+  references - title, outlines, paragraphs, text styles, who wrote what,
+  tables, pictures, embedded files, ink. Each is declared with its JCID
+  and its property set, byte for byte: a property set names what it
+  references by place only, so the same bytes serve under other
+  identities. Nothing in them is interpreted, so what this server does
+  not know of a page - a property OneNote added later - goes with it;
+- **new**: the identities. Every object gets the request's GUID and a
+  number, and the references are written anew with them. This server's
+  reader keys a section's objects by identity alone, so a copy with its
+  page's identities, in its page's own section, would not be shown - and
+  a library holds section files that are copies of each other;
+- **new**: the page manifest and the page's metadata, as a new page has
+  them, with the title the page list shows for the page, at the level of
+  a page (a subpage's copy is a page), and with a GUID for the notebook
+  of its own - or, for a page that is moved, the one it had;
+- **new names for its files**: a file data object - a picture's file, an
+  embedded file's - gets a `FileDataObject_GUID` of its own, and its
+  bytes go as an Object Data BLOB named by that GUID, where OneNote for
+  Windows looks for them. All of a page's files are named from one random
+  GUID, its first field counted up: a page of hundreds of pictures needs
+  no more random bytes than a page of one;
+- **left behind**: the page's versions, which are its own history - the
+  box says so for a page that has any, as a page that is moved leaves
+  them in its section, where nothing lists them any more; what the
+  page's earlier revisions declared and the page no longer reaches; and
+  the page's place among its section's subpages.
+
+The section a page is taken from can be large and the page small, so the
+package reader lets its caller pass over object spaces (`onepkg.h`,
+`one_pkg_sink.space` answers `ONE_CTX_SKIP`): of a section of 96 pages
+and 23 MB one page's space is read, in a tenth of a second where reading
+all of it took six. The objects of that space are found by their
+identity through an index, as the model finds them: a page from
+SharePoint can hold more than ten thousand.
+
+How it is asked for. `POST /oo/s/<session>/onecopy` with `s`, the section
+the page is in, `p`, the page's identity as the view writes it, `t`, the
+section it goes to, and `m`, 1 for a move (`app.c`, `h_onenote_copy`).
+Nothing of the page comes from the browser: its content and its title
+are what the host holds. The host is asked whether this user may change
+`t` through cobalt (and, for a move, `s` - before anything is copied);
+the page's section is read once, through cobalt where the host offers it
+and by GetFile else, and handed to the worker beside the profile; then,
+as for a new page, each try reads `t`, has the worker make the request
+on it (`lokworker.c`, `run_onecopy`) and sends it, and a coherency
+failure is another try. The answer is `{"ok":true}` or
+`{"ok":false,"why":...}`: `conflict` (the page was taken away meanwhile,
+or `t` kept changing), `unsupported` (no cobalt for the section),
+`denied`, `failed`. The log says `OneNote: page copied: <section> ->
+<section> (<n> bytes by a Put Changes through cobalt)`, or `OneNote: page
+not copied:` and why.
+
+A **move** is that request and, once it is answered, the request that
+takes the page out of its section - the one **Delete…** sends (`unpage`).
+They are two changes of two files, and no host makes them one. So:
+
+- **Move** is in the box only for a page that has **Delete…** in its
+  menu (above). A page with subpages that is moved leaves them where
+  they are, as subpages of the page before it - the box says so; one
+  that cannot be deleted can be copied, not moved;
+- should the second request fail after the first was made, the page is
+  in both sections. The editing page says so, and which section the copy
+  is in; nothing is undone behind the user's back;
+- what was changed on the page and is not saved yet is sent first, as
+  before a page is deleted: the server copies what the host holds. If any
+  of it cannot be saved, nothing is moved or copied, and that is said;
+- a page that is changed here while it is being copied - anything sent,
+  underway or waiting since the copy was asked for - is not taken out of
+  its section: the copy may not have the change. That is said too, and
+  the page is in both sections.
+
+What is not copied, and is refused with a line in the log: a page whose
+request would be larger than `MaxFileSizeMB` (its pictures and files go
+with it), a page of more than 262144 objects, and a page one of whose
+objects references another object space - no page of the sections seen
+does. A section in the revision store form (a file OneNote for Windows
+wrote, not one from SharePoint) names its pages by no identity, so its
+pages have no **Move/Copy…**.
+
+`make check-one-change` copies pages of the sample at the writer's level
+- into a section just made and into the page's own, a page with a
+picture and its web version, a page with ink, a page with versions, a
+page named by a GUID with that GUID and with a new one -, applies each
+request as a host does and reads the section back (`one_copy_check.py`:
+one cell more, the copy reading exactly as its page, every other page as
+it was, no identity of either section used again, a BLOB of its own for
+each file), has the worker do the same as the service asks for it
+(`one_copy_worker_check.py`), and copies pages out of and into sections
+with bytes changed at random (`one_copy_mutate_test`, with the
+sanitizers on). The end-to-end test asks the server - a
+page to another section whose pages have the same identities, within its
+section, from a section the host gives by GetFile only, a move, a
+section that changed meanwhile, and what is refused - and uses the box
+in Chromium - where a page that is changed while it is being moved must
+stay in its section. Locally, every page of the real section files at
+hand was copied into the sample, with the address and
+undefined-behaviour sanitizers on, the request applied as a host applies
+it and the copy read back: of the 865 pages the 112 files list, 863 are
+named by an identity, and each of them reads exactly as its page does -
+the one with the most files has 126, the largest request is 18.8 MB (the
+files are not part of the repository). Not verified here: that
+SharePoint and OneNote for Windows take a section a page was copied
+into, and how they treat a page that a failed move left in two sections
+under one GUID - try it on a copy of a notebook.
+
+#### Subpages
+
+OneNote indents a page under the page before it, two levels deep at
+most, and Microsoft's Office Online Server has **Increase Indent** and
+**Decrease Indent** in the page list's menu for it. From 1.0.1720 this
+menu has them too. Increase Indent makes a page a subpage of the page
+before it, and a subpage a subpage of the subpage before it; Decrease
+Indent takes a page back a level. Only that page's level changes: the
+pages after it keep theirs, and the page stays where it is in the list.
+An entry is in the menu only where the list afterwards is one a reader
+expects - no page more than one level below the page before it:
+
+- Increase Indent: not for the section's first page; for a subpage only
+  below another subpage, and not at the third level;
+- Decrease Indent: for a subpage of the third level always; for one of
+  the second - which becomes a page of its own, with the subpages after
+  it as its subpages - unless the page after it is at the third level.
+
+What a subpage is in the file, as the sections SharePoint keeps have it
+(110 seen, 458 page series their section nodes list, 851 pages in them):
+
+- a page series is a page with its subpages ([MS-ONE] 2.2.48). Every
+  series a section lists begins with a page of level 1, and the pages
+  after it in the series have the levels 2 and 3;
+- a page's level is the `PageLevel` of its metadata - which is kept in
+  the page's own object space and again, as a copy, in the section's
+  root space, where the page's series lists it
+  (`MetaDataObjectsAboveGraphSpace`). The copy of a page is found by the
+  page's `NotebookManagementEntityGuid`, not by its place: 71 of the 851
+  pages have more than one copy in their series - OneNote lists a new
+  one and leaves the earlier one listed, before it or after it -, and 9
+  series list a copy of a page they name no more. Every copy a series
+  lists of one of its pages says that page's level.
+
+So the level is written wherever the section keeps it, in **one** Put
+Changes - the page's own metadata in a new revision of the page's space,
+and in a new revision of the section's root space every copy of it that
+the page's series lists; a host applies all of it or nothing
+(`onepkg.c`, `one_pkg_page_level`; a change of its own, `level <page>
+in` or `out`: `lokworker.c`, `run_onechange`). Whichever of the copies a
+reader takes, it reads the page's level. A copy is the page's by that
+GUID, so the writer makes sure of it first: where another page of the
+series has the same GUID - which no section seen has - nothing is
+changed. And where a page crosses between the levels 1 and 2, its series
+change with it:
+
+| change | what is written |
+|--------|-----------------|
+| 2 to 3, 3 to 2 | the page's own metadata and the copies of it, each as it was with the new level - nothing else |
+| 1 to 2 | the page headed a series: the series before it is declared anew with the pages and the copies of both, in their order; the section node lists the page's old series no more |
+| 2 to 1 | the page's series is declared anew with the pages before the page; a new series - a new identity, a new `NotebookManagementEntityGuid` - holds the page and the pages after it, and the section node lists it right after the old one. Every copy of a page that goes, goes with it; a copy of no such page stays where it is |
+
+A series is declared again under its own identity with what a series
+has - the object spaces it names, its GUID, the time it was made, the
+copies -, which is the whole of it in all 458 series seen but for a
+`LastModifiedTime` some have, which becomes the time of the change. (The
+time it was made stays: 55 of the 64 series of several pages are older
+than a copy of one of their pages, so listing a page more does not make
+a series anew. A new series is made at the time of the change.) A series the
+section lists no more stays in the file, as a deleted page's does. The
+log says `OneNote: page changed: <section>: a page made a level deeper
+(a subpage of the page before it)` or `... a subpage made a level less
+deep`.
+
+The view marks the pages whose level may change (`onehtml.c`: `data-i`,
+`data-d` on the page's link; `onemodel.c`, `one_doc_page_may_level`),
+and the writer decides anew from the section as the host has it then -
+someone may have changed it meanwhile: what does not fit is refused, and
+the log says why. Not offered, not even greyed:
+
+- in a section whose page series do not have a GUID and the copies -
+  none of the sections from SharePoint, but a file other software wrote
+  may be one (the test's plain sample is);
+- a change between the levels 1 and 2 in a section whose section node
+  itself references an object space (2 of the 110 sections seen): this
+  writer does not write such a node anew - as for **Delete…**, above;
+- anything in the reading view, which runs no script, and in a section
+  in the revision store form.
+
+Of the 865 pages the 112 section files seen list, 604 have Increase
+Indent in their menu and 372 Decrease Indent.
+
+What this does **not** do: it does not move the subpages of a page along
+with it - each page is indented by itself -, and it does not collapse or
+expand subpages in the list.
+
+`make check-one-change` makes pages subpages and pages again at the
+writer's level - in a section of five pages this server's own writer
+made, ten changes one after the other, and in the sample as a section
+SharePoint keeps (`one_pack.py --sample --kept`: a series with a GUID
+and copies, two copies of one page's metadata, a copy of a page the
+series names no more), six -, applies each request as a host does and
+reads the section back (`one_level_check.py`: two cells changed, the
+root space's and the page's; the metadata objects, the section node and
+the series the only objects written; the pages in their order and each
+as it was; the levels asked for and no other page's changed; every
+series beginning at level 1; every copy of a page in the page's own
+series, saying its level; no copy lost; and the worker's page list with
+the new levels and marks). It asks for what the writer refuses - the
+section's first page, a page two levels below the one before it, a
+section without the copies, two pages of a series under one GUID -, and
+changes levels in sections with bytes changed at random
+(`one_level_mutate_test`, with the sanitizers on). The end-to-end test
+asks the server - a page a subpage, the next one a subpage and then a
+subpage's subpage, each back, what is refused - and uses the two menu
+entries in Chromium. Locally, the pages of the real section files at
+hand were asked both ways with the address and undefined-behaviour
+sanitizers on - 362 pages of 110 sections, four pages of each of the
+largest: 268 requests were made, 24 of them for a page with several
+copies of its metadata, each applied as a host applies it and the
+section read back - the levels as asked, the pages in their order and
+each as it was, every copy saying its page's level, none lost; the other
+456 asks were refused with their reason, and for each of the 724 the
+view's mark says what the writer did (the files are not part of the
+repository). Not verified here: that
+SharePoint and OneNote for Windows show the page at its new level, and
+take the section afterwards - try it on a copy of a notebook.
+
 #### Editing pages: the ribbon, outlines, pictures
 
 In the edit action, where a section is read through cobalt, a ribbon
@@ -4940,7 +5411,15 @@ as OneNote for Windows does (**Ink (the Draw tab)** below); **View** hides
 the authors' marks; **Print** prints the page; **File** has **Save** and
 **Print**. What this server cannot do has no button, not a grey one (from
 1.0.1590) - the Immersive Reader and "Tell me what you want to do" are
-services of Microsoft's, which a server of one's own has not. Tab and
+services of Microsoft's, which a server of one's own has not. The
+buttons' drawings are the page's own (`web/onenote.js`, `ICONS`: no
+picture file, no font of symbols) and, from 1.0.1740, drawn as today's
+Office draws its icons: outlines 1.5 px wide with round ends and rounded
+corners in a 20 px box, a second colour - the ribbon's purple - for the
+part that says what the button does, a light tint of it for a drawing's
+body, and a small chevron in place of a filled triangle where a button
+opens a menu. A button that cannot be used now (Delete, Arrange and
+Rotate on the Draw tab while nothing is chosen) is drawn in one grey. Tab and
 Shift+Tab move a paragraph a level in and out, as in OneNote.
 
 **The clipboard.** Ctrl+V, Ctrl+C and Ctrl+X always work: the page takes a
@@ -5153,6 +5632,42 @@ paragraph's: `align <1|2>`. Before 1.0.1610 a centred paragraph whose text
 was changed in the editing page became a left one in OneNote too, as the
 page did not know of its alignment. Of the texts of the sections seen 301
 are centred and 243 at the right.
+
+**The room around a paragraph, and an outline's width.** From 1.0.1670 the
+view shows the room OneNote keeps around a paragraph's lines. The file has
+three lengths on the text object, floats in half-inches:
+`ParagraphSpaceBefore`, `ParagraphSpaceAfter` and
+`ParagraphLineSpacingExact`. They are shown as the paragraph's margins and
+the height of its lines; before, every paragraph stood directly under the
+one before it, and a page pasted from the web - whose paragraphs have a
+line of room each - was one block of text. Between two paragraphs that
+follow each other is the larger of the two lengths, not their sum: that is
+how Microsoft's Office Online Server shows such a page, which the view was
+compared with. The line's height is the least a line has (the dialog of
+OneNote for Windows calls it "Line spacing at least"): letters that need
+more take it, which is why every run of such a paragraph stands in a
+`<span>`.
+
+The editing page has no command that sets the three, and keeps them: the
+view says them bit for bit (`data-sp`, each the 32 bits of its float as a
+decimal number, `-` for one the file does not give), and a change gives
+them back in a line of its own after the paragraph's, `space <before>
+<after> <line>`. So a paragraph whose text was changed in the browser
+keeps in the section the room it had - before 1.0.1670 the change wrote
+the paragraph without it, as the page did not know of it - and the
+paragraph Enter makes takes the room of the one it was made in. What is no length (a negative number, more than
+100 half-inches) is not shown, and refused in a change. Of the 99,331
+texts in the 106 sections seen 3,468 have such room, none more than one
+half-inch.
+
+An outline is as wide as the file says (`LayoutMaxWidth`) and wider where
+a picture or a table in it is. Microsoft's Office Online Server shows it
+so: on the page this was found on, the file gives the outline 421 pixels,
+its widest picture has 650, and the text runs to the picture's edge. Until
+1.0.1660 the view broke the text at the file's width and let the pictures
+stand out of the outline, with the mark of who wrote it - at the outline's
+right edge - across them. How OneNote for Windows lays such a page out was
+not compared.
 
 **Note tags.** From 1.0.1620 the view shows OneNote's note tags - the
 check boxes, stars and other marks beside a paragraph, a picture, a table
@@ -5707,6 +6222,8 @@ make -C test check-one ONE_SAMPLE=/path/to/section.one
 | `one_rev_test` | the rules the writer has to keep hold in the file as OneNote wrote it: every list has the node count its last log entry says (chunk terminators not counted), fragments carry their list's id and consecutive sequence numbers, every `ObjectInfoDependencyOverrides` carries the CRC of its group's reference counts, a revision's dependency is an earlier manifest of the same list |
 | `one_edit_test` | on the sample section (page title "Death Valley"): a longer title and a move are saved; the result passes the same rules, reopens with the edits and an otherwise identical page tree, changed no byte an earlier transaction wrote, and contains no kind of node header the source file does not; then a second revision on top of the first, and 100 more saves, through new fragments of the revision manifest lists and of the transaction log; last a title of 200 000 bytes of UTF-8 (past what a 32-bit descriptor holds - a run's text and the edit API are 64-bit): with a line feed at byte 150 001 it is refused, without it saved and read back byte for byte |
 | `one_mutate_test` | a copy with bytes changed in its structures is opened, edited and saved, a thousand times: no crash, no sanitizer report |
+| `one_copy_mutate_test` | a page is copied (`one_pkg_copy_page`) with bytes changed in the section it is in or in the cobalt answer of the section it goes to, in turn, 3000 times for each of three pairs: refused or copied, no crash, no sanitizer report |
+| `one_level_mutate_test` | a page is made a level deeper or less deep (`one_pkg_page_level`) or taken out of the series it shares (`one_pkg_page_out`), in turn, with bytes changed in the section's cobalt answer, 3000 times for each of three sections - one with a subpage at the third level, one whose series lists two copies of a page's metadata -: refused or made, no crash, no sanitizer report |
 | server packaging | the sample re-written by `one_pack.py --shuffle --extras --split` (data elements in random order, a hash, object metadata and a fragment to pass over, every object space a revision chain) renders to the same HTML as the sample itself, and so does it with its pictures in the other forms (`--fragment --wrap --blobref-null --no-guid`) - in `one_html` and in the view the worker makes (`lokworker`, `src/one/onehtml.c`: the canvas and the ink with its pens, which a desktop section declares read-only); `one_mutate_test` then damages and cuts the packaged copy a thousand times, editing and saving it too; and `one_pkg_edit_test` saves the packaged sample with a new title (`--copies 3`: the run and the two cached titles) and `one_pkg_check.py` checks its shape (below) |
 
 What this establishes is that the writer keeps every rule of the format

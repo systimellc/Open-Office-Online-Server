@@ -715,7 +715,7 @@ one_toc *one_toc_open(unsigned int zone, const struct dsc64$descriptor *file, co
             }
         }
         if (found) {
-            static const one_pkg_sink sink = { pkg_space_cb, pkg_object_cb };
+            static const one_pkg_sink sink = { pkg_space_cb, pkg_object_cb, NULL };
             const struct dsc$descriptor *pwhy = (const struct dsc$descriptor *) 0;
             dsc64_part(&pkg, file, at, file->dsc64$q_length - at);
             onestore_view(&s, &pkg);

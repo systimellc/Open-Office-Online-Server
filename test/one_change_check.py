@@ -146,8 +146,9 @@ def view(lokworker, path):
 
 
 def boxes(page):
-    """the page's boxes: each <div class="el" ...> with what it holds"""
-    return re.findall(r'<div class="el"[^>]*>\n.*?</div>\n', page, re.S)
+    """the page's boxes: each <div class="el" ...> - "el w" for an outline
+    with a width - with what it holds"""
+    return re.findall(r'<div class="el(?: w)?"[^>]*>\n.*?</div>\n', page, re.S)
 
 
 def paras(box):
@@ -305,7 +306,7 @@ def main(argv):
         if len(new_box) != 1:
             return 1
         nb = new_box[0]
-        check(re.match(r'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 96px;width:672px">',
+        check(re.match(r'<div class="el w" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 96px;min-width:672px">',
                        nb) is not None,
               "the new outline at 96, 960 px, 672 wide, marked as one the editor may rewrite (data-o)")
         ps = paras(nb)
@@ -351,8 +352,8 @@ def main(argv):
               "the initials once, at the top of the one group (%r)" % m[:2])
     elif op == "rewrite":
         check(len(b1) == len(b0) and b1[:-1] == b0[:-1], "the page's other boxes are as they were")
-        o0 = re.match(r'<div class="el"( data-o="[^"]*")? style="([^"]*)"', b0[-1])
-        o1 = re.match(r'<div class="el"( data-o="[^"]*")? style="([^"]*)"', b1[-1])
+        o0 = re.match(r'<div class="el(?: w)?"( data-o="[^"]*")? style="([^"]*)"', b0[-1])
+        o1 = re.match(r'<div class="el(?: w)?"( data-o="[^"]*")? style="([^"]*)"', b1[-1])
         check(o0 and o1 and o0.group(1) and o0.group(1) == o1.group(1) and o0.group(2) == o1.group(2),
               "the outline keeps its identity and its place")
         p0, p1 = paras(b0[-1]), paras(b1[-1])
@@ -418,7 +419,7 @@ def main(argv):
     elif op == "picture":
         check(b1[:-1] == b0, "the page's other boxes are as they were")
         pic = b1[-1] if len(b1) == len(b0) + 1 else ""
-        m = re.match(r'<div class="el" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 144px;width:192px">\n'
+        m = re.match(r'<div class="el w" data-o="[0-9a-f]{32}\.[0-9]+" style="margin:960px 0 0 144px;min-width:192px">\n'
                      r'<p class="pic" data-c="([0-9a-f]{32}\.[0-9]+)" data-l="1" style="margin-left:0px;"([^>]*)>'
                      r'<img alt="" src="data:image/png;base64,([A-Za-z0-9+/=]+)" style="width:192px;height:96px"></p>'
                      r'\n</div>\n$', pic)
@@ -577,6 +578,30 @@ def main(argv):
         check(len(props) == 3 and got == [(1, 2, 2), (2, 3, 3)] and
               sum(not {0x0C003477, 0x14001C3E, 0x14001C84} & set(x) for x in props) == 1,
               "the texts' ParagraphAlignment, LayoutAlignmentInParent and LayoutAlignmentSelf (%r)" % got)
+    elif op == "space":
+        # the room around a paragraph's lines: shown by its margins and its
+        # line's height, and said in data-sp as the bits of the section's
+        # floats, so that the page can send it back as it was
+        ol1 = [b for b in b1 if b not in b0]
+        ps = paras(ol1[0]) if len(ol1) == 1 else []
+        sp = [(re.findall(r' data-sp="([^"]*)"', a), re.findall(r'(margin-top|margin-bottom|line-height):([0-9]+)px', a), t)
+              for a, t in ps]
+        check(sp == [([], [], "Close"),
+                     (["1054168405 1054168405 1054168406"],
+                      [("margin-top", "20"), ("margin-bottom", "20"), ("line-height", "20")], "<span>Roomy</span>"),
+                     (["- 1045779797 -"], [("margin-bottom", "10")], "Room after")],
+              "three paragraphs: none, all three lengths - its text in a span, for which the line's height is the "
+              "least - and the space after alone, in pixels and bit for bit (%r)"
+              % (sp,))
+        check(ol1[0].startswith('<div class="el w" data-o="') and ';min-width:672px">' in ol1[0].split("\n")[0],
+              "the outline's width is the least it has: a picture in it may widen it")
+        # in the request: each float on its text, the very bits, and no
+        # property for a length not given
+        props = [P.object_props(o) or {} for o in P.request_objects(req).values() if o.get("jcid") == 0x0006000E]
+        got = sorted(((x.get(0x1400342E), x.get(0x1400342F), x.get(0x14003430)) for x in props),
+                     key=lambda v: [w or 0 for w in v])
+        check(got == [(None, None, None), (None, 0x3E555555, None), (0x3ED55555, 0x3ED55555, 0x3ED55556)],
+              "the texts' ParagraphSpaceBefore, ParagraphSpaceAfter and ParagraphLineSpacingExact (%r)" % (got,))
     elif op == "link":
         # the links as OneNote shows them (onehtml.c, link_open): the field
         # code kept in data-f and hidden, the address the tooltip, the
@@ -597,7 +622,7 @@ def main(argv):
               "the address typed as text one link, its bold word in it (data-u: no field code)")
         check("\ufddf" not in box and "HYPERLINK" not in re.sub(r'data-f="[^"]*"', "", box),
               "no field code in the text shown")
-        check(re.match(r'<div class="el" data-o="', box) is not None, "the outline is still one the page edits")
+        check(re.match(r'<div class="el w" data-o="', box) is not None, "the outline is still one the page edits")
         objs = P.request_objects(req)
         flags = []
         for o in objs.values():
@@ -647,8 +672,8 @@ def main(argv):
               "one box moved: the %s, now at %s" % ("picture's outline" if op == "move" else "outline", want[7:]))
     elif op == "table":
         tb = b1[-1] if len(b1) == len(b0) + 1 else ""
-        check(b1[:-1] == b0 and tb.startswith('<div class="el" data-o="') and
-              'style="margin:1440px 0 0 96px;width:672px">' in tb,
+        check(b1[:-1] == b0 and tb.startswith('<div class="el w" data-o="') and
+              'style="margin:1440px 0 0 96px;min-width:672px">' in tb,
               "the page's other boxes as they were; the new outline at 96, 1440 px, 672 px wide, one the editor may "
               "rewrite")
         tab = re.search(r'<table class="tb" data-t="[0-9a-f]{32}\.[0-9]+" data-l="1"([^>]*)><colgroup>(.*?)</colgroup>\n'

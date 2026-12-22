@@ -228,6 +228,16 @@ struct one_node {
      *     is shown in its style rather than formatted wrongly.
      *   ONE_RICH_TEXT, ONE_IMAGE: where it stands in its outline - align,
      *     ONE_ALIGN_* (left where the file says nothing).
+     *   ONE_RICH_TEXT: the room around its lines ([MS-ONE]
+     *     ParagraphSpaceBefore, ParagraphSpaceAfter and
+     *     ParagraphLineSpacingExact, each a float of half-inches) -
+     *     para_space_before, para_space_after and para_space_line, the
+     *     32 bits of each as the file has them, so that they go back into
+     *     a section bit for bit; para_space_has says which the file gives
+     *     (1 << ONE_SPACE_BEFORE, ...). A value
+     *     is as its bits are: it may be no length at all (a NaN, a
+     *     negative one), and who shows or writes it checks
+     *     (ONE_SPACE_MAX_BITS).
      *   ONE_OUTLINE_ELEMENT: how many levels it stands below its parent -
      *     step, 1 nearly always ([MS-ONE] OutlineElementChildLevel) -; its
      *     list item - list ONE_LIST_BULLET (with the
@@ -242,6 +252,8 @@ struct one_node {
     struct dsc$descriptor_a run_fmts;   /* one_fmt elements, nruns of them,
                                          * zone memory                      */
     uint32_t align;
+    uint32_t para_space_has;
+    uint32_t para_space_before, para_space_after, para_space_line;
     uint32_t step;
     uint32_t list;
     uint32_t list_char;
@@ -363,6 +375,83 @@ one_node *one_doc_page(const one_doc *, size_t i);
  * or 0 - with nothing set - where the page is not there or the section was
  * not read from the server packaging or a cobalt answer. */
 int one_doc_page_ids(const one_doc *doc, size_t i, one_xguid *space, one_xguid *node);
+
+/* Where page i is listed: the section node, the object space it lives in
+ * and the page series - a child of the section node - that names the page.
+ * Returns how many pages that series names: 1 where the page is alone in
+ * it, and taking the series away (one_pkg_remove on the section node) takes
+ * this page out of the section and no other; more where the page shares its
+ * series with subpages, or is one. 0 - with nothing set - where the page is
+ * not there, the section was not read from the server packaging or a cobalt
+ * answer, or the file has no section node that lists its pages. */
+uint32_t one_doc_page_series(const one_doc *doc, size_t i, one_xguid *space, one_xguid *section, one_xguid *series);
+
+/* Whether the section node's list of page series can be written anew (from
+ * 1.0.1720): not where the node itself references an object space, which
+ * the writer does not write (onepkg.c, w_set_children) - 2 of the 110
+ * sections seen. What takes a series off that list or puts one on it is
+ * refused there: a page taken out of the section, a page made a subpage or
+ * a page of its own again. 0 also for a section that was not read from the
+ * server packaging or a cobalt answer, and one without a section node. */
+int one_doc_section_lists(const one_doc *doc);
+
+/* Whether page i may be taken out of the section - Delete of the page
+ * list's menu - as the writer does it (from 1.0.1730; before, only a page
+ * that is alone in its page series): in a section of more than one page
+ * whose section node can be written anew (one_doc_section_lists), a page
+ * alone in its series; a subpage, unless the page after it would be left
+ * two levels below the page before it; a page with subpages that is not
+ * the section's first - its subpages keep their levels and become those of
+ * the page before it (onepkg.h, one_pkg_page_out). 0 where the page is not
+ * there or no page series is known for it. */
+int one_doc_page_may_leave(const one_doc *doc, size_t i);
+
+/* Whether page i may be made a level deeper (deeper not 0: Increase Indent
+ * of the page list's menu) or a level less deep (Decrease Indent), from
+ * 1.0.1720 - by the rule the writer follows (onepkg.h, one_pkg_page_level):
+ * a page that is not the section's first becomes a subpage; a subpage of
+ * level 2 goes to level 3 below another subpage, and becomes a page of its
+ * own unless the page after it is its subpage of level 3; one of level 3
+ * goes back to 2. 0 where the page is not there or no page series is known
+ * for it (as one_doc_page_series), and where the series the change would
+ * write anew does not have a NotebookManagementEntityGuid and a copy of the
+ * metadata of each of its pages - every series of a section SharePoint
+ * keeps has them -, or where the change is between the levels 1 and 2 and
+ * the section node itself references an object space (2 of the 110
+ * sections seen): the writer does not write such a node anew. */
+int one_doc_page_may_level(const one_doc *doc, size_t i, int deeper);
+
+/* A page's versions, as its history lists them ([MS-ONE] 2.1.8; from
+ * 1.0.1690) - of a section read from the server packaging or a cobalt
+ * answer: SharePoint keeps a page's earlier states in contexts of the
+ * page's object space, and Office Online Server lists them under the page.
+ * How many page i has, and version k of it - 0 the newest: when it was made
+ * (a FILETIME, 100 ns since 1601 UTC), who made it (the name, UTF-8, a view
+ * that lives as long as the document; empty where the history does not
+ * say) and where its page is: the page's object space and the version's
+ * context. 1, or 0 with nothing set where there is no such version. */
+size_t one_doc_version_count(const one_doc *doc, size_t i);
+int    one_doc_version(const one_doc *doc, size_t i, size_t k, uint64_t *when, struct dsc64$descriptor *who,
+                       one_xguid *space, one_xguid *ctx);
+
+/* What lists version k of page i (from 1.0.1710), for the writer that takes
+ * the version off the list (onepkg.h, one_pkg_remove_version): the page's
+ * object space, the context the page's history is in, the history's root -
+ * which has the same identity in every page's history - and, a child of
+ * that root, the version's proxy. 1, or 0 with nothing set where there is
+ * no such version. */
+int    one_doc_version_ids(const one_doc *doc, size_t i, size_t k, one_xguid *space, one_xguid *hctx, one_xguid *root,
+                           one_xguid *proxy);
+
+/* One version of a page as a document of its own: the cell of the context
+ * ctx in the object space space, as one_doc_version names them, with the
+ * version's page as its one page (no page where the file has no such
+ * cell). A version's page has the identities of the page it is a version
+ * of, which is why it is not a page of the section's document. Borrowing
+ * and failure as one_doc_open; a section in the revision store form is
+ * refused. */
+one_doc *one_doc_open_version(unsigned int zone, const struct dsc64$descriptor *file, const one_xguid *space,
+                              const one_xguid *ctx, const struct dsc$descriptor **why);
 
 /* The definitions of note tags the section holds, of every page - a page's
  * are those of its object space (one_note_tag.space: its node's src_space) -:

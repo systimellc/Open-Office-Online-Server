@@ -7960,6 +7960,14 @@ static void onenote_document(rq *r, session *s, long want)
         ".plist a{display:block;height:40px;line-height:40px;margin-inline-start:8px;padding:0;"
         "padding-inline-start:12px;color:#262626;text-decoration:none;white-space:nowrap;overflow:hidden}"
         ".plist a.l2{padding-inline-start:32px}.plist a.l3{padding-inline-start:52px}"
+        /* the versions of a page (onehtml.c, one_html_pages): entries after
+         * their page's, hidden until the editing page lists them - said
+         * here, as the rule above would show what the attribute hides -,
+         * then a step in, lower than a page's; the one shown is marked by
+         * the script (web/onenote.js, "the versions of a page") */
+        ".plist a[hidden]{display:none}"
+        ".plist a.pv{height:30px;line-height:30px;padding-inline-start:28px;font-size:12px}"
+        ".plist a.pv.on{background:#fff}"
         /* the band (where the view edits): entries of OneNote Online's,
          * measured from it - "+" icons of 10 x 10 px with strokes of 2, the
          * labels 26 px (27 over the page list) after the icon's place, the
@@ -8018,6 +8026,24 @@ static void onenote_document(rq *r, session *s, long want)
          * edits it: its content begins a pixel in */
         ".el{border:1px solid transparent}"
         ".el p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}"
+        /* An outline is as wide as the file says and wider where a picture
+         * or a table in it is, as Microsoft's Office Online Server shows
+         * one (onehtml.c, box_html: the least width, and the class w). Its
+         * text must not widen it - a paragraph is as long as its words - so
+         * a paragraph counts as empty while the outline's width is worked
+         * out (contain), and is then as wide as the rest made the outline:
+         * the text runs to the picture's edge, as it does there. */
+        ".el.w>p:not(.pic),.el.w>div{contain:inline-size}"
+        /* The room around a paragraph's lines (onehtml.c, gap_css) is in
+         * its style: its margins - of two paragraphs that follow each
+         * other the browser shows the larger one between them, which is
+         * what Microsoft's Office Online Server shows - and the height of
+         * a line. That height is the least a line has, as its name in
+         * OneNote for Windows says, "Line spacing at least":
+         * the paragraph's own line-height is what an empty line gets, and
+         * its text - every run of it in a span, or in a link (onehtml.c,
+         * runs_append) - takes what its letters need where that is more. */
+        ".el p[data-sp] span,.el p[data-sp] a{line-height:normal}"
         /* a list item: its marker - the bullet, or its number and a full
          * stop, which the paragraph carries (onehtml.c, para_open) - in
          * front of it, 24 px for itself, so that the text of the items
@@ -8153,13 +8179,22 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".rstack{display:flex;flex-direction:column}"
                                       ".rname{text-align:center;font-size:12px;color:#605e5c;white-space:nowrap}"
                                       ".rbtn{position:relative;display:inline-flex;align-items:center;gap:4px;"
-                                      "height:26px;min-width:26px;padding:0 4px;border:0;border-radius:2px;"
+                                      "height:26px;min-width:26px;padding:0 4px;border:0;border-radius:4px;"
                                       "background:none;font:inherit;color:#262626;cursor:pointer}"
                                       ".rbtn:hover:not(:disabled){background:#e1dfdd}"
                                       ".rbtn.on{background:#c8c6c4}"
                                       ".rbtn:disabled{color:#a6a6a6;cursor:default}"
                                       ".rbtn.big{flex-direction:column;justify-content:center;height:62px;padding:2px 6px}"
                                       ".rbtn.big svg{width:32px;height:32px}"
+                                      /* the drawings (web/onenote.js, icon): what has a colour of
+                                       * its own - the accent, a tint of it - is drawn in the
+                                       * button's where the button cannot be used; the chevron of
+                                       * a button that opens a menu is small, in a large button too */
+                                      ".ric{flex:none}"
+                                      ".rbtn:disabled .ric path[stroke^=\"#\"]{stroke:currentColor}"
+                                      ".rbtn:disabled .ric path[fill^=\"#\"]{fill:currentColor}"
+                                      ".rbtn .rchev,.rbtn.big .rchev{width:10px;height:10px}"
+                                      ".rbtn span .rchev{margin-inline-start:3px}"
                                       ".rb{font-weight:bold}.ri{font-style:italic}.ru{text-decoration:underline}"
                                       ".rs{text-decoration:line-through}"
                                       ".rfont{width:120px;height:24px}.rsize{width:50px;height:24px}"
@@ -8170,6 +8205,50 @@ static void onenote_document(rq *r, session *s, long want)
                                       "padding:4px;background:#fff;border:1px solid #c8c6c4;"
                                       "box-shadow:0 2px 6px rgba(0,0,0,.2)}"
                                       ".rcol .rmenu{width:132px}"
+                                      /* the page list's menu (web/onenote.js,
+                                       * pageMenuOpen) and the question its
+                                       * Delete asks (pageAsk): where the
+                                       * pointer was, in the window - not in
+                                       * the list, which scrolls and would cut
+                                       * it off. The entry that has the focus
+                                       * is drawn as the one under the pointer,
+                                       * with a line around it for who works
+                                       * with the keyboard. */
+                                      ".pmenu{position:fixed;z-index:9;min-width:160px;padding:4px 0;background:#fff;"
+                                      "border:1px solid #c8c6c4;box-shadow:0 2px 6px rgba(0,0,0,.2);font-size:13.33px}"
+                                      ".pmenu button{display:block;width:100%;padding:7px 16px;border:0;background:none;"
+                                      "font:inherit;text-align:start;cursor:pointer}"
+                                      ".pmenu button:hover,.pmenu button:focus{background:#f3f2f1}"
+                                      ".pmenu button:focus{outline:1px solid #7719aa;outline-offset:-1px}"
+                                      ".pmdlg{width:300px;padding:12px 14px}"
+                                      ".pmttl{font-weight:bold;margin-bottom:6px;overflow:hidden;text-overflow:ellipsis;"
+                                      "white-space:nowrap}"
+                                      ".pmask{margin-bottom:12px;line-height:1.4}"
+                                      ".pmrow{display:flex;justify-content:flex-end;gap:8px}"
+                                      ".pmrow button{width:auto;padding:5px 14px;border:1px solid #c8c6c4}"
+                                      /* the box of Move/Copy: the notebook's sections, one of them chosen */
+                                      ".pmmove{width:340px}"
+                                      ".pmlist{position:relative;max-height:240px;overflow-y:auto;margin-bottom:12px;"
+                                      "border:1px solid #c8c6c4}"
+                                      ".pmlist:focus{outline:1px solid #7719aa;outline-offset:-1px}"
+                                      ".pmlist div{padding:5px 10px;white-space:nowrap;overflow:hidden;"
+                                      "text-overflow:ellipsis}"
+                                      ".pmlist .pmgrp{color:#605e5c;font-weight:bold}"
+                                      ".pmnote{color:#605e5c}"
+                                      ".pmlist [role=option]{cursor:pointer}"
+                                      ".pmlist [role=option]:hover{background:#f3f2f1}"
+                                      ".pmlist [aria-selected=true],.pmlist [aria-selected=true]:hover{"
+                                      "background:#e8d5f0}"
+                                      /* the bar over a version of a page
+                                       * (web/onenote.js, versionBar): it
+                                       * stays at the top while the version
+                                       * is scrolled, in the yellow Office
+                                       * Online Server gives it */
+                                      ".vbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:12px;"
+                                      "padding:6px 12px;background:#fff4ce;border-bottom:1px solid #e5d9a5;"
+                                      "font:13.33px 'Segoe UI',sans-serif}"
+                                      ".vbar button{padding:3px 10px;border:1px solid #c8c6c4;background:#fff;"
+                                      "font:inherit;cursor:pointer}"
                                       ".rsw{width:18px;height:18px;margin:2px;padding:0;border:1px solid #c8c6c4;"
                                       "cursor:pointer}"
                                       ".rgal{position:relative;display:flex;align-items:flex-start}"
@@ -8303,7 +8382,7 @@ static void onenote_document(rq *r, session *s, long want)
                                       ".linkdlg .inkbtns button{font:inherit;padding:2px 12px;border:1px solid #8a8886;"
                                       "background:#fff;cursor:pointer}"
                                       ".linkdlg .inkbtns button:hover{background:#f3f2f1}"
-                                      "@media print{.rib,.stat,.tabs,.plist,.bt,.bp,.findhl,.lost{display:none}"
+                                      "@media print{.rib,.stat,.tabs,.plist,.bt,.bp,.findhl,.lost,.pmenu{display:none}"
                                       "body.ribbed .one{display:block;height:auto}.page{overflow:visible}}"
                                       "</style>");
     static const $DESCRIPTOR(e_texts, "<script type=\"application/json\" id=\"ui-texts\">");
@@ -11599,6 +11678,929 @@ out:
     cfi_free(&f);
 }
 
+/* ---- a version of a page: GET onever ----------------------------------------
+ *
+ * A section's page lists the versions of each of its pages, as the section's
+ * history has them (onehtml.c, one_html_pages), and the editing page asks
+ * for one when its entry is chosen (web/onenote.js, "the versions of a
+ * page"): GET onever?s=<section>&p=<page>&n=<place>&v=<version> - the
+ * page's identity as the view writes it, its place among the section's
+ * pages and the version's number, the oldest 1. The section is read from
+ * the host as it is now - through cobalt where the host offers it, by
+ * GetFile else, as a section's page is (nb_section) -, and the worker
+ * writes the version's article (lokworker.c, run_oneversion), which is
+ * answered as a section's pages are: its place written in (one_place), its
+ * notes in the page's language (ui_expand). A version is not kept by the
+ * server: it is as large as its page, and asked for seldom.
+ *
+ * The answer: 200 and the article (text/html); 404 where the page or the
+ * version is not there any more; 502 where the section could not be read
+ * or the version not written; 400 for a request not of this form. The
+ * article is markup of this server's own (onehtml.c) around text of the
+ * section, as a section's page is; opened by itself it is a sandbox that
+ * loads nothing. */
+
+/*
+* Function: onever_key_ok
+*
+* Description: 1 if v has the form of an identity as the view writes one
+*              (onehtml.c, key_text): 32 hexadecimal digits in lower case, a
+*              full stop, 1 to 10 decimal digits. It goes into the worker's
+*              parameters as a line, so nothing else may be in it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       v          dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if v is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onever_key_ok(const struct dsc$descriptor *v)
+{
+    DSC_IN(v);
+    unsigned short i, n = v->dsc$w_length;
+    int ok = n >= 34u && n <= 43u;
+    for (i = 0; ok && i < n; i++) {
+        unsigned c = ch_at(v, i);
+        ok = i < 32u ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') : i == 32u ? c == '.' : c >= '0' && c <= '9';
+    }
+    return ok;
+}
+
+/*
+* Function: h_onenote_version
+*
+* Description: GET
+*              /oo/s/<id>/onever?s=<section>&p=<page>&n=<place>&v=<version>: a
+*              version of a page of that section (above). The request's form is
+*              checked; then the section is read from the host and the worker
+*              writes the version's article, which is the answer. The editing
+*              view only; a slow request, which needs a place at the gate, and
+*              the session's work lock is held throughout - the section's files
+*              in the job directory are the session's.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through gate_enter, gate_leave, log_ref, log_wopi,
+*               nb_cobalt_offered, nb_cobalt_read and 8 more: changes dsc_nul,
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               g_turned_away and 1 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_onenote_version(rq *r, session *s)
+{
+    BLK_IN(s, session);
+    static const $DESCRIPTOR(p_s, "s");
+    static const $DESCRIPTOR(p_p, "p");
+    static const $DESCRIPTOR(p_n, "n");
+    static const $DESCRIPTOR(p_v, "v");
+    static const $DESCRIPTOR(w_what, "a version of a page");
+    static const $DESCRIPTOR(l_getfile, "GetFile failed");
+    static const $DESCRIPTOR(l_failed, "OneNote: version not shown");
+    static const $DESCRIPTOR(l_gone, "OneNote: version not shown: the page or the version is not in the section any more");
+    static const $DESCRIPTOR(l_shown, "OneNote: version shown");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_version, ", version ");
+    static const $DESCRIPTOR(k_profile, "profile");
+    static const $DESCRIPTOR(k_ver, "ver");
+    static const $DESCRIPTOR(k_dot_one, ".one");
+    static const $DESCRIPTOR(k_dot_onever, ".onever");
+    static const $DESCRIPTOR(k_params, ".version");
+    static const $DESCRIPTOR(k_head, "oneversion 1\n");
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(csp_version, "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox");
+    static const $DESCRIPTOR(j_gone, "{\"ok\":false,\"why\":\"gone\"}");
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *v = rq_dsc(r), *key = rq_dsc(r), *tok = rq_dsc(r), *err = rq_dsc(r);
+    struct dsc$descriptor *why = rq_dsc(r), *prof = rq_dsc(r), *in = rq_dsc(r), *out = rq_dsc(r);
+    struct dsc$descriptor *ppath = rq_dsc(r), *detail = rq_dsc(r);
+    uint64_t sec = 0, place = 0, ver = 0, max = (uint64_t) g_cfg->max_file_mb * MB;
+    unsigned k = NB_NODES_MAX;
+    int st = 0, named = 0, entered = 0, rc = CONV_FAILED, read = 0, shown = 0;
+    buf params, art, placed;
+    url_t csrc;
+    wopi_trace tr;
+
+    url_init(&csrc);
+    wopi_trace_init(&tr);
+    str$copy_dx(&tr.corr, rq_ref(r));
+    buf_init(&params, r->zone, 256u);
+    buf_init(&art, r->zone, (size_t) ONE_VIEW_MAX);
+    buf_init(&placed, r->zone, (size_t) ONE_VIEW_MAX);
+
+    /* the request, in the editing view of a notebook; a refusal is logged
+     * (one_refuse) */
+    if (!nb || s->onenote != 2) {
+        one_refuse(r, &w_what, &r_one_view);
+        goto out;
+    }
+    if (param_get(&r->query, &p_s, 0, v) != 1 || !dsc_to_u64(v, &sec) ||
+        param_get(&r->query, &p_p, 0, key) != 1 || !onever_key_ok(key) ||
+        param_get(&r->query, &p_n, 0, v) != 1 || !dsc_to_u64(v, &place) || place < 1u || place > 0xFFFFFFFFu ||
+        param_get(&r->query, &p_v, 0, v) != 1 || !dsc_to_u64(v, &ver) || ver < 1u || ver > 0xFFFFFFFFu) {
+        one_refuse(r, &w_what, &r_one_form);
+        goto out;
+    }
+    sess_work(s);
+    k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
+    sess_work_done(s);
+    if (k == NB_NODES_MAX) {
+        one_refuse(r, &w_what, &r_one_section);
+        goto out;
+    }
+    /* a slow request: a place at the gate, and the session's work lock */
+    if (!gate_enter(s->anon)) {
+        plain(r, 503, &ct_json, &j_one_failed);
+        goto out;
+    }
+    entered = 1;
+    sess_work(s);
+    /* jobdir/ver<k>.one and ver<k>.onever: names of this file's own; the
+     * parameters beside the profile, as the worker looks for them */
+    if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_ver, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(in, k)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_ver, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(out, k)) || !$VMS_STATUS_SUCCESS(str$append(out, &k_dot_onever)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(ppath, prof, &k_params, DSC_END))) {
+        r->oom = 1;
+        goto unlock_work;
+    }
+    named = 1;
+    plat_remove_tree(in);
+    plat_remove_tree(out);
+    plat_remove_tree(ppath);
+    if (!(buf_append(&params, &k_head) && buf_append(&params, key) && buf_append(&params, &k_nl) &&
+          buf_append_u64(&params, place) && buf_append(&params, &k_nl) && buf_append_u64(&params, ver) &&
+          buf_append(&params, &k_nl) && plat_write_file(ppath, &params.d))) {
+        r->oom = 1;
+        goto unlock_work;
+    }
+    /* which version of which section, for the log */
+    str$copy_dx(detail, &nb_node_at(nb, k)->name);
+    str$append(detail, &k_version);
+    dsc_append_u64(detail, ver);
+    /* the section's address and token, as its view fetched it (nb_section) */
+    if (!nb_section_src(s, nb_node_at(nb, k), &csrc, tok, why)) {
+        str$append(detail, &k_sep2);
+        str$append(detail, why);
+        log_ref(r, LOG_WARN, &l_failed, detail);
+        goto unlock_work;
+    }
+    /* through cobalt where the host offers it, by GetFile where it does
+     * not or cobalt did not give the section (nb_cobalt_read says why) */
+    if (nb_cobalt_offered(r, nb, &csrc, tok, &tr) && nb_cobalt_read(r, s, k, &csrc, tok, in, prof, out, &tr)) {
+        rc = CONV_OK;
+    } else {
+        plat_remove_tree(in);
+        if (!wopi_get_file(g_cfg, &csrc, tok, max, in, r->zone, &tr, &st, err)) {
+            log_wopi(LOG_WARN, &l_getfile, err, st, &csrc, &tr);
+            goto unlock_work;
+        }
+        rc = plat_run_worker(g_cfg, prof, in, out, err);
+    }
+    read = rc == CONV_OK && plat_read_file(out, &art, ONE_VIEW_MAX);
+    if (!read) {
+        str$append(detail, &k_sep2);
+        if (rc == CONV_FAILED) str$append(detail, err);
+        worker_says(prof, detail);
+        log_ref(r, LOG_WARN, &l_failed, detail);
+    } else if (!art.d.dsc64$q_length) {
+        log_ref(r, LOG_INFO, &l_gone, detail);
+    } else {
+        log_ref(r, LOG_INFO, &l_shown, detail);
+        shown = 1;
+    }
+unlock_work:
+    if (named) {
+        plat_remove_tree(in);
+        plat_remove_tree(out);
+        plat_remove_tree(ppath);
+        worker_forget(prof);
+    }
+    sess_work_done(s);
+    if (shown && one_place(&placed, &art.d, k) && ui_expand(&r->out, rq_lang(r), &placed.d)) {
+        r->status = 200;
+        set_ctype(r, &ct_html);
+        rq_hdr(r, &hn_cache, &hv_no_store);
+        rq_hdr(r, &hn_csp, &csp_version);
+    } else if (shown) {
+        r->oom = 1;
+    } else {
+        plain(r, read ? 404 : 502, &ct_json, read ? &j_gone : &j_one_failed);
+    }
+out:
+    if (entered) gate_leave(s->anon);
+    dsc_wipe(tok);
+    buf_free(&placed);
+    buf_free(&art);
+    buf_free(&params);
+    url_free(&csrc);
+    wopi_trace_free(&tr);
+}
+
+/* ---- a page copied to a section: POST onecopy --------------------------------
+ *
+ * Move/copy of the page list's menu (web/onenote.js, "a page moved or
+ * copied"): POST onecopy, a form - s, the section the page is in; p, the
+ * page's identity as that section's view writes it; t, the section the page
+ * goes to, the same or another of the notebook's; m, 0 for a copy and 1 for
+ * a page that is moved. The page is added to t as its last page
+ * (lokworker.c, run_onecopy; onepkg.h, one_pkg_copy_page), through cobalt
+ * as a new page is (above): each try reads t as the host has it, has the
+ * worker make the request on it and sends it (onenote_put); coherency
+ * failure, another try. The section the page is in is read once before,
+ * through cobalt where the host offers it and by GetFile else, and handed
+ * to the worker beside the profile ("<profile>.from") - or not at all where
+ * it is t itself: the worker then takes the page from what a try reads of
+ * t. Nothing of the page comes from the request: its content and its title
+ * are what the host holds.
+ *
+ * A move is two requests of the editing page: this one with m=1 - the copy
+ * is then named by the GUID its page is named by, and before anything is
+ * copied the host is asked whether this user may change s too - and, once
+ * it is answered ok, the request that takes the page out of s (POST
+ * onechange, "unpage"). The two cannot be one change: they are two files of
+ * the host. Should the second fail, the page is in both sections, and the
+ * editing page says so.
+ *
+ * The answer is JSON as for a new page: {"ok":true}, or
+ * {"ok":false,"why":...} - "conflict" (the page was taken away meanwhile,
+ * or t kept changing), "unsupported", "denied", "failed". A page whose
+ * request would be larger than MaxFileSizeMB - its pictures and files go
+ * with it - is not copied ("failed"; the log says why). */
+static const $DESCRIPTOR(l_one_copied, "OneNote: page copied");
+static const $DESCRIPTOR(l_one_uncopied, "OneNote: page not copied");
+
+/*
+* Function: onecopy_params_file
+*
+* Description: Writes the parameters of a page's copy for the worker
+*              (lokworker.c, run_onecopy) to path: the line "onecopy 1", fresh
+*              random bytes in hexadecimal (the request's GUIDs), the time as a
+*              FILETIME, the page's identity key (checked by the caller:
+*              onever_key_ok), "keep" or "new" - whether the copy is named by
+*              its page's GUID -, and "other" or "same": whether the page's
+*              section is the file beside the profile or the section the worker
+*              is handed. 1, or 0 if no random bytes were to be had or the file
+*              could not be written. The random bytes are wiped.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       zone       unsigned int      -               IN
+*       path       dsc$descriptor *  const           IN
+*       key        dsc$descriptor *  const           IN
+*       keep       int               -               IN
+*       other      int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path or key
+*               are not a valid descriptor.
+*               Through plat_remove_tree, plat_write_file: changes w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied to a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int onecopy_params_file(unsigned int zone, const struct dsc$descriptor *path,
+                               const struct dsc$descriptor *key, int keep, int other)
+{
+    DSC_IN(path);
+    DSC_IN(key);
+    static const $DESCRIPTOR(k_head, "onecopy 1\n");
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(k_keep, "keep\n");
+    static const $DESCRIPTOR(k_new, "new\n");
+    static const $DESCRIPTOR(k_other, "other\n");
+    static const $DESCRIPTOR(k_same, "same\n");
+    /* milliseconds from 1601-01-01 to 1970-01-01 */
+    const uint64_t epoch_ms = 11644473600000ull;
+    unsigned char rnd[ONENEW_RND];
+    struct dsc$descriptor rnd_d;
+    $DESCRIPTOR_D(hex);
+    buf params;
+    int ok;
+    dsc_view(&rnd_d, rnd, sizeof rnd);
+    buf_init(&params, zone, 4096u);
+    plat_remove_tree(path);
+    ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
+         buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
+         buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
+         buf_append(&params, key) && buf_append(&params, &k_nl) && buf_append(&params, keep ? &k_keep : &k_new) &&
+         buf_append(&params, other ? &k_other : &k_same) && plat_write_file(path, &params.d);
+    dsc_wipe(&hex);
+    str$free1_dx(&hex);
+    mem_fill(rnd, 0, sizeof rnd);
+    buf_free(&params);
+    return ok;
+}
+
+/*
+* Function: onecopy_done
+*
+* Description: A page of section ks was copied to section kt of the session's
+*              notebook: kt's pages are read again when the section is next
+*              shown (its page as the server has it is taken away), and the
+*              copy is logged - from where to where, whether it is one half of
+*              a move, and the size of the request.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*       ks         unsigned   -               IN
+*       kt         unsigned   -               IN
+*       keep       int        -               IN
+*       bytes      int64_t    -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through log_ref, plat_remove_tree: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied to a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void onecopy_done(rq *r, session *s, unsigned ks, unsigned kt, int keep, int64_t bytes)
+{
+    BLK_IN(s, session);
+    static const $DESCRIPTOR(k_to, " -> ");
+    static const $DESCRIPTOR(k_open, " (");
+    static const $DESCRIPTOR(k_moved, "to be moved: its section is asked to let it go next; ");
+    static const $DESCRIPTOR(k_cobalt, " bytes by a Put Changes through cobalt)");
+    static const $DESCRIPTOR(k_out, "out");
+    static const $DESCRIPTOR(k_dot_html, ".html");
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *html = rq_dsc(r), *detail = rq_dsc(r);
+    nb_node_at(nb, kt)->state = NB_NEW;
+    /* read again when it is next shown, and not ahead (onepage_done) */
+    nb_node_at(nb, kt)->late = 1;
+    if ($VMS_STATUS_SUCCESS(str$concat(html, &s->jobdir, &k_path_sep, &k_out, DSC_END)) &&
+        $VMS_STATUS_SUCCESS(dsc_append_u64(html, kt)) && $VMS_STATUS_SUCCESS(str$append(html, &k_dot_html)))
+        plat_remove_tree(html);
+    /* a log line: its STR$ statuses are not checked (dsc.h) */
+    str$concat(detail, &nb_node_at(nb, ks)->name, &k_to, &nb_node_at(nb, kt)->name, &k_open, DSC_END);
+    if (keep) str$append(detail, &k_moved);
+    dsc_append_u64(detail, bytes > 0 ? (uint64_t) bytes : 0u);
+    str$append(detail, &k_cobalt);
+    log_ref(r, LOG_INFO, &l_one_copied, detail);
+}
+
+/*
+* Function: onecopy_may_change
+*
+* Description: Whether the host lets this user change section k of the
+*              session's notebook through cobalt, by the section's
+*              CheckFileInfo (csrc, tok): NULL if it does. Else the answer for
+*              the editing page, logged with the reason: "unsupported" for a
+*              host that offers no cobalt for the section (SupportsCobalt),
+*              "denied" for one that does not let this user change it
+*              (UserCanWrite, ReadOnly) or does not answer for it (401, 403,
+*              404), "failed" for a section larger than MaxFileSizeMB or a
+*              CheckFileInfo that failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       s          session *         -               IN/OUT
+*       k          unsigned          -               IN
+*       csrc       url_t *           const           IN
+*       tok        dsc$descriptor *  const           IN
+*       tr         wopi_trace *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tok is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session, csrc is not a valid url_t or tr is not a valid
+*               wopi_trace.
+*               Through log_ref, log_wopi, wopi_check_file_info: changes
+*               g_evsrc, g_logdate and g_logfile; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied to a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *onecopy_may_change(rq *r, session *s, unsigned k, const url_t *csrc,
+                                                       const struct dsc$descriptor *tok, wopi_trace *tr)
+{
+    BLK_IN(s, session);
+    BLK_IN(csrc, url_t);
+    DSC_IN(tok);
+    BLK_IN(tr, wopi_trace);
+    static const $DESCRIPTOR(l_cfi, "CheckFileInfo failed");
+    static const $DESCRIPTOR(r_denied, "the document library does not let this user change the section "
+                                       "(UserCanWrite, ReadOnly)");
+    static const $DESCRIPTOR(r_unsupported, "the host does not offer cobalt for the section (SupportsCobalt), "
+                                            "which a page's copy and its removal need");
+    static const $DESCRIPTOR(r_size, "the section is larger than MaxFileSizeMB");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    const struct dsc$descriptor *answer = (const struct dsc$descriptor *) 0;
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *err = rq_dsc(r), *detail = rq_dsc(r);
+    uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
+    int st = 0;
+    cfi f;
+
+    cfi_init(&f);
+    if (!wopi_check_file_info(g_cfg, csrc, tok, r->zone, &f, tr, &st, err) || st != 200) {
+        log_wopi(LOG_WARN, &l_cfi, err, st, csrc, tr);
+        answer = st == 401 || st == 403 || st == 404 ? &j_one_denied : &j_one_failed;
+    } else if (!f.supports_cobalt) {
+        str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_unsupported, DSC_END);
+        log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+        answer = &j_one_unsupported;
+    } else if (!f.user_can_write || f.read_only) {
+        str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_denied, DSC_END);
+        edit_caps(&f, detail);
+        log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+        answer = &j_one_denied;
+    } else if (f.have_size && (uint64_t) f.size > max) {
+        str$concat(detail, &nb_node_at(nb, k)->name, &k_sep2, &r_size, DSC_END);
+        log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+        answer = &j_one_failed;
+    }
+    cfi_free(&f);
+    return answer;
+}
+
+/*
+* Function: onecopy_source
+*
+* Description: Reads section k of the session's notebook, the section a page is
+*              copied from, into the file from as the host has it now: through
+*              cobalt where the host offers it (nb_cobalt_offered; a Query
+*              Changes of the whole section, as its view read it), by GetFile
+*              where it does not or the cobalt request failed. NULL if from
+*              holds the section; else the answer for the editing page -
+*              "denied" where the host does not answer for it (401, 403, 404),
+*              "failed" else -, the host's failure logged.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       s          session *         -               IN/OUT
+*       k          unsigned          -               IN
+*       csrc       url_t *           const           IN
+*       tok        dsc$descriptor *  const           IN
+*       from       dsc$descriptor *  const           IN
+*       tr         wopi_trace *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tok or from
+*               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session, csrc is not a valid url_t or tr is not a valid
+*               wopi_trace.
+*               Through log_wopi, nb_cobalt_offered, plat_remove_tree,
+*               wopi_cobalt, wopi_get_file: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               sends on the network; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied to a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *onecopy_source(rq *r, session *s, unsigned k, const url_t *csrc,
+                                                   const struct dsc$descriptor *tok,
+                                                   const struct dsc$descriptor *from, wopi_trace *tr)
+{
+    BLK_IN(s, session);
+    BLK_IN(csrc, url_t);
+    DSC_IN(tok);
+    DSC_IN(from);
+    BLK_IN(tr, wopi_trace);
+    static const $DESCRIPTOR(l_cobalt, "cobalt request failed (reading the section a page is copied from), read by "
+                                       "GetFile");
+    static const $DESCRIPTOR(l_getfile, "GetFile failed");
+    static const $DESCRIPTOR(k_query, "copyquery");
+    static const $DESCRIPTOR(k_dot_xml, ".xml");
+    const struct dsc$descriptor *answer = (const struct dsc$descriptor *) 0;
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *q = rq_dsc(r), *err = rq_dsc(r);
+    struct dsc64$descriptor body;
+    uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
+    int st = 0, got = 0;
+
+    /* jobdir/copyquery<k>.xml: the request as it is sent, a name of this
+     * file's own (wopi_cobalt writes it) */
+    if (!$VMS_STATUS_SUCCESS(str$concat(q, &s->jobdir, &k_path_sep, &k_query, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(q, k)) || !$VMS_STATUS_SUCCESS(str$append(q, &k_dot_xml))) {
+        r->oom = 1;
+        return &j_one_failed;
+    }
+    plat_remove_tree(from);
+    if (nb_cobalt_offered(r, nb, csrc, tok, tr)) {
+        wopi_cobalt_query(&body);
+        got = wopi_cobalt(g_cfg, csrc, tok, &body, (const struct dsc$descriptor *) 0, q, max, from, r->zone, tr, &st,
+                          err) && st == 200;
+        if (!got) log_wopi(LOG_WARN, &l_cobalt, err, st, csrc, tr);
+        plat_remove_tree(q);
+    }
+    if (!got) {
+        plat_remove_tree(from);
+        got = wopi_get_file(g_cfg, csrc, tok, max, from, r->zone, tr, &st, err);
+        if (!got) {
+            log_wopi(LOG_WARN, &l_getfile, err, st, csrc, tr);
+            answer = st == 401 || st == 403 || st == 404 ? &j_one_denied : &j_one_failed;
+        }
+    }
+    return answer;
+}
+
+/*
+* Function: onecopy_cobalt
+*
+* Description: A page of section ks copied to section kt through cobalt, as a
+*              new page is added (onepage_cobalt): each try reads kt as the
+*              host has it (wopi_cobalt, a Query Changes, into in), has the
+*              worker make the request on it (the parameters in ppath,
+*              onecopy_params_file; lokworker.c, run_onecopy; the request in
+*              out, the worker's word in rpath) and sends it (onenote_put).
+*              "gone": the page is not in its section any more, conflict.
+*              Applied: onecopy_done. Coherency failure: another try, up to
+*              ONESAVE_COBALT_TRIES. Returns the answer for the page. key is
+*              the page's identity, keep whether the copy is named by its
+*              page's GUID; where ks is not kt, the caller has put the page's
+*              section beside the profile (onecopy_source).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       s          session *         -               IN/OUT
+*       ks         unsigned          -               IN
+*       kt         unsigned          -               IN
+*       csrc       url_t *           const           IN
+*       tok        dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*       in         dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*       ppath      dsc$descriptor *  const           IN
+*       rpath      dsc$descriptor *  const           IN
+*       key        dsc$descriptor *  const           IN
+*       keep       int               -               IN
+*       tr         wopi_trace *      -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if tok, prof,
+*               in, out, ppath, rpath or key are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session, csrc is not a valid url_t or tr is not a valid
+*               wopi_trace.
+*               Through log_ref, log_wopi, onecopy_done, onecopy_params_file,
+*               onenote_put, plat_file_size and 6 more: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied to a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static const struct dsc$descriptor *onecopy_cobalt(rq *r, session *s, unsigned ks, unsigned kt, const url_t *csrc,
+                                                   const struct dsc$descriptor *tok,
+                                                   const struct dsc$descriptor *prof,
+                                                   const struct dsc$descriptor *in,
+                                                   const struct dsc$descriptor *out,
+                                                   const struct dsc$descriptor *ppath,
+                                                   const struct dsc$descriptor *rpath,
+                                                   const struct dsc$descriptor *key, int keep, wopi_trace *tr)
+{
+    BLK_IN(s, session);
+    BLK_IN(csrc, url_t);
+    DSC_IN(tok);
+    DSC_IN(prof);
+    DSC_IN(in);
+    DSC_IN(out);
+    DSC_IN(ppath);
+    DSC_IN(rpath);
+    DSC_IN(key);
+    BLK_IN(tr, wopi_trace);
+    static const $DESCRIPTOR(l_read, "cobalt request failed (reading the section a page is copied to)");
+    static const $DESCRIPTOR(l_again, "OneNote: the section changed while a page was copied to it, read again");
+    static const $DESCRIPTOR(r_changing, "it kept changing while the page was copied to it (coherency failure at "
+                                         "every try)");
+    static const $DESCRIPTOR(r_gone, "the page is not in its section any more: nothing copied");
+    static const $DESCRIPTOR(r_params, "the request could not be prepared");
+    static const $DESCRIPTOR(r_worker, "the worker did not write the request");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_query, "copyquery");
+    static const $DESCRIPTOR(k_put, "copyput");
+    static const $DESCRIPTOR(k_dot_xml, ".xml");
+    static const $DESCRIPTOR(k_dot_cobalt, ".cobalt");
+    static const $DESCRIPTOR(k_dot_none, ".none");
+    static const $DESCRIPTOR(w_made, "made");
+    static const $DESCRIPTOR(w_gone, "gone");
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor *q = rq_dsc(r), *ans = rq_dsc(r), *none = rq_dsc(r), *err = rq_dsc(r);
+    struct dsc$descriptor *pq = rq_dsc(r), *detail = rq_dsc(r);
+    const struct dsc$descriptor *answer = (const struct dsc$descriptor *) 0;
+    struct dsc64$descriptor body, word;
+    uint64_t max = (uint64_t) g_cfg->max_file_mb * MB;
+    int64_t sent = 0;
+    unsigned tries = 0;
+    int st = 0, rc;
+    buf result;
+
+    /* the job directory's names, as a new page's under names of their own:
+     * copyquery<kt>.xml, copyput<kt>.xml, the answer copyput<kt>.cobalt and
+     * the worker's unused output copyput<kt>.none */
+    if (!$VMS_STATUS_SUCCESS(str$concat(q, &s->jobdir, &k_path_sep, &k_query, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(q, kt)) || !$VMS_STATUS_SUCCESS(str$append(q, &k_dot_xml)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(ans, &s->jobdir, &k_path_sep, &k_put, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(ans, kt)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(none, ans, &k_dot_none, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(pq, ans, &k_dot_xml, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$append(ans, &k_dot_cobalt))) {
+        r->oom = 1;
+        return &j_one_failed;
+    }
+    buf_init(&result, r->zone, 16u);
+    wopi_cobalt_query(&body);
+    while (!answer) {
+        tries++;
+        plat_remove_tree(in);
+        plat_remove_tree(ans);
+        plat_remove_tree(out);
+        plat_remove_tree(rpath);
+        /* the word of this try only */
+        buf_free(&result);
+        buf_init(&result, r->zone, 16u);
+        /* the section the page goes to, as the host has it now */
+        if (!wopi_cobalt(g_cfg, csrc, tok, &body, (const struct dsc$descriptor *) 0, q, max, in, r->zone, tr, &st,
+                         err) || st != 200) {
+            log_wopi(LOG_WARN, &l_read, err, st, csrc, tr);
+            answer = st == 401 || st == 403 || st == 404 ? &j_one_denied : &j_one_failed;
+        } else if (!onecopy_params_file(r->zone, ppath, key, keep, ks != kt)) {
+            str$concat(detail, &nb_node_at(nb, kt)->name, &k_sep2, &r_params, DSC_END);
+            log_ref(r, LOG_ERROR, &l_one_uncopied, detail);
+            answer = &j_one_failed;
+        } else {
+            /* the request on it, by the worker, and its word */
+            rc = plat_run_worker(g_cfg, prof, in, out, err);
+            dsc64_of(&word, &w_gone);
+            if (rc != CONV_OK || !plat_read_file(rpath, &result, 16u)) {
+                str$concat(detail, &nb_node_at(nb, kt)->name, &k_sep2, err->dsc$w_length ? err : &r_worker, DSC_END);
+                worker_says(prof, detail);
+                log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+                answer = &j_one_failed;
+            } else if (dsc64_eq(&result.d, &word)) {
+                worker_forget(prof);
+                str$concat(detail, &nb_node_at(nb, ks)->name, &k_sep2, &r_gone, DSC_END);
+                log_ref(r, LOG_INFO, &l_one_uncopied, detail);
+                answer = &j_one_conflict;
+            } else {
+                dsc64_of(&word, &w_made);
+                if (!dsc64_eq(&result.d, &word) || plat_file_size(out) <= 0) {
+                    str$concat(detail, &nb_node_at(nb, kt)->name, &k_sep2, &r_worker, DSC_END);
+                    worker_says(prof, detail);
+                    log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+                    answer = &j_one_failed;
+                } else {
+                    worker_forget(prof);
+                    plat_remove_tree(rpath);
+                    answer = onenote_put(r, s, kt, csrc, tok, prof, out, pq, ans, none, rpath, tries, &l_one_uncopied,
+                                         &l_again, &r_changing, tr, &sent);
+                    if (answer == &j_one_ok) onecopy_done(r, s, ks, kt, keep, sent);
+                }
+            }
+        }
+        /* the parameters hold the request's random bytes: not left behind */
+        plat_remove_tree(ppath);
+    }
+    buf_free(&result);
+    plat_remove_tree(q);
+    plat_remove_tree(pq);
+    plat_remove_tree(ans);
+    plat_remove_tree(none);
+    return answer;
+}
+
+/*
+* Function: h_onenote_copy
+*
+* Description: POST /oo/s/<id>/onecopy: s, the section a page is in; p, the
+*              page's identity; t, the section it is copied to; m, 1 for a page
+*              that is moved (above). The form is checked before anything is
+*              asked of the host; then CheckFileInfo of t - and, for a move, of
+*              s - says whether the host lets this user change it through
+*              cobalt (onecopy_may_change); the page's section is read
+*              (onecopy_source) unless it is t; the copy is made
+*              (onecopy_cobalt). The editing view only; a slow request, which
+*              needs a place at the gate, and the session's work lock is held
+*              throughout, so no section of this view is read or saved
+*              meanwhile.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               IN/OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*               Through gate_enter, gate_leave, log_ref, one_refuse,
+*               onecopy_cobalt, onecopy_may_change and 3 more: changes dsc_nul,
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
+*               g_turned_away and 1 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied to a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_onenote_copy(rq *r, session *s)
+{
+    BLK_IN(s, session);
+    static const $DESCRIPTOR(w_what, "a page's copy");
+    static const $DESCRIPTOR(p_s, "s");
+    static const $DESCRIPTOR(p_p, "p");
+    static const $DESCRIPTOR(p_t, "t");
+    static const $DESCRIPTOR(p_m, "m");
+    static const $DESCRIPTOR(k_sep2, ": ");
+    static const $DESCRIPTOR(k_profile, "profile");
+    static const $DESCRIPTOR(k_copy, "copy");
+    static const $DESCRIPTOR(k_dot_one, ".one");
+    static const $DESCRIPTOR(k_dot_onecopy, ".onecopy");
+    static const $DESCRIPTOR(k_params, ".copy");
+    static const $DESCRIPTOR(k_from, ".from");
+    static const $DESCRIPTOR(k_result, ".result");
+    const struct dsc$descriptor *answer = &j_one_failed, *no;
+    notebook *nb = (notebook *) s->notebook;
+    struct dsc$descriptor form, *v = rq_dsc(r), *key = rq_dsc(r), *tok = rq_dsc(r), *stok = rq_dsc(r);
+    struct dsc$descriptor *why = rq_dsc(r), *prof = rq_dsc(r), *in = rq_dsc(r), *out = rq_dsc(r);
+    struct dsc$descriptor *ppath = rq_dsc(r), *rpath = rq_dsc(r), *from = rq_dsc(r), *detail = rq_dsc(r);
+    uint64_t sec = 0, to = 0, mode = 0;
+    unsigned ks = NB_NODES_MAX, kt = NB_NODES_MAX;
+    int named = 0, entered = 0;
+    url_t csrc, ssrc;
+    wopi_trace tr;
+
+    url_init(&csrc);
+    url_init(&ssrc);
+    wopi_trace_init(&tr);
+    str$copy_dx(&tr.corr, rq_ref(r));
+
+    /* the form, in the editing view of a notebook; a refusal is logged
+     * (one_refuse). The page's identity goes into the worker's parameters
+     * as a line: nothing but its form is let through (onever_key_ok, with
+     * the versions of a page above) */
+    if (!nb || s->onenote != 2) {
+        one_refuse(r, &w_what, &r_one_view);
+        goto out;
+    }
+    if (r->body_too_big || !$VMS_STATUS_SUCCESS(dsc64_text(&form, &r->body, 0, r->body.dsc64$q_length)) ||
+        param_get(&form, &p_s, 1, v) != 1 || !dsc_to_u64(v, &sec) || param_get(&form, &p_t, 1, v) != 1 ||
+        !dsc_to_u64(v, &to) || param_get(&form, &p_m, 1, v) != 1 || !dsc_to_u64(v, &mode) || mode > 1u ||
+        param_get(&form, &p_p, 1, key) != 1 || !onever_key_ok(key)) {
+        one_refuse(r, &w_what, &r_one_form);
+        goto out;
+    }
+    sess_work(s);
+    ks = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
+    kt = to < nb->n && !nb_node_at(nb, to)->group ? (unsigned) to : NB_NODES_MAX;
+    sess_work_done(s);
+    if (ks == NB_NODES_MAX || kt == NB_NODES_MAX) {
+        one_refuse(r, &w_what, &r_one_section);
+        goto out;
+    }
+
+    /* a slow request: a place at the gate, and the session's work lock */
+    if (!gate_enter(s->anon)) {
+        plain(r, 503, &ct_json, &j_one_failed);
+        goto out;
+    }
+    entered = 1;
+    sess_work(s);
+    /* jobdir/copy<t>.one and copy<t>.onecopy: names of this file's own; the
+     * parameters, the page's section and the worker's word beside the
+     * profile, as the worker looks for them */
+    if (!$VMS_STATUS_SUCCESS(str$concat(prof, &s->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(in, &s->jobdir, &k_path_sep, &k_copy, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(in, kt)) || !$VMS_STATUS_SUCCESS(str$append(in, &k_dot_one)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(out, &s->jobdir, &k_path_sep, &k_copy, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(dsc_append_u64(out, kt)) || !$VMS_STATUS_SUCCESS(str$append(out, &k_dot_onecopy)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(ppath, prof, &k_params, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(from, prof, &k_from, DSC_END)) ||
+        !$VMS_STATUS_SUCCESS(str$concat(rpath, prof, &k_result, DSC_END))) {
+        r->oom = 1;
+        goto unlock_work;
+    }
+    named = 1;
+    plat_remove_tree(from);
+    /* the address and token of the section the page goes to, as its view
+     * fetched it (nb_section), and whether the user may change it */
+    if (!nb_section_src(s, nb_node_at(nb, kt), &csrc, tok, why)) {
+        str$concat(detail, &nb_node_at(nb, kt)->name, &k_sep2, why, DSC_END);
+        log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+        goto unlock_work;
+    }
+    no = onecopy_may_change(r, s, kt, &csrc, tok, &tr);
+    if (no) {
+        answer = no;
+        goto unlock_work;
+    }
+    if (ks != kt) {
+        /* the page's own section: asked, for a move, whether the page can
+         * be taken out of it afterwards - before anything is copied -,
+         * then read */
+        if (!nb_section_src(s, nb_node_at(nb, ks), &ssrc, stok, why)) {
+            str$concat(detail, &nb_node_at(nb, ks)->name, &k_sep2, why, DSC_END);
+            log_ref(r, LOG_WARN, &l_one_uncopied, detail);
+            goto unlock_work;
+        }
+        no = mode ? onecopy_may_change(r, s, ks, &ssrc, stok, &tr) : (const struct dsc$descriptor *) 0;
+        if (!no) no = onecopy_source(r, s, ks, &ssrc, stok, from, &tr);
+        if (no) {
+            answer = no;
+            goto unlock_work;
+        }
+    }
+    answer = onecopy_cobalt(r, s, ks, kt, &csrc, tok, prof, in, out, ppath, rpath, key, (int) mode, &tr);
+unlock_work:
+    if (named) {
+        plat_remove_tree(in);
+        plat_remove_tree(out);
+        plat_remove_tree(ppath);
+        plat_remove_tree(rpath);
+        plat_remove_tree(from);
+        worker_forget(prof);
+    }
+    sess_work_done(s);
+    plain(r, 200, &ct_json, answer);
+out:
+    if (entered) gate_leave(s->anon);
+    dsc_wipe(tok);
+    dsc_wipe(stok);
+    url_free(&csrc);
+    url_free(&ssrc);
+    wopi_trace_free(&tr);
+}
+
 /* ---- a change to a page: POST onechange, POST oneup -------------------------
  *
  * What the editing page changes on a page (web/onenote.js): text typed on an
@@ -11607,7 +12609,11 @@ out:
  * (the outline with new paragraphs) -, a picture dropped onto it, an outline
  * or a picture taken away or moved, ink drawn, erased or moved (the Draw
  * tab: onepkg.h, one_pkg_ink), what lies on it brought forward or sent
- * back (Arrange: one_pkg_arrange). Through cobalt only, as a new page
+ * back (Arrange: one_pkg_arrange) - and the page itself taken out of the
+ * section (the page list's menu: "unpage"), made a subpage or a page again
+ * (the menu's Increase Indent and Decrease Indent: "level") or one of its
+ * versions taken off its history (a version's bar: "unversion"). Through
+ * cobalt only, as a new page
  * (above): each try reads the section as the host has it, has the worker
  * make the request on it (lokworker.c, run_onechange; onepkg.h, "changes to
  * a page through cobalt") and sends it (onenote_put); coherency failure,
@@ -11615,7 +12621,9 @@ out:
  *
  * POST onechange?s=<section>: the body is the change as the page describes
  * it, in the form run_onechange reads (its first line says which change: an
- * outline, a picture, a removal, a move, ink, Arrange; then, for an outline,
+ * outline, a picture, a removal, a page's removal, a version's, a page's
+ * level, a move, ink, Arrange;
+ * then, for an outline,
  * its formats, paragraphs and runs, for ink its containers to take away,
  * pens and strokes, for Arrange what it moves, a line each) - UTF-8, lines
  * ended by a line feed,
@@ -11650,8 +12658,8 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 *              (above): text of 1 to 65535 bytes, valid UTF-8, every line ended
 *              by a line feed, no control character in it but a tab and the
 *              vertical tab, its first word "outline", "picture", "remove",
-*              "move", "ink", "arrange" or "repair". The change is in t then -
-*              a view of body as a string.
+*              "unpage", "unversion", "level", "move", "ink", "arrange" or
+*              "repair". The change is in t then - a view of body as a string.
 *
 * Parameters:
 *
@@ -11671,6 +12679,9 @@ static const $DESCRIPTOR(l_one_unchanged, "OneNote: page not changed");
 *   2026-12-20  Bruli       Claude       An ink change accepted (ink)
 *   2026-12-21  Bruli       Claude       An Arrange change accepted (arrange)
 *   2026-12-22  Bruli       Claude       A picture's repair accepted (repair)
+*   2026-12-22  Bruli       Claude       A page taken out of the section accepted (unpage)
+*   2026-12-22  Bruli       Claude       "unversion": a version taken off its page's history
+*   2026-12-22  Bruli       Claude       "level": a page made a subpage, or a subpage a page
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11681,6 +12692,9 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
     static const $DESCRIPTOR(k_outline, "outline ");
     static const $DESCRIPTOR(k_picture, "picture ");
     static const $DESCRIPTOR(k_remove, "remove ");
+    static const $DESCRIPTOR(k_unpage, "unpage ");
+    static const $DESCRIPTOR(k_unversion, "unversion ");
+    static const $DESCRIPTOR(k_level, "level ");
     static const $DESCRIPTOR(k_repair, "repair ");
     static const $DESCRIPTOR(k_move, "move ");
     static const $DESCRIPTOR(k_ink, "ink ");
@@ -11695,11 +12709,16 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
         ok = c >= 0x20u ? c != 0x7Fu : c == '\n' || c == '\t' || c == 0x0Bu;
     }
     if (ok) {
+        dsc_part(&head, t, 0, 10);
+        ok = str$compare_eql(&head, &k_unversion) == 0;
         dsc_part(&head, t, 0, 8);
-        ok = str$compare_eql(&head, &k_outline) == 0 || str$compare_eql(&head, &k_picture) == 0 ||
+        ok = ok || str$compare_eql(&head, &k_outline) == 0 || str$compare_eql(&head, &k_picture) == 0 ||
              str$compare_eql(&head, &k_arrange) == 0;
         dsc_part(&head, t, 0, 7);
-        ok = ok || str$compare_eql(&head, &k_remove) == 0 || str$compare_eql(&head, &k_repair) == 0;
+        ok = ok || str$compare_eql(&head, &k_remove) == 0 || str$compare_eql(&head, &k_repair) == 0 ||
+             str$compare_eql(&head, &k_unpage) == 0;
+        dsc_part(&head, t, 0, 6);
+        ok = ok || str$compare_eql(&head, &k_level) == 0;
         dsc_part(&head, t, 0, 5);
         ok = ok || str$compare_eql(&head, &k_move) == 0;
         dsc_part(&head, t, 0, 4);
@@ -12467,6 +13486,9 @@ static void h_onenote_upload(rq *r, session *s)
 *   2026-12-21  Bruli       Claude       An Arrange change logged as elements arranged
 *   2026-12-21  Bruli       Claude       A picture line in an outline's change: the upload split there
 *   2026-12-22  Bruli       Claude       A picture repaired
+*   2026-12-22  Bruli       Claude       A page taken out of the section named in the log (unpage)
+*   2026-12-22  Bruli       Claude       "unversion" named in the log: a version taken off its history
+*   2026-12-22  Bruli       Claude       "level" named in the log: a page made a subpage or a page again
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12507,6 +13529,14 @@ static void h_onenote_change(rq *r, session *s)
     static const $DESCRIPTOR(w_arrange, "elements arranged");
     static const $DESCRIPTOR(k_repair, "repair ");
     static const $DESCRIPTOR(w_repair, "a picture's files written anew, as OneNote for Windows finds them");
+    static const $DESCRIPTOR(k_unpage, "unpage ");
+    static const $DESCRIPTOR(w_unpage, "a page taken out of the section");
+    static const $DESCRIPTOR(k_unversion, "unversion ");
+    static const $DESCRIPTOR(w_unversion, "a version of a page taken off the page's history");
+    static const $DESCRIPTOR(k_level, "level ");
+    static const $DESCRIPTOR(k_in, " in");
+    static const $DESCRIPTOR(w_level_in, "a page made a level deeper (a subpage of the page before it)");
+    static const $DESCRIPTOR(w_level_out, "a subpage made a level less deep");
     const struct dsc$descriptor *answer = &j_one_failed, *what = &w_remove;
     notebook *nb = (notebook *) s->notebook;
     struct dsc$descriptor body, head, word, *v = rq_dsc(r), *tok = rq_dsc(r), *err = rq_dsc(r);
@@ -12581,6 +13611,19 @@ static void h_onenote_change(rq *r, session *s)
         if (str$compare_eql(&head, &k_arrange) == 0) what = &w_arrange;
         dsc_part(&head, &body, 0, 7);
         if (str$compare_eql(&head, &k_repair) == 0) what = &w_repair;
+        if (str$compare_eql(&head, &k_unpage) == 0) what = &w_unpage;
+        dsc_part(&head, &body, 0, 10);
+        if (str$compare_eql(&head, &k_unversion) == 0) what = &w_unversion;
+        dsc_part(&head, &body, 0, 6);
+        if (str$compare_eql(&head, &k_level) == 0) {
+            /* "level <page> in" or "... out": which way, by the line's
+             * last word (a page's identity is hexadecimal, a dot and a
+             * number: no " in" in it) */
+            unsigned short e = 0;
+            while (e < body.dsc$w_length && ch_at(&body, e) != '\n') e++;
+            dsc_part(&word, &body, 0, e);
+            what = str$position(&word, &k_in, NULL) != 0 ? &w_level_in : &w_level_out;
+        }
     }
     sess_work(s);
     k = sec < nb->n && !nb_node_at(nb, sec)->group ? (unsigned) sec : NB_NODES_MAX;
@@ -18817,7 +19860,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *               Calls r->done, which the caller passed: what that does is the
 *               caller's.
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
-*               h_edit_close and 14 more: changes dsc_nul, g_disc_mtx,
+*               h_edit_close and 16 more: changes dsc_nul, g_disc_mtx,
 *               g_docs_lo_, g_docs_mtx, g_edit_busy, g_evicted, g_evsrc,
 *               g_gate_mtx and 14 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
@@ -18837,6 +19880,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   2026-12-19  Bruli       Claude       The upload of a presentation's picture (/picture)
 *   2026-12-19  Bruli       Claude       OneNote changes for a lost or viewing session: JSON, counted, logged
 *   2026-12-22  Bruli       Claude       Serves the drawings of the note tags (onetags.css)
+*   2026-12-22  Bruli       Claude       POST onecopy: a page copied to a section (h_onenote_copy)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -18868,6 +19912,8 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_one_new, "/onenew");
     static const $DESCRIPTOR(r_one_page, "/onepage");
     static const $DESCRIPTOR(r_one_change, "/onechange");
+    static const $DESCRIPTOR(r_one_ver, "/onever");
+    static const $DESCRIPTOR(r_one_copy, "/onecopy");
     static const $DESCRIPTOR(r_one_up, "/oneup");
     static const $DESCRIPTOR(l_one_view, "OneNote: request refused: the notebook was opened to be viewed, not edited");
     static const $DESCRIPTOR(n_logo, "systime-logo.png");
@@ -19061,6 +20107,8 @@ void app_handle(rq *r)
                 else if (path_is(&tail, &r_one_page) && r->method == M_POST) h_onenote_page(r, es);
                 else if (path_is(&tail, &r_one_change) && r->method == M_POST) h_onenote_change(r, es);
                 else if (path_is(&tail, &r_one_up) && r->method == M_POST) h_onenote_upload(r, es);
+                else if (path_is(&tail, &r_one_ver) && get) h_onenote_version(r, es);
+                else if (path_is(&tail, &r_one_copy) && r->method == M_POST) h_onenote_copy(r, es);
                 else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 sess_put(es);
             } else if (es->broadcast) {

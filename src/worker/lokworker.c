@@ -10854,6 +10854,13 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *     align <n>     of the paragraph above, before its runs: 1 centred, 2 at
  *                   the right (from 1.0.1610; left where the line is
  *                   missing) - of a new text only, a kept one keeps its own
+ *     space <before> <after> <line>
+ *                   of the paragraph above, before its runs: the room
+ *                   around its lines (from 1.0.1670; onepkg.h, ONE_SPACE_*)
+ *                   - each the 32 bits of its float of half-inches as a
+ *                   decimal number, which is the value the section had,
+ *                   bit for bit, or "-" for none; one at least is given -
+ *                   of a new text only, a kept one keeps its own
  *     tag <tagdef> <done> <created> <completed>
  *                   a note tag of the paragraph or table above, before its
  *                   runs or cells, a line each (from 1.0.1620; onepkg.h,
@@ -10886,6 +10893,34 @@ static int run_onepage(const struct dsc$descriptor *in, const struct dsc$descrip
  *     version, "<profile>.web" (empty: none) - the service put them there
  *     from what the page uploaded (bytes is its count of the first)
  *   remove <page> <child>
+ *   unpage <page>
+ *     the page taken out of the section (from 1.0.1680): the page series
+ *     that names it taken off the section node (one_pkg_remove on that
+ *     node), as a section looks after OneNote deleted a page - the page's
+ *     object space stays in the file, and nothing lists it. A page that
+ *     shares its series (from 1.0.1730; before, it was refused) goes out
+ *     of the series, which is written anew (onepkg.h, one_pkg_page_out): a
+ *     subpage alone, a page with subpages so that these become the
+ *     subpages of the page before it. Never the section's only page; and
+ *     what the writer refuses - a page after which one would be left two
+ *     levels below the page before it, the section's first page where it
+ *     has subpages - is said in the log
+ *   unversion <page> <context>
+ *     a version of the page taken off the page's history (from 1.0.1710;
+ *     onepkg.h, one_pkg_remove_version): the version whose page is in that
+ *     context, as the page list names it (onehtml.c, data-c) - its proxy
+ *     off the history's root, in the history's own cell of the page's
+ *     space. The page is not touched; the version's own cell stays in the
+ *     file, and nothing lists it. A version the page does not list any
+ *     more: "gone"
+ *   level <page> <in|out>
+ *     the page made a level deeper ("in": a page becomes a subpage of the
+ *     page before it, a subpage of level 2 one of level 3) or a level less
+ *     deep ("out") - Increase Indent and Decrease Indent of the page list's
+ *     menu (from 1.0.1720; onepkg.h, one_pkg_page_level). Only this page's
+ *     level changes. What would leave a page more than one level below the
+ *     page before it is refused by the writer, and the log says why; the
+ *     view offers a change by the same rule (onehtml.c, data-i and data-d)
  *   move <page> <child> <x> <y>
  *     an outline or a picture of the page to x, y (from 1.0)
  *   ink <page>
@@ -11108,6 +11143,51 @@ static int chg_colour(const struct dsc$descriptor *s, uint32_t *c)
         }
         /* rrggbb to 0x00BBGGRR */
         if (ok) *c = ((rgb >> 16) & 0xFFu) | (rgb & 0xFF00u) | ((rgb & 0xFFu) << 16);
+    }
+    return ok;
+}
+
+/*
+* Function: chg_space
+*
+* Description: One word of a "space" line: the length which (ONE_SPACE_BEFORE,
+*              ONE_SPACE_AFTER or ONE_SPACE_LINE) of the room around a
+*              paragraph's lines. s is the 32 bits of its float as a decimal
+*              number - in *bits then, with its bit set in *has - or "-" for a
+*              length the paragraph does not have, which leaves both as they
+*              are. 1, or 0 for anything else: what is no number, and a number
+*              that is no length (onepkg.h, ONE_SPACE_MAX_BITS).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       s          dsc$descriptor *  const           IN
+*       which      uint32_t          -               IN
+*       has        uint32_t *        -               OUT
+*       bits       uint32_t *        -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if s is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the room around a paragraph's lines)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_space(const struct dsc$descriptor *s, uint32_t which, uint32_t *has, uint32_t *bits)
+{
+    DSC_IN(s);
+    uint64_t v = 0;
+    int ok = 1;
+    if (!(s->dsc$w_length == 1u && ch_at(s, 0) == '-')) {
+        ok = dsc_to_u64(s, &v) && v <= ONE_SPACE_MAX_BITS;
+        if (ok) {
+            *bits = (uint32_t) v;
+            *has |= 1u << which;
+        }
     }
     return ok;
 }
@@ -11360,14 +11440,14 @@ static int chg_int(const struct dsc$descriptor *s, uint32_t *v)
 *              end into the worker's tables (g_chg_*) and spec; the runs' text
 *              turned to UTF-16LE into text, which the spec's text then views.
 *              The lines' order is the page's: the formats and the note tags'
-*              definitions first, then each paragraph with its alignment, tags
-*              and runs - a new table with its cells' (table, cell, endtable:
-*              each cell's paragraphs name their table and cell, one_para).
-*              What the writer checks itself - levels, styles, lists, the runs'
-*              ends against their text, a table's size, widths and cells - it
-*              checks (one_pkg_put_outline); here the form and the tables'
-*              bounds. 1, or 0 for anything that is not what the service
-*              writes.
+*              definitions first, then each paragraph with its alignment, the
+*              room around its lines, its tags and runs - a new table with its
+*              cells' (table, cell, endtable: each cell's paragraphs name their
+*              table and cell, one_para). What the writer checks itself -
+*              levels, styles, lists, the runs' ends against their text, a
+*              table's size, widths and cells - it checks
+*              (one_pkg_put_outline); here the form and the tables' bounds. 1,
+*              or 0 for anything that is not what the service writes.
 *
 * Parameters:
 *
@@ -11395,6 +11475,7 @@ static int chg_int(const struct dsc$descriptor *s, uint32_t *v)
 *   2026-12-21  Bruli       Claude       picture: a new picture among the paragraphs
 *   2026-12-22  Bruli       Claude       align: a paragraph's alignment
 *   2026-12-22  Bruli       Claude       tagdef, tag: note tags and their definitions
+*   2026-12-22  Bruli       Claude       space: the room around a paragraph's lines
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11408,6 +11489,7 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
     static const $DESCRIPTOR(k_tagdef, "tagdef");
     static const $DESCRIPTOR(k_new, "new");
     static const $DESCRIPTOR(k_align, "align");
+    static const $DESCRIPTOR(k_space, "space");
     static const $DESCRIPTOR(k_tag, "tag");
     static const $DESCRIPTOR(k_run, "run");
     static const $DESCRIPTOR(k_was, "was");
@@ -11608,6 +11690,19 @@ static int chg_outline_spec(const struct dsc64$descriptor *d, uint64_t *at, buf 
                 p.align = (uint32_t) v;
                 arr_put(&g_chg_paras, np - 1u, &p, sizeof p);
             }
+        } else if (ok && str$compare_eql(&word, &k_space) == 0) {
+            /* of the paragraph before it, said once and before its text:
+             * three words, each the bits of a float or "-" for none - and
+             * one of them at least is given, or the line would say nothing
+             * (which paragraph may have room the writer checks) */
+            ok = np > 0;
+            if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
+            ok = ok && !p.has_space && !p.nruns &&
+                 chg_word(&line, &pos, &word) && chg_space(&word, ONE_SPACE_BEFORE, &p.has_space, &p.space_before) &&
+                 chg_word(&line, &pos, &word) && chg_space(&word, ONE_SPACE_AFTER, &p.has_space, &p.space_after) &&
+                 chg_word(&line, &pos, &word) && chg_space(&word, ONE_SPACE_LINE, &p.has_space, &p.space_line) &&
+                 p.has_space && pos >= line.dsc$w_length;
+            if (ok) arr_put(&g_chg_paras, np - 1u, &p, sizeof p);
         } else if (ok && str$compare_eql(&word, &k_run) == 0) {
             ok = np > 0;
             if (ok) arr_get(&p, sizeof p, &g_chg_paras, np - 1u);
@@ -11692,6 +11787,465 @@ static one_node *chg_page(const one_doc *doc, const one_xguid *key, one_xguid *s
             found = pg;
     }
     return found;
+}
+
+/*
+* Function: chg_series
+*
+* Description: Where the page pg of doc is listed (onemodel.h,
+*              one_doc_page_series): the section node in *section, its object
+*              space in *space, the page series that names the page in *series.
+*              How many pages that series names; 0 - with nothing set
+*              - where pg is no page of doc or the section does not say.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       doc        one_doc *    const           IN
+*       pg         one_node *   const           IN
+*       space      one_xguid *  -               OUT
+*       section    one_xguid *  -               OUT
+*       series     one_xguid *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page taken out of a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint32_t chg_series(const one_doc *doc, const one_node *pg, one_xguid *space, one_xguid *section,
+                           one_xguid *series)
+{
+    size_t i, n = one_doc_page_count(doc), at = n;
+    for (i = 0; at == n && i < n; i++) {
+        if (one_doc_page(doc, i) == pg) at = i;
+    }
+    return at < n ? one_doc_page_series(doc, at, space, section, series) : 0u;
+}
+
+/*
+* Function: chg_version
+*
+* Description: What lists the version of the page pg of doc whose page is in
+*              the context ctx (onemodel.h, one_doc_version_ids): the page's
+*              object space, the history's context, the history's root and the
+*              version's proxy. The version is found by its context, not by its
+*              number, which changes when a version before it goes. 1, or 0
+*              where the page has no such version (any more).
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       doc        one_doc *    const           IN
+*       pg         one_node *   const           IN
+*       ctx        one_xguid *  const           IN
+*       space      one_xguid *  -               OUT
+*       hctx       one_xguid *  -               OUT
+*       root       one_xguid *  -               OUT
+*       proxy      one_xguid *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a version of a page deleted)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int chg_version(const one_doc *doc, const one_node *pg, const one_xguid *ctx, one_xguid *space,
+                       one_xguid *hctx, one_xguid *root, one_xguid *proxy)
+{
+    size_t i, n = one_doc_page_count(doc), at = n, k, nv;
+    struct dsc64$descriptor who;
+    one_xguid vs, vc;
+    uint64_t when = 0;
+    int found = 0;
+    for (i = 0; at == n && i < n; i++) {
+        if (one_doc_page(doc, i) == pg) at = i;
+    }
+    nv = at < n ? one_doc_version_count(doc, at) : 0u;
+    for (k = 0; !found && k < nv; k++) {
+        found = one_doc_version(doc, at, k, &when, &who, &vs, &vc) && vc.n == ctx->n &&
+                mem_eq(vc.guid, ctx->guid, sizeof vc.guid) && one_doc_version_ids(doc, at, k, space, hctx, root, proxy);
+    }
+    return found;
+}
+
+/* ---- a version of a page (run_oneversion) ----------------------------------
+ *
+ * A page's earlier states are in the section itself (onemodel.h,
+ * one_doc_version): the page of a section lists them, and the editing page
+ * asks for one when its entry is chosen (app.c, h_onenote_version). The
+ * service hands over the section as the host has it now and, beside the
+ * profile, "<profile>.version": its first line "oneversion 1", its second
+ * the page's identity as the view writes it, its third the page's place
+ * among the section's pages (from 1: the address the version's article gets
+ * is built from it), its fourth the version's number, the oldest 1 - as the
+ * page list names it. The output is the version's article (onehtml.h,
+ * one_html_version) - or nothing, an empty file, where the page or the
+ * version is not there any more: someone changed the section meanwhile. */
+
+/*
+* Function: run_oneversion
+*
+* Description: Writes one version of a page of the section in to out, as above:
+*              the parameters read, the section opened, the page found by its
+*              identity and the version by its number - counted from the
+*              oldest, where the history lists the newest first -, the
+*              version's cell read as a document of its own
+*              (one_doc_open_version) and written as its article. An empty out
+*              where the page or the version is gone. WX_OK, WX_ONE_READ or
+*              WX_ONE_WRITE.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
+*               out are not a valid descriptor.
+*               Through diag, diag_begin, diag_host, file_get64, file_put64:
+*               changes dsc_nul and g_diag; writes files, pipes or devices;
+*               opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page's versions)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_oneversion(const struct dsc$descriptor *in, const struct dsc$descriptor *prof,
+                          const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(prof);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_head, "oneversion 1");
+    static const $DESCRIPTOR(k_version, ".version");
+    static const $DESCRIPTOR(d_params, "OneNote: the parameters of a version are not what the service writes");
+    static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
+    static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
+    static const $DESCRIPTOR(d_version, "OneNote: the version of the page could not be opened");
+    static const $DESCRIPTOR(d_html, "OneNote: the version could not be written");
+    buf params, file, html;
+    const struct dsc$descriptor *why = NULL;
+    struct dsc64$descriptor image, who;
+    struct dsc$descriptor line;
+    $DESCRIPTOR_D(path);
+    $DESCRIPTOR_D(code);
+    one_doc *doc = (one_doc *) 0, *vd = (one_doc *) 0;
+    one_node *pg;
+    one_xguid pkey, space, node, vspace, vctx;
+    uint64_t at = 0, place = 0, ver = 0, when = 0;
+    size_t i, n, pi, nv;
+    int rc = WX_OK, owned = 0, ok;
+    buf_init(&params, 0, 1024u);
+    buf_init(&file, 0, ONE_FILE_MAX);
+    buf_init(&html, 0, 0);
+    dsc64_init(&image);
+    ok = $VMS_STATUS_SUCCESS(str$concat(&path, prof, &k_version, DSC_END)) && file_get64(&path, &params) &&
+         onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
+         onesave_line(&params.d, &at, &line) && chg_key(&line, &pkey) &&
+         onesave_line(&params.d, &at, &line) && dsc_to_u64(&line, &place) && place >= 1u &&
+         onesave_line(&params.d, &at, &line) && dsc_to_u64(&line, &ver) && ver >= 1u;
+    if (!ok) {
+        diag(&d_params, NULL);
+        rc = WX_ONE_READ;
+    } else if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+    } else if (cobalt_binary(&file.d, &image, &owned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_open, why, &code);
+        rc = WX_ONE_READ;
+    } else if ((doc = one_doc_open(0, &image, &why)) == (one_doc *) 0) {
+        diag_begin(&d_open, why, &image);
+        rc = WX_ONE_READ;
+    } else {
+        /* the page by its identity, and which of the section's it is */
+        pg = chg_page(doc, &pkey, &space, &node);
+        n = one_doc_page_count(doc);
+        pi = n;
+        for (i = 0; pg && pi == n && i < n; i++) {
+            if (one_doc_page(doc, i) == pg) pi = i;
+        }
+        nv = pi < n ? one_doc_version_count(doc, pi) : 0u;
+        /* the history lists the newest first; the number counts from the
+         * oldest */
+        if (ver <= nv && one_doc_version(doc, pi, nv - (size_t) ver, &when, &who, &vspace, &vctx)) {
+            vd = one_doc_open_version(0, &image, &vspace, &vctx, &why);
+            if (!vd) {
+                diag_begin(&d_version, why, &image);
+                rc = WX_ONE_READ;
+            } else if (one_doc_page_count(vd) && !one_html_version(vd, (size_t) place, (size_t) ver, &html)) {
+                diag(&d_html, NULL);
+                rc = WX_ONE_WRITE;
+            }
+        }
+        /* written also where it is empty: the page or the version is gone */
+        if (rc == WX_OK && !file_put64(out, &html.d)) {
+            diag(&d_html, NULL);
+            rc = WX_ONE_WRITE;
+        }
+    }
+    if (owned) dsc64_free1(&image, 0);
+    str$free1_dx(&path);
+    str$free1_dx(&code);
+    buf_free(&html);
+    buf_free(&file);
+    buf_free(&params);
+    return rc;
+}
+
+/* ---- a page copied into a section (run_onecopy) -----------------------------
+ *
+ * Move/copy of the page list's menu (web/onenote.js; app.c, h_onenote_copy):
+ * the service asks for the request that adds to a section a page with the
+ * content of a page of that section or of another (onepkg.h,
+ * one_pkg_copy_page), with the section the page goes to as the host's
+ * cobalt Query Changes answer gave it (in, a ".one") and the output's name
+ * ending in ".onecopy", where the request goes. Its parameters are in
+ * "<profile>.copy": the first line "onecopy 1", then, a line each, the
+ * random bytes in hexadecimal (the writer needs fresh GUIDs), the time of
+ * the request as a FILETIME in decimal, the page's identity as the view of
+ * its section writes it, "keep" or "new" - whether the copy is named by the
+ * GUID its page is named by (a page that is moved: it is taken out of its
+ * section afterwards) or by one of its own -, and "same" or "other": where
+ * the page is - in the section itself, or in another, which is then the
+ * file "<profile>.from" as the host gave it (a cobalt answer, or the
+ * section's file).
+ *
+ * The copy's title is the name the page list gives the page (onehtml.h,
+ * one_html_page_name), its first 255 characters: what the reader saw when
+ * choosing the page, and nothing the request brings along. The worker's
+ * word goes into "<profile>.result" (onesave_result): "made", or "gone"
+ * where the page is not in its section any more - someone took it away
+ * meanwhile - and no request is written. */
+#define ONECOPY_MAX 8192u   /* the parameters file, at most                   */
+
+/*
+* Function: utf8_units_cut
+*
+* Description: How many bytes of the UTF-8 text t hold its first characters
+*              that make max UTF-16 code units at most - whole characters only
+*              (one of four bytes is two units, any other one): where a title
+*              is cut that may have 255 characters.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       t          dsc64$descriptor *  const           IN
+*       max        size_t              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if t is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static size_t utf8_units_cut(const struct dsc64$descriptor *t, size_t max)
+{
+    DSC64_IN(t);
+    size_t n = (size_t) t->dsc64$q_length, i = 0, units = 0, len, u;
+    int more = 1;
+    while (more && i < n) {
+        unsigned c = rd_u8(t, i);
+        len = c < 0x80u ? 1u : c < 0xE0u ? 2u : c < 0xF0u ? 3u : 4u;
+        u = len == 4u ? 2u : 1u;
+        more = units + u <= max && len <= n - i;
+        if (more) {
+            units += u;
+            i += len;
+        }
+    }
+    return i;
+}
+
+/*
+* Function: run_onecopy
+*
+* Description: The request that adds to the section in a copy of a page (see
+*              above): the parameters read from the file beside the profile
+*              prof, the section unwrapped (cobalt_binary), the section the
+*              page is in read - the same, or the file beside the profile - and
+*              opened, the page found by its identity (chg_page) and named as
+*              the page list names it, the request made (one_pkg_copy_page) and
+*              written to out, with the word "made" beside the profile - or
+*              "gone" and no request where the page is not there any more. Exit
+*              codes as for a section: WX_ONE_READ (parameters, or a section
+*              that cannot be read), WX_ONE_WRITE (no request made or written),
+*              with the reason in the note.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       in         dsc$descriptor *  const           IN
+*       prof       dsc$descriptor *  const           IN
+*       out        dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
+*               out are not a valid descriptor.
+*               Through diag, diag_begin, diag_host, file_get64, file_put64,
+*               onesave_result and 1 more: changes dsc_nul, g_diag, g_rnd_at,
+*               g_rnd_bytes and g_rnd_n; writes files, pipes or devices; opens
+*               or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (a page copied into a section)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int run_onecopy(const struct dsc$descriptor *in, const struct dsc$descriptor *prof,
+                       const struct dsc$descriptor *out)
+{
+    DSC_IN(in);
+    DSC_IN(prof);
+    DSC_IN(out);
+    static const $DESCRIPTOR(k_head, "onecopy 1");
+    static const $DESCRIPTOR(k_copy, ".copy");
+    static const $DESCRIPTOR(k_from, ".from");
+    static const $DESCRIPTOR(k_keep, "keep");
+    static const $DESCRIPTOR(k_new, "new");
+    static const $DESCRIPTOR(k_same, "same");
+    static const $DESCRIPTOR(k_other, "other");
+    static const $DESCRIPTOR(w_made, "made");
+    static const $DESCRIPTOR(w_gone, "gone");
+    static const $DESCRIPTOR(d_params, "OneNote: the parameters of a page's copy are not what the service writes");
+    static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
+    static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
+    static const $DESCRIPTOR(d_from, "OneNote: the section the page is copied from could not be read");
+    static const $DESCRIPTOR(d_from_open, "OneNote: the section the page is copied from could not be opened");
+    static const $DESCRIPTOR(d_make, "OneNote: the request for a page's copy could not be made");
+    static const $DESCRIPTOR(d_write, "OneNote: the request for a page's copy could not be written");
+    buf params, file, from;
+    struct dsc$descriptor line, name8;
+    struct dsc64$descriptor image, source, req, detail, name, text16, title16;
+    $DESCRIPTOR_D(ppath);
+    $DESCRIPTOR_D(fpath);
+    $DESCRIPTOR_D(w16);
+    $DESCRIPTOR_D(code);
+    const struct dsc$descriptor *why = NULL;
+    one_doc *doc = (one_doc *) 0;
+    one_node *pg;
+    one_xguid pkey, space, node;
+    uint64_t at = 0, created = 0;
+    size_t i, n, pi;
+    unsigned int st = ONE_S_OK;
+    int rc = WX_OK, ok, owned = 0, sowned = 0, keep = 0, other = 0, gone = 0;
+
+    buf_init(&params, 0, ONECOPY_MAX);
+    buf_init(&file, 0, ONE_FILE_MAX);
+    buf_init(&from, 0, ONE_FILE_MAX);
+    dsc64_init(&image);
+    dsc64_init(&source);
+    dsc64_init(&req);
+    ok = $VMS_STATUS_SUCCESS(str$concat(&ppath, prof, &k_copy, DSC_END)) &&
+         $VMS_STATUS_SUCCESS(str$concat(&fpath, prof, &k_from, DSC_END)) && file_get64(&ppath, &params) &&
+         onesave_line(&params.d, &at, &line) && str$compare_eql(&line, &k_head) == 0 &&
+         onesave_line(&params.d, &at, &line) && rnd_from_hex(&line) && onesave_line(&params.d, &at, &line) &&
+         dsc_to_u64(&line, &created) && onesave_line(&params.d, &at, &line) && chg_key(&line, &pkey) &&
+         onesave_line(&params.d, &at, &line);
+    if (ok) {
+        keep = str$compare_eql(&line, &k_keep) == 0;
+        ok = (keep || str$compare_eql(&line, &k_new) == 0) && onesave_line(&params.d, &at, &line);
+    }
+    if (ok) {
+        other = str$compare_eql(&line, &k_other) == 0;
+        ok = other || str$compare_eql(&line, &k_same) == 0;
+    }
+    if (!ok) {
+        diag(&d_params, NULL);
+        rc = WX_ONE_READ;
+    } else if (!file_get64(in, &file)) {
+        diag(&d_read, NULL);
+        rc = WX_ONE_READ;
+    } else if (cobalt_binary(&file.d, &image, &owned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_open, why, &code);
+        rc = WX_ONE_READ;
+    } else if (other && !file_get64(&fpath, &from)) {
+        diag(&d_from, NULL);
+        rc = WX_ONE_READ;
+    } else if (other && cobalt_binary(&from.d, &source, &sowned, &code, &why) != ONE_S_OK) {
+        diag_host(&d_from_open, why, &code);
+        rc = WX_ONE_READ;
+    } else {
+        /* the page's own section: the same bytes, a view of them */
+        if (!other) dsc64_part(&source, &image, 0, image.dsc64$q_length);
+        doc = one_doc_open(0, &source, &why);
+        if (!doc) {
+            diag_begin(&d_from_open, why, &source);
+            rc = WX_ONE_READ;
+        } else {
+            /* the page by its identity, and which of the section's it is:
+             * the list names it by its place */
+            pg = chg_page(doc, &pkey, &space, &node);
+            n = one_doc_page_count(doc);
+            pi = n;
+            for (i = 0; pg && pi == n && i < n; i++) {
+                if (one_doc_page(doc, i) == pg) pi = i;
+            }
+            gone = pi == n;
+            if (!gone) {
+                /* its name in the list (a view of the document's text,
+                 * which lives until the process ends), cut to what a title
+                 * may hold, as UTF-16LE. utf8_to_utf16_dx ends the text
+                 * with a code unit of 0; the writer takes the title
+                 * without one (run_onepage) */
+                one_html_page_name(doc, pi, &name);
+                dsc64_init(&title16);
+                ok = $VMS_STATUS_SUCCESS(dsc64_text(&name8, &name, 0, utf8_units_cut(&name, 255u)));
+                if (ok && name8.dsc$w_length)
+                    ok = $VMS_STATUS_SUCCESS(utf8_to_utf16_dx(&w16, &name8)) && w16.dsc$w_length >= 2u;
+                if (ok && w16.dsc$w_length) {
+                    dsc64_of(&text16, &w16);
+                    dsc64_part(&title16, &text16, 0, text16.dsc64$q_length - 2u);
+                }
+                st = ok ? one_pkg_copy_page(0, &image, &source, onesave_rnd, &space, &node, &title16, keep, created,
+                                            &req, &why)
+                        : ONE_E_NOMEM;
+                gone = st == ONE_E_GONE;
+            }
+            if (gone) {
+                if (!onesave_result(prof, &w_gone)) rc = WX_ONE_WRITE;
+            } else if (st != ONE_S_OK) {
+                if (why) dsc64_of(&detail, why);
+                diag(&d_make, why ? &detail : NULL);
+                rc = WX_ONE_WRITE;
+            } else if (!file_put64(out, &req) || !onesave_result(prof, &w_made)) {
+                diag(&d_write, NULL);
+                rc = WX_ONE_WRITE;
+            }
+        }
+    }
+    if (req.dsc64$pq_pointer) dsc64_free1(&req, 0);
+    if (sowned) dsc64_free1(&source, 0);
+    if (owned) dsc64_free1(&image, 0);
+    mem_fill(g_rnd_bytes, 0, sizeof g_rnd_bytes);
+    str$free1_dx(&w16);
+    str$free1_dx(&ppath);
+    str$free1_dx(&fpath);
+    str$free1_dx(&code);
+    buf_free(&from);
+    buf_free(&file);
+    buf_free(&params);
+    return rc;
 }
 
 /*
@@ -11927,13 +12481,15 @@ static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$d
 *              (chg_find), for a move the child among the page's own
 *              (chg_child), for ink and Arrange the children they name -, the
 *              request made (one_pkg_put_outline, one_pkg_new_picture,
-*              one_pkg_remove, one_pkg_move, one_pkg_ink, one_pkg_arrange) and
-*              written to out, and "made" written to "<profile>.result"; "gone"
-*              there, and no request, where the page, the outline, a content or
-*              the child is not there any more. Exit codes as for a section:
-*              WX_ONE_READ (parameters that are not what the service writes, a
-*              section or a picture that cannot be read), WX_ONE_WRITE (no
-*              request made or written), with the reason in the note.
+*              one_pkg_remove, one_pkg_move, one_pkg_ink, one_pkg_arrange,
+*              one_pkg_remove_version, one_pkg_page_level, one_pkg_page_out)
+*              and written to out, and "made" written to "<profile>.result";
+*              "gone" there, and no request, where the page, the outline, a
+*              content or the child is not there any more. Exit codes as for a
+*              section: WX_ONE_READ (parameters that are not what the service
+*              writes, a section or a picture that cannot be read),
+*              WX_ONE_WRITE (no request made or written), with the reason in
+*              the note.
 *
 * Parameters:
 *
@@ -11962,6 +12518,10 @@ static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$d
 *   2026-12-21  Bruli       Claude       A table kept by its identity
 *   2026-12-21  Bruli       Claude       A picture paragraph's files; a new picture with its author
 *   2026-12-22  Bruli       Claude       A picture's files written anew (repair)
+*   2026-12-22  Bruli       Claude       unpage: a page taken out of the section (its series off the section node)
+*   2026-12-22  Bruli       Claude       "unversion": a version taken off its page's history
+*   2026-12-22  Bruli       Claude       "level": a page made a subpage, or a subpage a page
+*   2026-12-22  Bruli       Claude       unpage: a page out of a series it shares (one_pkg_page_out)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -11979,12 +12539,19 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     static const $DESCRIPTOR(k_outline, "outline");
     static const $DESCRIPTOR(k_picture, "picture");
     static const $DESCRIPTOR(k_remove, "remove");
+    static const $DESCRIPTOR(k_unpage, "unpage");
+    static const $DESCRIPTOR(k_unversion, "unversion");
+    static const $DESCRIPTOR(k_level, "level");
+    static const $DESCRIPTOR(k_in, "in");
+    static const $DESCRIPTOR(k_out, "out");
     static const $DESCRIPTOR(k_move, "move");
     static const $DESCRIPTOR(k_ink, "ink");
     static const $DESCRIPTOR(k_arrange, "arrange");
     static const $DESCRIPTOR(k_repair, "repair");
     static const $DESCRIPTOR(k_new, "new");
     static const $DESCRIPTOR(w_gone, "gone");
+    static const $DESCRIPTOR(y_only, "the section's only page is not taken out of it");
+    static const $DESCRIPTOR(y_unlisted, "no page series is known that lists the page");
     static const $DESCRIPTOR(d_params, "OneNote: the parameters of a change are not what the service writes");
     static const $DESCRIPTOR(d_read, "OneNote: the section file could not be read");
     static const $DESCRIPTOR(d_open, "OneNote: the section could not be opened");
@@ -12010,7 +12577,7 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
     size_t pos = 0, i;
     float x = 0, y = 0, w = 0, h = 0, nw = 0, nh = 0;
     unsigned int st = ONE_S_OK, how = 0;
-    int rc = WX_OK, ok, owned = 0, fresh = 0, gone = 0;
+    int rc = WX_OK, ok, owned = 0, fresh = 0, gone = 0, deeper = 0;
 
     buf_init(&params, 0, ONECHANGE_MAX);
     buf_init(&file, 0, ONE_FILE_MAX);
@@ -12066,10 +12633,21 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 rc = WX_ONE_READ;
             }
         }
-    } else if (ok && (str$compare_eql(&op, &k_remove) == 0 || str$compare_eql(&op, &k_repair) == 0)) {
-        /* "remove <page> <child>", "repair <page> <picture>" */
+    } else if (ok && (str$compare_eql(&op, &k_remove) == 0 || str$compare_eql(&op, &k_repair) == 0 ||
+                      str$compare_eql(&op, &k_unversion) == 0)) {
+        /* "remove <page> <child>", "repair <page> <picture>", "unversion
+         * <page> <context>": the context a version's page is in, as the
+         * page list names the version (onehtml.c, data-c) */
         ok = chg_word(&line, &pos, &word) && chg_key(&word, &child) && pos >= line.dsc$w_length &&
              at >= params.d.dsc64$q_length;
+    } else if (ok && str$compare_eql(&op, &k_unpage) == 0) {
+        /* "unpage <page>": the page alone */
+        ok = pos >= line.dsc$w_length && at >= params.d.dsc64$q_length;
+    } else if (ok && str$compare_eql(&op, &k_level) == 0) {
+        /* "level <page> <in|out>": the page and which way its level goes */
+        ok = chg_word(&line, &pos, &word) && pos >= line.dsc$w_length && at >= params.d.dsc64$q_length;
+        deeper = ok && str$compare_eql(&word, &k_in) == 0;
+        ok = ok && (deeper || str$compare_eql(&word, &k_out) == 0);
     } else if (ok && str$compare_eql(&op, &k_move) == 0) {
         /* "move <page> <child> <x> <y>": the child and where it goes, in
          * half-inches from the page's corner (one_pkg_move bounds them) */
@@ -12178,6 +12756,44 @@ static int run_onechange(const struct dsc$descriptor *in, const struct dsc$descr
                 st = one_pkg_arrange(0, &image, onesave_rnd, &space, &pnode, &kids, how, &req, &why);
             } else if (str$compare_eql(&op, &k_repair) == 0) {
                 st = one_pkg_refile(0, &image, onesave_rnd, &space, &child, &req, &why);
+            } else if (str$compare_eql(&op, &k_unpage) == 0) {
+                /* the page out of the section. Where its series names it
+                 * alone, the series goes off the section node, which is
+                 * that node's child as an outline is a page's; where the
+                 * series names others too - the page's subpages, or the
+                 * page it is a subpage of -, the page goes out of the
+                 * series, which is written anew (one_pkg_page_out reads
+                 * where the page stands in the section as the host has it
+                 * now). Never the last page: a section without one is read
+                 * as a file that does not list its pages (onemodel.c,
+                 * one_doc_open) */
+                one_xguid sspace, section, series;
+                uint32_t named = chg_series(doc, pg, &sspace, &section, &series);
+                if (one_doc_page_count(doc) < 2u) {
+                    st = ONE_E_UNSUPPORTED;
+                    why = &y_only;
+                } else if (named == 0u) {
+                    st = ONE_E_UNSUPPORTED;
+                    why = &y_unlisted;
+                } else if (named == 1u) {
+                    st = one_pkg_remove(0, &image, onesave_rnd, &sspace, &section, &series, &req, &why);
+                } else {
+                    st = one_pkg_page_out(0, &image, onesave_rnd, &space, created, &req, &why);
+                }
+            } else if (str$compare_eql(&op, &k_level) == 0) {
+                /* the page a level deeper or less deep: the writer reads
+                 * where the page stands in the section as the host has it
+                 * now, and refuses a change that does not fit it */
+                st = one_pkg_page_level(0, &image, onesave_rnd, &space, deeper, created, &req, &why);
+            } else if (str$compare_eql(&op, &k_unversion) == 0) {
+                /* the version off the page's history: its proxy off the
+                 * history's root, in the history's own cell of the page's
+                 * space - the page is not touched. A version the page does
+                 * not list is gone: someone deleted it meanwhile */
+                one_xguid vspace, hctx, root, proxy;
+                st = chg_version(doc, pg, &child, &vspace, &hctx, &root, &proxy)
+                         ? one_pkg_remove_version(0, &image, onesave_rnd, &vspace, &hctx, &root, &proxy, &req, &why)
+                         : ONE_E_GONE;
             } else {
                 st = one_pkg_remove(0, &image, onesave_rnd, &space, &pnode, &child, &req, &why);
             }
@@ -12265,15 +12881,18 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *              edits beside the profile (run_onesave); ".one" and ".onepage":
 *              the request that adds a page to the section (run_onepage);
 *              ".one" and ".onechange": the request that changes one of its
-*              pages as described beside the profile (run_onechange);
-*              ".cobalt": the host's answer to a Put Changes read (run_oneput);
-*              ".onenew": the request that makes a new section (run_onenew);
-*              ".one" alone: the HTML of the section's pages (run_onenote,
-*              without LibreOffice); ".onetoc2": a notebook's table of contents
-*              (run_onetoc); anything else: the document converted to argv[4],
-*              a PDF (run). Sets up the notes' paths and the fault report's
-*              output, starts the watch thread on Windows, and returns the exit
-*              code of the work (WX_ARGS for a wrong number of arguments).
+*              pages as described beside the profile (run_onechange); ".one"
+*              and ".onever": a version of one of its pages (run_oneversion);
+*              ".one" and ".onecopy": the request that adds a copy of a page to
+*              it (run_onecopy); ".cobalt": the host's answer to a Put Changes
+*              read (run_oneput); ".onenew": the request that makes a new
+*              section (run_onenew); ".one" alone: the HTML of the section's
+*              pages (run_onenote, without LibreOffice); ".onetoc2": a
+*              notebook's table of contents (run_onetoc); anything else: the
+*              document converted to argv[4], a PDF (run). Sets up the notes'
+*              paths and the fault report's output, starts the watch thread on
+*              Windows, and returns the exit code of the work (WX_ARGS for a
+*              wrong number of arguments).
 *
 * Parameters:
 *
@@ -12284,7 +12903,7 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 * Side effects: Changes g_alias_path, g_before, g_diag, g_diag_path,
 *               g_fonts_path, g_list_path, g_seen, g_t0 and g_want_path.
 *               Through dsc_set_fatal_output, run, run_edit, run_onechange,
-*               run_onenew, run_onenote and 5 more: changes dsc_nul, g_all,
+*               run_onecopy, run_onenew and 7 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
 *               g_chg_tagdefs_ and 52 more; writes files, pipes or devices;
 *               opens or creates files; starts threads; loads libraries into
@@ -12303,6 +12922,7 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *   2026-12-13  Bruli       Claude       The work chosen in one chain to one return; name endings by ends_in
 *   2026-12-18  Bruli       Claude       A section to a ".onechange": a change to a page (run_onechange)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-22  Bruli       Claude       A section to a ".onecopy": a page copied into it (run_onecopy)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -12321,6 +12941,8 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
     static const $DESCRIPTOR(x_toc, ".onetoc2");
     static const $DESCRIPTOR(x_page, ".onepage");
     static const $DESCRIPTOR(x_change, ".onechange");
+    static const $DESCRIPTOR(x_version, ".onever");
+    static const $DESCRIPTOR(x_copy, ".onecopy");
     static const $DESCRIPTOR(x_cobalt, ".cobalt");
     static const $DESCRIPTOR(x_new, ".onenew");
     struct dsc$descriptor a1, a2, a3, a4;
@@ -12375,6 +12997,14 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
         /* a section to a change's request: an outline, a picture, a removal
          * on one of its pages, described beside the profile */
         rc = run_onechange(&a3, &a2, &a4);
+    } else if (ends_in(&a3, &x_one) && ends_in(&a4, &x_version)) {
+        /* a section to a version of one of its pages, named beside the
+         * profile: the version's article */
+        rc = run_oneversion(&a3, &a2, &a4);
+    } else if (ends_in(&a3, &x_one) && ends_in(&a4, &x_copy)) {
+        /* a section to the request that adds a copy of a page to it - a
+         * page of its own or of the section beside the profile */
+        rc = run_onecopy(&a3, &a2, &a4);
     } else if (ends_in(&a3, &x_cobalt)) {
         /* the host's answer to a cobalt Put Changes the service sent (it
          * names the file so): its outcome beside the profile; the output
