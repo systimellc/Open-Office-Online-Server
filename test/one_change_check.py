@@ -93,8 +93,9 @@ And for each change what the page shows:
            children, says nothing and lies under all; the request the page
            node again, nothing new;
   table    a new outline at 2, 30 half-inches (96, 1440 px), 14 wide: a
-           paragraph, a table with its borders, its columns 49, 144 and 120
-           px wide (1.031, 3 and 2.5 half-inches), two rows of three cells,
+           paragraph, a table with its borders, its columns' cells 1.031,
+           3 and 2.5 half-inches wide (drawn a cell's frame wider: 56, 151
+           and 127 px), two rows of three cells,
            each with its row and column as text, the middle one of the second
            row with a bullet a level deeper, the last one an empty line, the
            table marked as one the editor may rewrite (data-t, data-l); a
@@ -143,6 +144,20 @@ def view(lokworker, path):
         subprocess.run([lokworker, "-", os.path.join(d, "profile"), path, out], capture_output=True)
         html = open(out, "rb").read().decode("utf-8", "replace") if os.path.exists(out) else ""
     return re.findall(r'<article class="page".*?</article>', html, re.S)
+
+
+def font_marks(lokworker, path):
+    """the fonts the view marks for the server (onehtml.c, fonts_note: the
+    server writes a rule in each mark's place where its stylesheet has none
+    for the font - src/common/onefont.h): (the names, whether the marks stand
+    in one <style> element after the last page)"""
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "view.html")
+        subprocess.run([lokworker, "-", os.path.join(d, "profile"), path, out], capture_output=True)
+        html = open(out, "rb").read().decode("utf-8", "replace") if os.path.exists(out) else ""
+    style = re.findall(r'<style>((?:\{\{@font [A-Za-z0-9 _-]{1,31}\}\})+)</style>', html)
+    names = re.findall(r'\{\{@font ([^}]*)\}\}', html)
+    return names, len(style) == 1 and html.rfind("</article>") < html.find("<style>{{@font ")
 
 
 def boxes(page):
@@ -331,10 +346,15 @@ def main(argv):
               "a paragraph at level 3, two steps in")
         check('data-li="n" data-n="1."' in attrs[5] and texts[5] == "One" and
               'data-li="n" data-n="2."' in attrs[6] and texts[6] == "Two", "\"One\" and \"Two\" numbered 1. and 2.")
-        check('data-s="10"' in attrs[7] and "font-family:'Consolas'" in attrs[7] and
+        check('data-s="10"' in attrs[7] and "font-family:'Consolas','Consolas @face';" in attrs[7] and
               texts[7] == '<span style="text-decoration: line-through;font-size:12pt;'
-                          'font-family:\'Courier New\';">struck</span>',
-              "Code (Consolas) with \"struck\" struck through in Courier New at 12 points")
+                          'font-family:\'Courier New\',\'Courier New @face\',\'Courier\';">struck</span>',
+              "Code (Consolas) with \"struck\" struck through in Courier New at 12 points - each font named as "
+              "the family and as the family a rule declares, and after them the family its name begins with")
+        marked, placed = font_marks(lokworker, after)
+        check({"Calibri", "Consolas", "Courier New"} <= set(marked) and len(marked) == len(set(marked)) and placed,
+              "the view marks each font its texts name for the server, once, in one <style> element after the "
+              "last page: the server writes the rule for it there, or has one %s" % (sorted(marked),))
         check(texts[8] == "<br>", "an empty paragraph as an empty line")
         check('data-l="2" data-s="2"' in attrs[9] and
               texts[9] == 'E=mc<span style="vertical-align:super;font-size:smaller;">2</span>',
@@ -678,13 +698,15 @@ def main(argv):
               "rewrite")
         tab = re.search(r'<table class="tb" data-t="[0-9a-f]{32}\.[0-9]+" data-l="1"([^>]*)><colgroup>(.*?)</colgroup>\n'
                         r'(.*?)</table>', tb, re.S)
-        cols = re.findall(r'<col style="width:([0-9]+)px">', tab.group(2)) if tab else []
+        cols = re.findall(r'<col style="width:([0-9]+)px" data-w="([0-9]+\.[0-9]{3})">', tab.group(2)) if tab else []
         rows = re.findall(r'<tr>(.*?)</tr>', tab.group(3), re.S) if tab else []
         cells = [re.findall(r'<td>(.*?)</td>', r, re.S) for r in rows]
         texts = [[[t for _, t in paras(c)] for c in r] for r in cells]
         print("       %s | %s" % (cols, texts))
-        check(cols == ["49", "144", "120"] and len(rows) == 2 and [len(r) for r in cells] == [3, 3],
-              "a table with its borders, its columns 49, 144 and 120 px wide, two rows of three cells")
+        check(cols == [("56", "1.031"), ("151", "3.000"), ("127", "2.500")] and len(rows) == 2 and
+              [len(r) for r in cells] == [3, 3],
+              "a table with its borders, its columns as wide as their cells' 1.031, 3 and 2.5 half-inches and a "
+              "cell's frame more - 56, 151 and 127 px -, two rows of three cells")
         check(texts == [[["R1 C1"], ["R1 C2"], ["R1 C3"]], [["R2 C1"], ["R2 C2", "nested"], ["<br>"]]] and
               'data-l="2"' in cells[1][1] and paras(cells[1][1])[0][0].count('data-l="1"') == 1,
               "each cell with its text; the second row's middle cell with a paragraph a level deeper; the last an "

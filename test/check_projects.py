@@ -234,12 +234,32 @@ def main():
         sln = f.read()
     listed = dict((m.group(2).replace("\\", "/"), m.group(3).upper())
                   for m in re.finditer(r'(?m)^Project\("\{[0-9A-Fa-f-]+\}"\) = "([^"]+)", "([^"]+)", "(\{[0-9A-Fa-f-]+\})"', sln))
+    # the entropy daemon (base/entropyd): a program of the base library's
+    # tree, built by this solution as well, because the package installs it
+    entd = ET.parse(os.path.join(ROOT, "base", "projects", "entropyd.vcxproj")).getroot()
+    entd_guid = (entd.find(".//%sProjectGuid" % NS).text or "").upper()
+    entd_kind = entd.find(".//%sConfigurationType" % NS).text
+    entd_refs = [(os.path.basename(e.get("Include").replace("\\", "/")), (e.find(NS + "Project").text or "").upper())
+                 for e in entd.iter(NS + "ProjectReference")]
     check(all(listed.get("%s/%s.vcxproj" % (proj[n].where, n)) == proj[n].guid for n in names) and
           "installer/wix/WopiServerSetupWix.wixproj" in listed and
           "installer/wrapper/wopisetup.vcxproj" in listed and "projects/BuildVersion.vcxproj" in listed and
-          "projects/languages.vcxproj" in listed and len(listed) == 9,
-          "the solution lists the four C projects, the base library, the language DLLs, the package (WiX), the "
-          "wizard, and BuildVersion - and no other package: the Visual Studio setup project is retired")
+          "projects/languages.vcxproj" in listed and listed.get("base/projects/entropyd.vcxproj") == entd_guid and
+          len(listed) == 10,
+          "the solution lists the four C projects, the base library, the entropy daemon, the language DLLs, the "
+          "package (WiX), the wizard, and BuildVersion - and no other package: the Visual Studio setup project is "
+          "retired")
+    # ... into the directory the package takes its programs from: both
+    # property sheets put a program below the solution's bin directory
+    def outdirs(path):
+        return [e.text for e in ET.parse(os.path.join(ROOT, *path)).getroot().iter(NS + "OutDir")]
+    with open(os.path.join(ROOT, "base", "Base.sln"), encoding="utf-8-sig") as f:
+        base_sln = f.read()
+    check(entd_kind == "Application" and entd_refs == [("base.vcxproj", proj["base"].guid)] and
+          outdirs(("projects", "common.props")) == outdirs(("base", "projects", "common.props")) ==
+          ["$(SolutionDir)bin\\$(Platform)\\$(Configuration)\\"] and entd_guid in base_sln.upper(),
+          "the entropy daemon is a program that links the base library, built to where the server's programs are "
+          "built (bin\\x64\\<configuration> of the solution it is built by), and still a project of Base.sln")
     # --- 4b. the version numbers of a build come first. BuildVersion
     # stamps them in its pre-build step; every other project depends on it,
     # so nothing is compiled or packaged before - also when projects are
@@ -261,19 +281,20 @@ def main():
                          sln.replace("\r\n", "\n")):
         deps[m.group(1).replace("\\", "/")] = set(g.upper() for g in re.findall(r"(\{[0-9A-Fa-f-]+\}) = ", m.group(2)))
     late = sorted(p for p in listed if p != "projects/BuildVersion.vcxproj" and bv_guid not in deps.get(p, set()))
-    check(len(deps) == 9 and not late,
+    check(len(deps) == 10 and not late,
           "every other project of the solution depends on BuildVersion%s" % (late and " - NOT " + ", ".join(late) or ""))
-    programs = set(proj[n].guid for n in names if proj[n].kind == "Application")
-    check(deps.get("installer/wix/WopiServerSetupWix.wixproj", set()) >= programs and len(programs) == 2 and
+    programs = set(proj[n].guid for n in names if proj[n].kind == "Application") | {entd_guid}
+    check(deps.get("installer/wix/WopiServerSetupWix.wixproj", set()) >= programs and len(programs) == 3 and
           deps.get("installer/wrapper/wopisetup.vcxproj", set()) >= {listed.get("installer/wix/WopiServerSetupWix.wixproj")},
-          "the package is built after the two programs it packs, the wizard after the package it embeds")
+          "the package is built after the three programs it packs - the service, the worker, the entropy daemon -, "
+          "the wizard after the package it embeds")
     # Visual Studio names a project after its file, and a solution holds
     # no two projects of one name. A solution file written by hand can say
     # otherwise and is then not what Visual Studio would have written.
     called = [(m.group(1), os.path.splitext(os.path.basename(m.group(2).replace("\\", "/")))[0])
               for m in re.finditer(r'(?m)^Project\("\{[0-9A-Fa-f-]+\}"\) = "([^"]+)", "([^"]+)", "\{[0-9A-Fa-f-]+\}"', sln)]
     misnamed = sorted("%s (file %s)" % c for c in called if c[0] != c[1])
-    check(len(called) == 9 and not misnamed and len(set(n.lower() for n, _ in called)) == 9,
+    check(len(called) == 10 and not misnamed and len(set(n.lower() for n, _ in called)) == 10,
           "each project is listed under the name of its file, and no two have the same%s"
           % (misnamed and " - NOT " + ", ".join(misnamed) or ""))
 
@@ -337,12 +358,25 @@ def main():
         check(False, "Product.wxs is well-formed XML - NOT: %s" % e)
     files = dict((e.get("Name"), e.get("Source")) for e in wix.iter(W + "File"))
     want_files = {"wopisvc.exe": "$(var.BinDir)\\wopisvc.exe", "lokworker.exe": "$(var.BinDir)\\lokworker.exe",
-                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\COPYING.LESSER", "systime.ico": "$(var.InstallerDir)\\systime.ico",
+                  "entropyd.exe": "$(var.BinDir)\\entropyd.exe",
+                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\COPYING.LESSER",
+                  "COPYING.entropyd.txt": "$(var.RepoRoot)\\base\\entropyd\\COPYING",
+                  "systime.ico": "$(var.InstallerDir)\\systime.ico",
                   "WopiFarm.psm1": "$(var.PsModuleDir)\\WopiFarm.psm1", "WopiFarm.psd1": "$(var.PsModuleDir)\\WopiFarm.psd1"}
-    check(files == want_files and len(list(wix.iter(W + "File"))) == 6,
-          "the package installs the two programs, the licence, the icon and the PowerShell module of the farm, "
-          "and nothing else - no DLL of Windows as a copy from the build machine (0.2.390 shipped five) %s"
-          % sorted(files))
+    check(files == want_files and len(list(wix.iter(W + "File"))) == 8,
+          "the package installs the three programs - the service, the worker, the entropy daemon -, the licences "
+          "of the server and of the daemon, the icon and the PowerShell module of the farm, and nothing else - no "
+          "DLL of Windows as a copy from the build machine (0.2.390 shipped five) %s" % sorted(files))
+    # The daemon has a licence of its own, and the package says so where
+    # an administrator sees it (the package's properties); the text that
+    # is installed beside the program is that licence.
+    gpl = read("base", "entropyd", "COPYING")
+    packed = [e.get("Comments") for e in wix.iter(W + "Package")]
+    check("GNU GENERAL PUBLIC LICENSE" in gpl[:200] and "Version 3" in gpl[:200] and
+          len(packed) == 1 and "LGPL-2.1-or-later" in packed[0] and "entropyd.exe" in packed[0] and
+          "GPL-3.0-only" in packed[0] and "GPL-3.0-only" in read("base", "projects", "entropyd.vcxproj"),
+          "the entropy daemon's licence, the GNU General Public License 3, is installed beside it, and the package "
+          "names both licences %s" % packed)
     # the module where Windows PowerShell finds it by its name, packed from
     # the copy the WiX project signs - never from the sources
     dirs = dict((d.get("Id"), d) for d in wix.iter(W + "Directory"))
@@ -366,7 +400,7 @@ def main():
           "the WiX project signs (target WopiPowerShellModule)")
     feature = [c.get("Id") for f in wix.iter(W + "Feature") for c in f.iter(W + "ComponentRef")]
     comps = [c.get("Id") for c in wix.iter(W + "Component")]
-    check(sorted(feature) == sorted(comps) and len(comps) == 6 and
+    check(sorted(feature) == sorted(comps) and len(comps) == 8 and
           all(c.get("Win64") == "yes" and c.get("Guid") == "*" for c in wix.iter(W + "Component")),
           "each file is a 64-bit component of its own, with a code WiX derives from its path, and all of them are "
           "in the one feature")
@@ -552,18 +586,126 @@ def main():
     # uses for them; and the defaults setup.c writes where there is none
     value = dict((name, rv) for rv, name in re.findall(r'const DESCRIPTOR_W\((rv_\w+), L"(\w+)"\);', wincfg_c))
     written = dict((rv, int(v)) for rv, v in re.findall(r"dflt_dw\(k, &(rv_\w+), (\d+)\);", setup_c))
-    unread = sorted(r[1] for r in rows if r[1] not in value)
-    check(rows and not unread,
-          "the wizard pre-fills each field from a registry value the service reads%s"
-          % (unread and " - NOT " + ", ".join(unread) or ""))
+    # The entropy daemon's fields are on a page of their own (ENTD_PAGE)
+    # and are pre-filled from the daemon's own key - the values the daemon
+    # reads at every start - and, where that has none, from what the
+    # product's key keeps for it under "Entropyd" and the same name.
+    entd_page = int((re.search(r"#define ENTD_PAGE (\d+)", wizard_c) or [0, "0"])[1])
+    unread = sorted(r[1] for r in rows if (r[3] != entd_page and r[1] not in value) or
+                    (r[3] == entd_page and "Entropyd" + r[1] not in value))
+    check(rows and entd_page and not unread,
+          "the wizard pre-fills each field from a registry value of the product (wincfg.c: the service's "
+          "settings) - the entropy daemon's from the daemon's own key, and from what the product's key keeps "
+          "for it under Entropyd and the name%s" % (unread and " - NOT " + ", ".join(unread) or ""))
+    # The entropy daemon's service. It has no command line: the daemon
+    # reads its settings from its service's key at every start
+    # (base/entropyd/src/entropyd.c, settings; plat_win.c, plat_setting),
+    # and the installation writes them there (setup.c, entd_settings). The
+    # names are the same in the daemon, the installation and the wizard;
+    # the dialogs offer every setting the daemon has on Windows - all but
+    # the kernel feed, which Windows has no way for; and each is kept
+    # under the product's key, as Entropyd and its name, while there is no
+    # service (wincfg.c).
+    daemon = read("base", "entropyd", "src", "entropyd.c")
+    plat_h = read("base", "entropyd", "src", "plat.h")
+    plat_win = read("base", "entropyd", "src", "plat_win.c")
+    parse = re.search(r"\nstatic int parse\(.*?\n}\n", daemon, re.S)
+    reads = sorted(re.findall(r'static const \$DESCRIPTOR\(o_\w+, "(--[a-z-]+)"\);', parse.group(0))) if parse else []
+    settings = re.search(r"\nstatic int settings\(.*?\n}\n", daemon, re.S)
+    entd_names = sorted(re.findall(r'static const \$DESCRIPTOR\(s_\w+, "(\w+)"\);', settings.group(0))) if settings else []
+    writes = sorted(re.findall(r'static const DESCRIPTOR_W\(pv_\w+, L"(\w+)"\);', setup_c))
+    kept = sorted(n[len("Entropyd"):] for n in value if n.startswith("Entropyd") and n != "EntropydService")
+    entd_props = sorted(q for q in props if q.startswith("ENTROPYD"))
+    entd_rows = [r for r in rows if r[0].startswith("ENTROPYD")]
+    key = "SYSTEM\\\\CurrentControlSet\\\\Services\\\\entropyd\\\\Parameters"
+    check(reads == ["--credit", "--feed-kernel", "--get", "--log-requests", "--no-log-requests", "--no-ntp", "--no-rdseed",
+                    "--ntp", "--raw", "--rdseed", "--reseed-every", "--socket"] and
+          entd_names == ["Credit", "LogRequests", "NtpServer", "Pipe", "Rdseed", "ReseedEvery"] and writes == entd_names and
+          kept == entd_names and sorted(r[1] for r in entd_rows) == entd_names and
+          entd_props == ["ENTROPYDCREDIT", "ENTROPYDLOGREQUESTS", "ENTROPYDNTP", "ENTROPYDPIPE", "ENTROPYDRDSEED",
+                         "ENTROPYDRESEED"] and
+          len(entd_rows) == 6 and set(r[3] for r in entd_rows) == {entd_page} and
+          not any(r[3] == entd_page for r in rows if r not in entd_rows) and
+          'L"%s"' % key in plat_win and 'DESCRIPTOR_W(w_entd_params, L"%s")' % key in setup_c and
+          '#define ENTD_KEY L"%s"' % key in wizard_c and "Windows: not possible" in daemon,
+          "the entropy daemon's settings: the daemon reads, at every start, the values the installation writes into "
+          "its service's key - each of the six it has on Windows a property, a field on a page of its own in the "
+          "wizard, and a value the product's key keeps while there is no service; not its kernel feed, which "
+          "Windows has no way for (daemon reads %s; written %s; kept %s)" % (entd_names, writes, kept))
+    exits = dict(re.findall(r"#define PLAT_EXIT_(LOWENT|NOISE|SYSTEM|CONFIG)\s+(\d+)u", plat_h))
+    check('DESCRIPTOR_W(w_entd_name, L"entropyd")' in setup_c and 'RegisterServiceCtrlHandlerExW(L"entropyd"' in plat_win and
+          "install_service(&w_entd_name, &w_display, &w_desc, &path, &k_noargs," in setup_c and
+          "policy_entd_args" not in read("src", "common", "config.c") and len(exits) == 4 and
+          exits == dict(re.findall(r"#define ENTD_EXIT_(LOWENT|NOISE|SYSTEM|CONFIG)\s+(\d+)u", setup_c)) and
+          "svc_report(SERVICE_START_PENDING, NO_ERROR, 0);\n    st = entd_serve();" in plat_win and
+          "if (g_is_service) svc_report(SERVICE_RUNNING, NO_ERROR, 0);" in plat_win,
+          "the entropy daemon's service: under the name the daemon gives it, without a command line; \"starting\" "
+          "until the daemon serves, and ended with an error number of its own that the installation reads as the "
+          "daemon means it (%s)" % ", ".join("%s %s" % (k, exits[k]) for k in sorted(exits)))
+    # Its events. The daemon writes every event with the number 1; the
+    # installation registers wopisvc.exe as the message file of the
+    # source, and message 1 there is "%1": the event's own text.
+    mc = read("src", "win", "wopimsg.mc")
+    check('RegisterEventSourceW(NULL, L"entropyd")' in plat_win and "0, 1, NULL, 1, 0, strs, NULL);" in plat_win and
+          re.search(r"MessageId=1\nSymbolicName=\w+\nLanguage=English\n%1\n\.\n", mc) is not None and
+          'DESCRIPTOR_W(w_entd_events, L"SYSTEM\\\\CurrentControlSet\\\\Services\\\\EventLog\\\\Application\\\\entropyd")' in setup_c and
+          "eventlog_source(&w_entd_events, 1);" in setup_c and "eventlog_source(&w_entd_events, 0);" in setup_c,
+          "the entropy daemon's events: source entropyd, number 1, shown with the message file the installation "
+          "registers for the source - wopisvc.exe, whose message 1 is the event's own text")
+    # The server's random bytes. Every one is asked for in one place
+    # (src/common/rnd.c), which asks the entropy daemon first and the
+    # system's generator behind it: a source that called the system's
+    # generator itself would be random numbers the daemon never saw, and
+    # nobody would see that in a log. And the daemon's protocol, which the
+    # Windows client writes out (it links nothing of the daemon), is the
+    # daemon's own.
+    direct = []
+    for sub in ("common", "win", "worker", "one"):
+        for f in sorted(os.listdir(os.path.join(ROOT, "src", sub))):
+            if f.endswith(".c"):
+                # plat_random is defined by the platform and called by
+                # rnd.c; Windows' generator is called where it is defined
+                src = re.sub(r"(?m)^int plat_random\(.*$", "", read("src", sub, f))
+                if (f != "rnd.c" and re.search(r"(?<![A-Za-z_])plat_random\s*\(", src)) or \
+                        (f != "winplat.c" and "BCryptGenRandom" in src):
+                    direct.append("src/%s/%s" % (sub, f))
+    winplat = read("src", "win", "winplat.c")
+    if len(re.findall(r"BCryptGenRandom\s*\(", winplat)) != 1:
+        direct.append("src/win/winplat.c (more than plat_random's call of BCryptGenRandom)")
+    rnd_c = read("src", "common", "rnd.c")
+    winrnd = read("src", "win", "winrnd.c")
+    proto = dict(re.findall(r"#define (PROTO_\w+|ENT_MAXREQ)\s+(\d+)u", read("base", "entropyd", "src", "proto.h") +
+                            read("base", "entropyd", "src", "entd.h")))
+    mine = dict(re.findall(r"#define (ENTD_\w+)\s+(\d+)u", winrnd))
+    check(not direct and "plat_entropyd(&part, &why)" in rnd_c and "ok = got || plat_random(out);" in rnd_c and
+          "#define RND_CHUNK 4096u" in rnd_c and "rnd_start();" in read("src", "common", "app.c"),
+          "every random byte of the server is asked for in rnd.c - the entropy daemon first, the system's generator "
+          "behind it - and no other source calls the system's generator%s"
+          % (direct and " - NOT " + ", ".join(direct) or ""))
+    check(proto.get("PROTO_REQLEN") == mine.get("ENTD_REQLEN") == "4" and proto.get("PROTO_OK") == mine.get("ENTD_OK") and
+          proto.get("PROTO_UNHEALTHY") == mine.get("ENTD_UNHEALTHY") and
+          proto.get("ENT_MAXREQ") == mine.get("ENTD_MAXREQ") == "4096" and mine.get("ENTD_VERSION") == "1" and
+          "cr_db(req, 0) == 'E' && cr_db(req, 1) == 1" in read("base", "entropyd", "src", "proto.c") and
+          "wr_u8(&io, 0, 'E');" in winrnd and "SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS" in winrnd and
+          "IsWellKnownSid(owner, WinLocalServiceSid)" in winrnd and 'L"%s"' % key in winrnd,
+          "the server's client of the entropy daemon speaks the daemon's protocol (proto.h), reads the pipe's name "
+          "from the daemon's own key, opens the pipe as an anonymous client and asks only a pipe that LocalService, "
+          "SYSTEM or the administrators own")
     # A checkbox is passed as 1 or 0, never empty: on a first installation
     # it must start as what "wopisvc install" would have written, or the
     # wizard installs another server than the package alone does (it once
     # switched the three sandbox restrictions off that way).
-    off = sorted("%s starts %d, setup.c writes %d" % (r[0], r[4], written.get(value.get(r[1]), 0))
-                 for r in rows if r[2] == "F_BOOL" and r[4] != written.get(value.get(r[1]), 0))
+    # (the entropy daemon's: the default entd_settings writes into the
+    # daemon's key, the last number of its line there)
+    pv = dict((name, v) for v, name in re.findall(r'static const DESCRIPTOR_W\((pv_\w+), L"(\w+)"\);', setup_c))
+    entd_written = dict((v, int(n)) for v, n in re.findall(r"entd_num\(p, &(pv_\w+), [^;]*?, (\d+)\);", setup_c))
+    def starts_as(r):
+        return entd_written.get(pv.get(r[1]), 0) if r[3] == entd_page else written.get(value.get(r[1]), 0)
+    off = sorted("%s starts %d, setup.c writes %d" % (r[0], r[4], starts_as(r))
+                 for r in rows if r[2] == "F_BOOL" and r[4] != starts_as(r))
     stray = sorted(r[0] for r in rows if r[2] != "F_BOOL" and r[4] != 0)
-    check(rows and not off and not stray and written.get("rv_lowil") == written.get("rv_mitigations") == written.get("rv_sids") == 1,
+    check(rows and not off and not stray and written.get("rv_lowil") == written.get("rv_mitigations") == written.get("rv_sids") == 1 and
+          entd_written == {"pv_credit": 4, "pv_rdseed": 1, "pv_every": 1, "pv_logreq": 0},
           "a checkbox of the wizard starts as the default \"wopisvc install\" writes: the sandbox restrictions on, "
           "the optional features off%s" % ((off or stray) and " - NOT " + "; ".join(off + stray) or ""))
     undocumented = sorted(q for q in props if "| `%s` |" % q not in readme)
@@ -688,9 +830,18 @@ def main():
     for r in rows:
         if r[2] != "F_BOOL":
             continue
-        p, reg, dflt = r[0], r[1], written.get(value.get(r[1]), 0)
+        p, reg, dflt = r[0], r[1], starts_as(r)
         cond = ('%s="1" OR (%s="" AND REG_%s<>"#0")' if dflt else '%s="1" OR (%s="" AND REG_%s="#1")') % (p, p, p)
-        if regs.get("REG_" + p) != [("HKLM", "SOFTWARE\\Systime\\Open Office Online Server", reg, "raw", "yes")]:
+        product = "SOFTWARE\\Systime\\Open Office Online Server"
+        if r[3] == entd_page:
+            # the daemon's own key first; what the product's key keeps for
+            # it only where the daemon's key has no such value
+            cond = ('%s="1" OR (%s="" AND REG_%s<>"#0" AND NOT (REG_%s="" AND REG_%s_KEPT="#0"))' if dflt else
+                    '%s="1" OR (%s="" AND (REG_%s="#1" OR (REG_%s="" AND REG_%s_KEPT="#1")))') % (p, p, p, p, p)
+            if regs.get("REG_" + p + "_KEPT") != [("HKLM", product, "Entropyd" + reg, "raw", "yes")]:
+                starts.append("REG_%s_KEPT %s" % (p, regs.get("REG_" + p + "_KEPT")))
+            product = "SYSTEM\\CurrentControlSet\\Services\\entropyd\\Parameters"
+        if regs.get("REG_" + p) != [("HKLM", product, reg, "raw", "yes")]:
             starts.append("REG_%s %s" % (p, regs.get("REG_" + p)))
         if sets.get("CB_" + p) != ("1", "AppSearch", "ui", cond):
             starts.append("CB_%s %s" % (p, sets.get("CB_" + p)))

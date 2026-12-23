@@ -10,11 +10,13 @@
   via DefineConstants:
     WopiVersion      the product version (e.g. 0.52.670)
     WopiProductCode  the ProductCode of this build
-    BinDir           where wopisvc.exe and lokworker.exe were built, and
+    BinDir           where wopisvc.exe, lokworker.exe and entropyd.exe
+                     (base\projects\entropyd.vcxproj) were built, and
                      below it lang\<tag>\wopiui.dll (languages.vcxproj)
     InstallerDir     the installer/ folder (systime.ico, banner/dialog bmp,
                      license.rtf live here)
-    RepoRoot         the repository root (COPYING.LESSER lives here)
+    RepoRoot         the repository root (COPYING.LESSER lives here, and
+                     below it base\entropyd\COPYING, the daemon's licence)
     PsModuleDir      the signed copy of the PowerShell module
                      (target WopiPowerShellModule)
   The version and the ProductCode are the numbers of the build, the ones

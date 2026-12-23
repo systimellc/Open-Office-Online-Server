@@ -14,8 +14,14 @@ a desk, a tablet or a phone ([Editing in the browser](#editing-in-the-browser)) 
 a server **farm** that shares nothing ([The farm](#the-farm)),
 PowerPoint **broadcast** for Skype for Business, and the font extension. The
 Linux-testable paths are verified here; the Windows-only and live-LibreOffice
-behaviour is compile- and mock-verified and still has to be run on Windows
-(see [Status](#status)).
+behaviour is compile- and mock-verified here and run on Windows: each
+build is checked and verified by the project's owner on a live SharePoint
+farm on Windows and with the OneNote app for Windows
+([On Windows, with SharePoint](#on-windows-with-sharepoint); see also
+[Status](#status)).
+
+What each release brings, on a page, the newest first:
+[docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md).
 
 **Every font your documents use - which Office Online Server does not
 offer.** Documents are drawn on the server, by LibreOffice, with the fonts
@@ -110,7 +116,9 @@ base\                          the base library the server shares with the mail 
                                data (base\src\common: dsc, text, buf, url, json); the mail client's
                                cryptography (base\src\crypto - the server uses none of it: CNG, Schannel and
                                the farm's farm_crypto.c; test\wincheck.sh fails if a program takes any of it);
-                               the entropy daemon (base\entropyd); the checks of the coding
+                               the entropy daemon (base\entropyd; base\projects\entropyd.vcxproj builds
+                               entropyd.exe, in this solution too: the package installs it as a service of
+                               its own, "The random number service"); the checks of the coding
                                standards (base\tools\fnheader.py, base\test\check_*.py, base\tools\check-syms.ps1);
                                code signing (base\tools\Sign-WopiFiles.ps1, see "Code signing");
                                base\projects\base.vcxproj builds it as one static library
@@ -135,6 +143,7 @@ tools\Install-WopiBuildPrereqs.ps1   prepares the build agent (Visual Studio, Cl
 test\                          Linux test build, unit and end-to-end tests, fuzz targets, wincheck.sh
 docs\HOSTS.md                  connecting SharePoint, Exchange, Skype for Business
 docs\SECURITY.md               the security model in detail
+docs\RELEASE-NOTES.md          what each release brings, on a page, the newest first
 ```
 
 ## Strings and memory
@@ -986,8 +995,8 @@ itself, it does itself:
 
 **Each call is known.** `test/os_calls.txt` is the inventory: every
 function outside the source tree that the objects of the service, the
-worker and vmsrt refer to when they are compiled for Windows - 288 at
-present. 270 of them leave a symbol in an object; 18 the worker looks up
+worker and vmsrt refer to when they are compiled for Windows - 292 at
+present. 274 of them leave a symbol in an object; 18 the worker looks up
 by name at run time, in user32 and GDI as LibreOffice brings them into the
 process, and in LibreOffice itself. Each stands in a section that says
 what it is for, with the objects that call it. `test/check_oscalls.py`,
@@ -997,7 +1006,7 @@ line that nothing calls any more. The list grows only where somebody
 writes a line into it. (The numbers in this section are compared with the
 list by the same check.)
 
-Where the calls are: 212 functions are called by the service's Windows
+Where the calls are: 216 functions are called by the service's Windows
 layer (`src\win`) - 46 of them by `setup.c` alone, which installs the
 service, the certificate, the firewall rules and the fonts; 67 by the
 worker; 48 by vmsrt, its core and the farm. The portable core
@@ -1104,7 +1113,11 @@ own as well:
 | `WopiServerSetupWix` (`installer\wix\WopiServerSetupWix.wixproj`) | `installer\wix\bin\Release\WopiServerSetup.msi`, the package: it installs, and started by hand shows a page for each group of settings | WiX Toolset v3.14 (the build tools) and the *WiX v3 - Visual Studio 2022 Extension*, without which Visual Studio cannot load the project; .NET Framework 3.5, which the WiX setup asks for; a tree that has its version numbers ([Version numbers](#version-numbers)) |
 | `wopisetup` (`installer\wrapper\wopisetup.vcxproj`) | `bin\x64\Release\OpenOfficeOnlineServer.exe`: the wizard, with the package inside | the package next to its resource script, in `installer\wrapper\` |
 
-The package lays down the two programs, the icon and the licence, and runs
+The package lays down the three programs - `wopisvc.exe`, `lokworker.exe`
+and, from 1.0.1800, `entropyd.exe`, the entropy daemon of the base
+library, which the solution builds from `base\projects\entropyd.vcxproj`
+into the same directory -, the icon and the two licences (the server's,
+and the daemon's GNU General Public License 3), and runs
 `wopisvc install` / `wopisvc uninstall` as SYSTEM; it takes every setting
 as a public property ([why the settings reach the
 install](#why-the-settings-reach-the-install)). Up to 0.50 there was a
@@ -1450,8 +1463,8 @@ Prerequisites on the server:
 
 Run **`OpenOfficeOnlineServer.exe`**, the wizard. It asks for administrator rights once,
 then takes you through the settings a page at a time - addresses, hosts,
-certificate, features, LibreOffice and fonts, limits and logging, sandbox -
-and installs. On an **update** it reads the current configuration from the
+certificate, features, LibreOffice and fonts, limits and logging, sandbox,
+the random number service - and installs. On an **update** it reads the current configuration from the
 registry and fills every field with it, so Next, Next, Install keeps the
 installation as it is. Every field may stay empty; an empty field keeps the
 current value on an update, or takes the default on a first installation
@@ -1512,13 +1525,20 @@ values it chose. The properties, by the wizard page they appear on:
 | | `MITIGATIONS` | `SandboxMitigations` (`1`/`0`) | `1` |
 | | `SIDS` | `SandboxRestrictedSids` (`1`/`0`) | `1` |
 | | `STARTURLS` | `StartPageUrls` | |
+| Random numbers | `ENTROPYDCREDIT` | `Credit` of the entropy daemon's own key: what it credits a jitter sample with, in quarter bits (`1` to `30`); see [The random number service](#the-random-number-service-entropyd) | `4` |
+| | `ENTROPYDRDSEED` | `Rdseed` (`1`/`0`): the processor's RDSEED mixed in | `1` |
+| | `ENTROPYDRESEED` | `ReseedEvery`: requests between two reseeds (`1` to `65536`) | `1` |
+| | `ENTROPYDLOGREQUESTS` | `LogRequests` (`1`/`0`): every request to the daemon an event, with the asking process | `0` |
+| | `ENTROPYDNTP` | `NtpServer`: up to four NTP servers, separated by semicolons; `none` removes them | `ntp.metas.ch;ntp11.metas.ch` |
+| | `ENTROPYDPIPE` | `Pipe`: the name of the daemon's pipe below `\\.\pipe\` | `entropyd` |
 
 A value that is given always wins; a later installation keeps what is set
 where a field is empty. A boolean from a checkbox - of the wizard, or of
 the package's own pages - is always written (`1` or `0`), so clearing a
 checkbox on an update turns that feature off. On a first installation the
 boxes start as the defaults of the server: the three sandbox restrictions
-ticked, the optional features not.
+ticked, the optional features not, and RDSEED mixed into the random
+numbers.
 
 **Lists** (`ALLOWEDHOSTS`, `ONLINEVIEWERHOSTS`, `FONTALIASES`,
 `STARTURLS`) separate their entries with semicolons: not with blanks, which
@@ -1592,7 +1612,10 @@ the service `OpenOfficeOnlineServer` under the virtual account `NT SERVICE\OpenO
 the URL reservations, the certificate binding (an SNI binding for the
 External URL's host name - what `netsh http add sslcert hostnameport=...`
 makes, and `netsh http show sslcert` shows), firewall rules, the Event Log
-source, the data directory and the proof keys, then starts the service. Every step is
+source, the data directory and the proof keys, then starts the service. From
+1.0.1800 its last step makes the entropy daemon a service of its own and
+starts it ([The random number service](#the-random-number-service-entropyd)) -
+the one step that cannot fail the installation. Every step is
 written to `%ProgramData%\Systime\Open Office Online Server\install.log`; a step that
 fails says why there, and the installation ends with `install FAILED`. The
 data directory is made with the folder it is in, `%ProgramData%\Systime`,
@@ -1630,6 +1653,276 @@ trusted roots, which a later `install` puts back. An installation that
 follows goes on where this one stopped.
 `wopisvc uninstall --purge` (before the package is removed) removes the
 configuration, the proof keys and the certificate too.
+
+### The random number service (entropyd)
+
+From 1.0.1800 the package installs a second service: **entropyd**, the
+entropy daemon of the base library (`base\entropyd`, with a README of its
+own that says how it works and what it rests on - NIST SP 800-90A and
+800-90B). It gives random bytes to the programs on the machine: the
+timing jitter of the processor, health-tested, conditioned and served by a
+Hash_DRBG, with the processor's RDSEED, Windows' own generator, the
+network and disk counters and, where time servers are named, their
+differences to the machine's clock and to each other mixed in. From
+1.0.1830 the server takes its own random numbers from it
+([The server's random numbers](#the-servers-random-numbers)).
+
+What the installation does (`wopisvc install`, step 7, the last;
+`setup.c`, `entropyd_install`):
+
+- `entropyd.exe` is a file of the package, beside `wopisvc.exe`, with its
+  licence, the GNU General Public License 3, as `COPYING.entropyd.txt`.
+  The daemon is a program by itself; the server's programs do not link
+  it.
+- It becomes the service `entropyd` - the name the daemon gives its
+  service -, started with Windows, under **`NT AUTHORITY\LocalService`**
+  with the one privilege every program has, and restarted after a minute,
+  twice, if it ends unexpectedly. It needs no rights: it makes a pipe,
+  reads the processor's timer and a few counters, and may ask time
+  servers.
+- The service has **no command line** (from 1.0.1830). Its settings are
+  the values of its own key in the registry, and the daemon reads them
+  **at every start**.
+- Its events are made readable: the installation registers the source
+  `entropyd` of the Application log with `wopisvc.exe` as its message
+  file.
+
+#### Its settings
+
+`HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters` - the
+service's own key. They are **every setting the daemon has on Windows**;
+its option to feed the kernel's pool is not among them, because Windows
+has no way for that.
+
+| Value | Type | Property, and option of `wopisvc install` | Default | What it is |
+|---|---|---|---|---|
+| `Credit` | DWORD | `ENTROPYDCREDIT`, `--entropyd-credit=` | 4 | the min-entropy the daemon credits each jitter sample with, in quarter bits, 1 to 30: 4 is one bit. What a machine really gives is measured with the daemon's own assessment (`base\entropyd\README.md`, "Assessing a machine"); the credit should be at most half of it. At its start the daemon measures the machine and **does not start if it finds less than the credit claims** - its event then says which credit the machine would carry |
+| `Rdseed` | DWORD | `ENTROPYDRDSEED`, `--entropyd-rdseed=` | 1 | the processor's RDSEED is mixed in where there is one. It only adds - the jitter alone carries the full strength -, so 0 is for someone who wants no bit of the processor vendor's generator in it |
+| `ReseedEvery` | DWORD | `ENTROPYDRESEED`, `--entropyd-reseed-every=` | 1 | the requests between two reseeds from fresh jitter, 1 to 65536. 1 reseeds before every request (prediction resistance); more is faster and gives that up |
+| `NtpServer` | REG_SZ | `ENTROPYDNTP`, `--entropyd-ntp=` | none | **up to four** NTP servers, best stratum-1 clocks, their names or addresses separated by semicolons, without blanks (`ntp.metas.ch;ntp11.metas.ch`). Each is asked once at the start and then every 64 seconds, one after the other. What goes into the generator's additional input: each server's answer, and from 1.0.1830 what its clock differs from the other servers' clocks by ([below](#time-servers)). `none` as the option's value removes them. The daemon needs outbound UDP 123 to each |
+| `Pipe` | REG_SZ | `ENTROPYDPIPE`, `--entropyd-pipe=` | `entropyd` | the name of the daemon's pipe, `\\.\pipe\` and this name. The server reads this value when it starts and asks the daemon there; any other program that asks the daemon has to be told another name |
+| `LogRequests` | DWORD | `ENTROPYDLOGREQUESTS`, `--entropyd-log-requests=` | 0 | 1: every request for random bytes becomes an event, with the asking program's process id - to find out who asks. Any local user can make requests, so this is not a setting for every day. 0: the first request served is an event, and a count every hour in which there were requests |
+
+**Changing one.** Change the value and start the service again
+(`Restart-Service entropyd`): that is all. Until 1.0.1820 these settings
+were values under the server's key, and the installation made the
+service's command line of them once - a change in the registry reached
+the daemon only through another `wopisvc install`. Only administrators
+and SYSTEM can write below `Services`; the daemon, as LocalService, reads
+its settings and cannot change them.
+
+The daemon lays three things over each other: what is built in (the
+defaults above), then these values, then its command line - which a
+service no longer has, but a daemon started at a console for a test does
+(`entropyd.exe --credit 2 --log-requests`; the options are in
+`base\entropyd\README.md`). The first two events of every start say what
+it runs with and where each value came from:
+
+```
+starting: credit 10 quarter bits per sample (registry), RDSEED off (registry), reseed every 10 (registry)
+endpoint \\.\pipe\entropyd (default), NTP ntp.metas.ch;ntp11.metas.ch (registry), every request logged: no (default)
+```
+
+A value the daemon cannot take - a credit of 0, a text where a number
+belongs, five servers - is not replaced by a default: the daemon does not
+start, and its event names the value and what it may be.
+
+**Through the installation.** `wopisvc install --entropyd-credit=6`
+(every other setting stays) writes the value into that key and starts the
+daemon again; the dialogs of the package and of the wizard show what the
+key holds. A value the daemon would refuse stops the installation before
+it changes anything, with a line that names it. On a first installation
+the three numbers and `LogRequests` are written with their defaults, so
+that they can be found.
+
+**Where they are kept when there is no service.** The service's key goes
+with the service. `wopisvc uninstall` therefore takes the settings into
+the server's key first - `EntropydCredit`, `EntropydRdseed`,
+`EntropydReseedEvery`, `EntropydNtpServer`, `EntropydPipe`,
+`EntropydLogRequests` -, where the configuration is kept for a later
+installation, and the next `wopisvc install` takes them from there into
+the new service's key and removes them. The same happens once on a
+computer that had 1.0.1800 to 1.0.1820, which kept them there always: the
+upgrade moves them, and nothing has to be set again.
+
+#### What it says
+
+Everything goes to the *Application* event log, source `entropyd` (a
+daemon started at a console writes the same lines to the console, with
+`entropyd:` before each). From 1.0.1830:
+
+| When | Event |
+|---|---|
+| start | the two lines above: every value, and whether it is the default, from the registry or from the command line |
+| start | `start check: the most common of the 256 values came 8323 times in 100000 samples - that supports a credit of up to 14 quarter bits per sample on this machine; 4 are credited` - what the daemon measured, whether it passes or not |
+| start | `serving at \\.\pipe\entropyd` - from here on the service is "running" |
+| first request | `first request served: 32 bytes - the client is process 4711`. **A daemon that never writes this line has not been asked by anybody** |
+| every hour with requests | `since the start: requests served 1200 (38400 bytes), refused 0, reseeds 1200, health failures 0` |
+| each request, with `LogRequests` 1 | `request served: 32 bytes - the client is process 4711`; warnings for a request that is not of the protocol, a client that connected and sent nothing, an answer that could not be written |
+| a time server | `NTP server ntp.metas.ch: stratum 1, offset 1845 microseconds; its difference to the other servers' offsets, mixed in as well: -212 microseconds` when it first answers, a warning when it stops |
+| a health failure | an error, and `serving` again when the source has passed its test |
+| stop | `stopping: requests served ...` with the counts |
+
+Until 1.0.1820 the Event Viewer showed "Incorrect function." for each of
+these events: the daemon's source had no message file, and that is
+Windows' own text for the events' number, 1. The daemon's line was in the
+event all the same, under *Details*.
+
+#### When it does not start
+
+The service is "starting" until the daemon has measured the machine and
+opened its pipe, and "running" from then on. A daemon that does not get
+there ends its service with **an error number of its own**, which `sc
+query entropyd` shows (`SERVICE_EXIT_CODE`), the *System* event log
+records, and `install.log` puts into words:
+
+| Service-specific error | What refused | What to do |
+|---|---|---|
+| 1 | the start check: the machine delivers less entropy per sample than `Credit` claims | the event `start check: ...` says which credit holds on this machine: set `Credit` to that or less - better to half of what the assessment measures (`base\entropyd\README.md`) - and start the service |
+| 2 | the jitter source failed its start-up health test at this credit | as 1: the limits of that test follow from the credit |
+| 3 | Windows refused a call: the pipe could not be opened | the event names the call and Windows' error number. `CreateNamedPipeW: Windows error 5`: a pipe of that name exists - a second entropyd, one started at a console and still running, or another program |
+| 4 | a setting makes no sense | the event names it |
+
+`install.log` then has, for example:
+
+```
+random number service entropyd registered (NT AUTHORITY\LocalService, no command line): its settings are the values of HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters, read at every start of the service
+WARNING: the random number service entropyd did not start: it measured less entropy on this computer than its setting Credit claims (service-specific error 1)
+  the Application event log says more (source entropyd): what the daemon measured, the setting, or the call. The server is installed all the same
+```
+
+and for a daemon that serves, `random number service entropyd started:
+it serves`. Up to 1.0.1820 the daemon reported "running" before it had
+checked anything and had no number for a failure: Windows said "started"
+of a daemon that was gone a second later, and the log said nothing more
+than that it had not stayed. **A daemon that does not start never stops
+the server's installation** - nor the server, which then takes its random
+numbers from Windows and says so.
+
+#### Time servers
+
+`NtpServer` names up to four. What an NTP answer is worth to a random
+number generator is the part of it nobody outside sees exactly: when the
+answer arrives, and what the server's clock differs from this machine's
+by at that moment - which moves with the delay of the network, the
+scheduling of the host and the drift of a virtual machine's clock. With
+more than one server there is more of it: each server's path is another
+one, and from 1.0.1830 **what the servers differ from each other by** goes
+into the additional input as well, each time one of them answers.
+
+It is mixed in, and **never credited as entropy**: an NTP answer crosses
+the network in the clear and without a signature, so whoever sits on the
+path can read it and shift it. The daemon's strength rests on the jitter
+it measured and health-tested on this machine; what the time servers add
+can make its output less predictable, and cannot be used to claim more
+than was measured.
+
+The offset an event shows is the real one from 1.0.1830: until then it
+was off by up to half a second either way (it was reckoned from the
+timestamp in the request, whose low bits are random on purpose, and not
+from the time the request was sent).
+
+#### A daemon that is there already is left alone
+
+If the machine has a service `entropyd` that this installation did not
+make - installed by hand as the daemon's README says, or by another
+product that brings it -, the installation changes nothing about it and
+says so: not the service, not its settings, not its event source; the
+options given here do not reach it, and an uninstallation does not remove
+it. The installation knows its own by `EntropydService` = 1 in the
+server's key, which it writes when it has made the service.
+
+**Uninstalling** removes the service this installation made, with the
+program, and keeps its settings with the configuration (above).
+**Upgrading** keeps the service and its settings.
+
+#### Asking it
+
+`entropyd.exe --get 32` prints 32 random bytes from the running daemon,
+as hex - the quickest way to see that it serves. (Up to 1.0.1820 this
+printed "the daemon gave no random bytes" on Windows, always, and no
+program got an answer either: the daemon closed its pipe as soon as it
+had written the answer, and Windows throws away what the other end of a
+pipe has not read yet. From 1.0.1830 the daemon waits, a second at the
+most, until the client has taken the answer.) Where it gives none, it
+says why: `no random bytes from the daemon at \\.\pipe\entropyd: the
+connection failed: CreateFileW: Windows error 2` is a daemon that does
+not run. A program asks through the pipe (`base\entropyd\README.md`,
+"Using it from a program").
+
+#### The server's random numbers
+
+From 1.0.1830 **every random byte the server uses comes from the
+daemon** - session ids, the key of the lock ids, the names of the job
+directories, the workers' SIDs, the ids of the requests to a host - **and
+from Windows' generator whenever the daemon gives none** (`rnd.c`; on
+Windows `winrnd.c`). The server works either way; its log says which, at
+every start and whenever it changes (`wopiserver.log`, and the
+Application event log):
+
+```
+random numbers: the entropy daemon (entropyd) is asked at \\.\pipe\entropyd
+random numbers come from the entropy daemon (entropyd); the operating system's generator stands in whenever the daemon gives none
+```
+
+or, as a warning, at the start or later:
+
+```
+the entropy daemon (entropyd) gives no random numbers - its pipe is not there, the service entropyd does not run: CreateFile (Windows error 2) - they come from the operating system's generator until it does; it is asked again in five seconds, then less and less often, at last every minute
+```
+
+and when the daemon is back:
+
+```
+the entropy daemon (entropyd) gives random numbers again: they come from it (the operating system's generator answered 17 requests in between)
+```
+
+One line for an outage, not one for a request. A daemon that gave none is
+left alone for five seconds, then ten, twenty, forty and from then on a
+minute, so that no request to the server waits for a daemon that is
+down; a block of random bytes is never part the daemon's and part
+Windows'. And the daemon's own log shows the other side of it: `first
+request served: 32 bytes - the client is process ...` with the process id
+of `wopisvc.exe` is the server's first request.
+
+**Whose pipe it is.** A pipe's name is all a client has, and any program
+can make a pipe of a name nobody holds: while the daemon is down, a
+program that took the name would be asked for the random numbers of the
+server's session ids and keys. So the server asks a pipe only if
+**LocalService** - the account the daemon's service runs under -,
+**SYSTEM** or the **administrators** own it: an owner an unprivileged
+program cannot give a pipe it makes. Anything else is refused, with the
+warning `the pipe of its name was not made by LocalService, SYSTEM or an
+administrator: whatever serves it is not the daemon, and is not asked`,
+and Windows' generator is used. The server also opens the pipe as an
+anonymous client, so that the pipe's server - whoever it is - cannot act
+with the service's rights, and gives every read and write two seconds.
+
+The pipe's name is the daemon's setting `Pipe`, which the server reads
+when it starts: change it, and start both services again. A daemon
+started at a console by an administrator is accepted like the service -
+its pipe is the administrators'; one started by an ordinary user is not.
+
+The two services do not depend on each other. If Windows starts the
+server before the daemon serves, the server's log has the warning, and
+the line that the daemon gives random numbers again a few seconds later.
+
+**Not run here.** The daemon's Windows side (`plat_win.c`: the pipe, the
+service control manager, the event log, the registry, the counters), the
+server's client of the pipe (`winrnd.c`) and this part of the
+installation are compiled for Windows and checked as far as that goes
+(`test/wincheck.sh`; for the daemon's sources the type check of the same
+compiler); none of it has run on a Windows machine here. What is tested,
+on Linux: the daemon itself with its settings, its log lines, its
+requests and two time servers (`make -C base/entropyd check`); when the
+server asks the daemon and when Windows' generator (`unit`, `t_rnd`, with
+a played daemon and a clock that is moved); the test server against the
+real daemon - started, stopped and started again - with the same protocol
+over a socket (`e2e.py`, `entropyd_checks`); and `check_projects.py`
+holds the names of the settings in the daemon, the installation, the
+wizard and the package's pages to each other, the daemon's protocol to
+the server's client of it, and the sources to the one place random bytes
+are asked for.
 
 ### Network zones
 
@@ -1884,7 +2177,7 @@ itself is replaced when it ends within 30 days, see
 - **What happens.** Windows Installer removes the old version first - its
   uninstall action is skipped during an upgrade, so the service, its
   configuration, the certificate and the proof keys stay -, installs the
-  two programs, and runs `wopisvc install`, which registers everything
+  three programs, and runs `wopisvc install`, which registers everything
   again, leaves alone what is already there, and starts the service.
 - **Five files disappear** from the program folder with the first upgrade
   to this version: `bcrypt.dll`, `ncrypt.dll`, `crypt32.dll`, `winhttp.dll`
@@ -1895,7 +2188,9 @@ itself is replaced when it ends within 30 days, see
   Windows Installer removes them together with the old version's entry,
   and the programs no longer look in their own folder for what they
   import (see [Building](#building)). Afterwards the folder holds
-  `wopisvc.exe`, `lokworker.exe`, `systime.ico` and `COPYING.LESSER.txt`
+  `wopisvc.exe`, `lokworker.exe`, `systime.ico` and `COPYING.LESSER.txt`,
+  from 1.0.1800 `entropyd.exe` and `COPYING.entropyd.txt` as well, and the
+  folder `lang` with the language DLLs
   (`banner.bmp`, which the packages of the retired setup project installed
   as well, goes with the old version). If one of the five is still there, a program of
   the old version was running during the upgrade and kept it open:
@@ -1907,6 +2202,33 @@ itself is replaced when it ends within 30 days, see
   that. If a program was still in use, msiexec ends with 3010: the new
   files are put in place at the next restart, and until then the old build
   runs.
+- **The entropy daemon in an upgrade** (from 1.0.1800). `entropyd.exe` is a
+  running program too, where this installation made its service
+  ([The random number service](#the-random-number-service-entropyd)), and
+  the command above does not stop it: Windows Installer does, as it does
+  with the server's service, or msiexec ends with 3010 and the daemon of
+  the old build runs until the restart. To be independent of that, stop
+  it as well - `net stop entropyd` before `msiexec`, in the same command
+  line. `wopisvc install` starts the daemon again at its end in either
+  case. Do **not** stop a service `entropyd` that is another product's:
+  its program is not in this folder, nothing here replaces it, and nothing
+  here starts it again.
+- **The entropy daemon's settings move** (1.0.1830). They were values of
+  the server's key (`EntropydCredit` and four more) that the installation
+  made the service's command line of; from 1.0.1830 they are the values
+  of the daemon's own key,
+  `HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters`, which the
+  daemon reads at every start, and its service has no command line. The
+  upgrade moves them: nothing has to be set again, and a credit set
+  before stays. A script that wrote `EntropydCredit` and ran `wopisvc
+  install` to make it take effect writes `Credit` into the new key now
+  and starts the service again - or goes on passing
+  `--entropyd-credit=` to `wopisvc install`, which does both.
+- **The server asks the entropy daemon** (1.0.1830) for its random
+  numbers and takes Windows' generator when the daemon gives none
+  ([The server's random numbers](#the-servers-random-numbers)). Nothing
+  is to be set for it; the first lines of `wopiserver.log` after the
+  start say which of the two it is.
 - **Check it.** "Installed", as a deployment tool reports it, means that
   its detection rule matched - not that this package ran. The server says
   which build it is: the footer of the start page (version),
@@ -2130,7 +2452,7 @@ error.
 | `ConversionTimeoutSec` | DWORD | 120 | wall clock and CPU limit of a conversion |
 | `Threads` | DWORD | 16 | request threads. Documents are prepared by at most `Threads` - 2 requests at a time, half of them for the Online Viewers; a request beyond that is asked to come back in five seconds |
 | `MaxSessions` | DWORD | 500 | open documents. Online Viewer sessions have a quarter of them; when that share is full, a new one replaces one that is not in use |
-| `SessionIdleMinutes` | DWORD | 30 | |
+| `SessionIdleMinutes` | DWORD | 30 | a session nobody has asked anything of for this long ends. Until 1.0.1780 a session could look "idle for ever" to one request at the very moment another request had used it - the two had read the clock in the other order than they reached the session, and the difference of the two times was taken without asking which was the later: of requests that came together, about one in a hundred was answered "not found" (a font, a picture or a section of a page that did not appear), and the sweep that ends idle sessions once a minute could, rarely, end one in use. Fixed in `session.c` (`expired`): a reading of the clock that is older than the session's last use is no idle time |
 | `WorkerMemoryMB` | DWORD | 2048 | job memory limit of a conversion |
 | `EditWorkerMemoryMB` | DWORD | 2048 | job memory limit of an edit worker. It holds the document, its undo history and LibreOffice's caches for a whole session; when it reaches the limit the session ends |
 | `SandboxRestrictedSids` | DWORD | 1 | worker token with restricting SIDs: the worker reaches its own job directory and what every local user may read - not the log, other jobs, the proof keys or other workers |
@@ -2143,6 +2465,9 @@ error.
 | `EnableBroadcast` | DWORD | 0 | offer PowerPoint `present`/`attend` for Skype for Business: the slides in HTML5 from 0.30.640 ([Presentations](#presentations)) |
 | `EnableOneNote` | DWORD | 0 | announce OneNote in discovery, from 0.50: the application `OneNote`, bound to a notebook (`progid="OneNote.Notebook"`) and to `.one` and `.onetoc2`, with the requirements a host looks for (`cobalt,containers`); from 1.0.1560 the notebook also with `editnew`, which SharePoint opens a notebook it has just made with - the editing view, whose page adds the first section (bind again to get it: without it, SharePoint opened a new notebook read-only). A host that reads this - SharePoint, when the binding is made - builds its notebook links for this server (`WopiFrame.aspx?...&IsFolder=1`) instead of opening the notebook's folder. From 0.50 the server answers them with a **read-only** view of the notebook: its sections and section groups from the host's folder (CheckFolderInfo, EnumerateChildren) in the order and the colours of the notebook's index, each section read by a worker when its tab is first chosen, as OneNote Online shows a notebook ([The OneNote view](#the-onenote-view)). The edit action shows the same view and says in the bar that notebooks are not edited - unless `EnableOneNoteEditing` is set; FSSHTTP (cobalt), which OneNote's own clients use, is not answered. Set by `install --onenote=1`; on SharePoint, remove the binding and make it again afterwards ([docs/HOSTS.md](docs/HOSTS.md)) |
 | `EnableOneNoteEditing` | DWORD | 0 | from 0.52 (a test until 1.0): the OneNote view's edit action edits a section's pages - the text of paragraphs and titles, outlines, pictures and their places - and saves it into the section on the host each time a paragraph is left - through cobalt where the host offers it (a Put Changes, as OneNote Online saves), else WOPI Lock, GetFile, the worker's section writer, PutFile, Unlock ([Editing a section](#editing-a-section)); and it adds sections to a notebook, a just-made empty one too, through cobalt ([Adding a section](#adding-a-section)). Only with `EnableOneNote` and `EnableEditing`; the view action stays read-only. A notebook worked on this way through cobalt stays one that OneNote for Windows opens and syncs ([Compatibility with OneNote for Windows](#compatibility-with-onenote-for-windows)). Set by `install --onenote-editing=1` |
+| `OneNoteWebFonts` | DWORD | 1 | from 1.0.1760, with `EnableOneNote`: the pages of a OneNote view are given the server's fonts - copies the service writes at every start into the closed directory `webfonts` below the data directory, declared in a stylesheet of the view under names of their own, so that a font the reader has is never replaced ([Fonts for the pages of OneNote](#fonts-for-the-pages-of-onenote)). Only fonts whose makers allow embedding are given; no value of this changes that. `0`: no copies are made, no font is answered, and a page shows a font the reader's machine lacks in another one |
+| `EntropydCredit`, `EntropydRdseed`, `EntropydReseedEvery`, `EntropydLogRequests`, `EntropydNtpServer`, `EntropydPipe` | DWORD (four), REG_SZ (two) | none | not settings any more, from 1.0.1830: the entropy daemon's settings are the values of its own service key and are read by the daemon at every start ([The random number service](#the-random-number-service-entropyd)). These names are where the installation keeps them while there is no service - `wopisvc uninstall` writes them, and 1.0.1800 to 1.0.1820 did; `wopisvc install` moves them into the service's key and removes them here. Neither service reads them, and a change here does nothing |
+| `EntropydService` | DWORD | | written by the installation: 1 when it has made the service `entropyd`, and only then does it change or remove a service of that name |
 | `ReadingViewDocuments` | DWORD | 16 | the [reading view](#the-reading-view) of texts, from 0.30.640 of presentations - which is also what a meeting of Skype for Business shows - and from 0.30.650 of workbooks: how many documents may be open in it at once (0..256), each with a LibreOffice of its own for as long as somebody reads it. Beyond that, a document is shown as a PDF. 0 turns the reading view off: every view is a PDF, as up to 0.30.590, and a meeting shows the PDF in a frame, as up to 0.30.630. Written by `install` with its default, so that it can be found |
 | `FontsDir` | SZ | `fonts` in DataDir | the directory of font files the service gives every worker ([Fonts](#fonts)). Set by `install --fonts=`, which also adds its files to the fonts of Windows, for all users: `install` runs as SYSTEM and copies every font file it finds there into the Windows font directory, replacing files of the same name. Only administrators may be able to write to this directory |
 | `FontAliases` | SZ | – | font names that are drawn with other fonts, `From=To; From2=To2` (e.g. `Helvetica=Arial`): LibreOffice's font replacement table in every worker ([Fonts](#fonts)), and font substitutes of Windows. Set by `install --font-aliases=` |
@@ -2397,6 +2722,369 @@ instead. For fonts of Microsoft Office that a server lacks it takes fonts
 of the same widths that come with LibreOffice (Carlito for Calibri,
 Caladea for Cambria), so that the lines break where they did. For any
 other font, `FontAliases` names the font to take instead.
+
+### Fonts for the pages of OneNote
+
+A document of Word, Excel or PowerPoint is drawn on the server, by
+LibreOffice. A OneNote page is drawn by the reader's browser, with the
+fonts of the reader's machine - a text in a font that machine lacks is
+shown in another one. From 1.0.1760 the server gives the pages of a
+OneNote view its own fonts, the way a web page gives its own: a
+stylesheet of the view declares each (`@font-face`), and the browser
+fetches the ones a page uses and its machine does not have.
+
+**A font the reader has is never replaced (from 1.0.1780).** A rule of
+the server declares a font under a name of its own - the family's name
+and ` @face` -, and a page names the family first and that name after
+it (and after the two, from 1.0.1820, the families the name begins with:
+see below):
+
+```
+font-family:'Times New Roman','Times New Roman @face','Times New','Times'
+```
+
+The browser takes the first it has. On a machine that has Times New
+Roman that is the machine's own font, drawn exactly as if this server
+gave no fonts at all, and nothing is fetched; on a machine without it,
+what the rule says. 1.0.1760 did this differently, and wrongly: it
+declared a copy under the family's own name, with the installed font
+first in its rule (`local()`). But a rule under the name of an installed
+family does not add to that family - it takes its place, and what the
+server had declared of the family was then all the browser drew with. A
+family of which the server gave one face of four was drawn with that
+face throughout; a font of many weights (Bahnschrift, Segoe UI Variable)
+had one, and its bold was a thickened regular. Readers who had the fonts
+complete saw them drawn wrongly. That cannot happen now: no rule
+declares a font under its family's name.
+
+**A font the reader has is found (from 1.0.1810).** Until 1.0.1800 a text
+could be in a font that is installed on the reader's machine - OneNote
+for Windows draws it, on the same machine - and the page showed it in
+Times New Roman. The fonts seen were *Adelboden-Black* and a Linotype
+font, neither of them sent by the server. The reason is not in this
+server, and it took a rule of this server to get around it:
+
+- OneNote names a font by its family as Windows' older text interface
+  (GDI) lists it - the name in OneNote's font box, and the name in the
+  file.
+- The browsers on Windows do not ask GDI. They ask DirectWrite, and
+  DirectWrite sorts the installed fonts into families of its own: it
+  takes words of weight and width out of a family's name and files the
+  font under what is left. "Gill Sans Ultra Bold", a family to GDI and to
+  OneNote, is the weight 900 of "Gill Sans" there; "Franklin Gothic
+  Medium" is in "Franklin Gothic". Asked for
+  `font-family:'Gill Sans Ultra Bold'`, a browser finds no such family.
+  Chromium knows a dozen such endings by itself (a blank and "Light",
+  "Semibold", "Black", "Condensed" ...) and nothing else: not a hyphen
+  ("Adelboden-Black"), not a foundry's short forms ("Blk", "Cn", "Md").
+- What a browser does find an installed font by, whatever family it is
+  filed under, is the font's **full name** or its **PostScript name** -
+  in the source of a rule: `src:local("...")`.
+
+So the second name of every font, `'... @face'`, is now always declared,
+and its rule begins with the installed font:
+
+| The font | Who declares `'Name @face'` | The rule |
+|---|---|---|
+| the server has it and may give it | the server's stylesheet (`onefonts.css`) | `src:local("full name"),local("PostScript name"),url(f<n>.woff2)` - the reader's own font where the machine has it, the server's copy where not |
+| the server has it and may **not** give it (its maker allows no embedding), or cannot (over a limit) | the server's stylesheet | `src:local("full name"),local("PostScript name")` - the font is **named**: a reader who has it installed sees it, and no byte of it leaves the server |
+| the server does not have it | the page that uses it | `src:local("Name"),local("Name Regular"),...` - a guess from the one thing the page knows, the name, written each way a font's names are written |
+
+The two names of the first two rows are read from the font's own file
+(its name table, entries 4 and 6), so they are exact, for each weight and
+style of the family.
+
+The guess of the third row rests on how fonts are named. A font has its
+words three times, each written its own way - these are the names in two
+font files of the kind that was not found:
+
+| | Family (what OneNote stores) | Full name | PostScript name |
+|---|---|---|---|
+| a font made with a converter | `Adelboden-Bold` | `Adelboden Bold` | `AdelbodenBold` |
+| a foundry's font | `Linotype Univers 420 Condensed` | `Linotype Univers 420 Condensed` | `LinotypeUnivers-420Cn` |
+
+So the page offers the family's name the ways the other two are written
+(`webfont.c`, `webfont_spellings`): as it is; with " Regular"; and, for a
+name of more than one word, with its words apart by blanks, together
+with a hyphen before the second, the third ... word in turn, and
+together. For `Adelboden-Black` that is
+
+```
+src:local("Adelboden-Black"),local("Adelboden-Black Regular"),local("Adelboden Black"),local("AdelbodenBlack")
+```
+
+of which the third and the fourth are the font (1.0.1810 offered the
+first two and found nothing; 1.0.1820). The guess declares one font, the
+regular one of the family: bold and italic text of such a family is
+drawn from it, thickened and slanted by the browser, as Windows itself
+draws a family that has no bold of its own. For a family the server has,
+bold and italic are the font's own. What no spelling finds is a font
+whose other names have other words than its family's - a foundry's short
+form in the one and the word in the other ("CnLight", "Light
+Condensed"), a number left away.
+
+The page's rule is written by the server, where it puts a section's page
+together (`app.c`, `one_place`): the worker, which makes the page from the
+file, marks each font the texts name, and the server writes the guess in
+the mark's place **only if its own stylesheet has no rule for that
+family**. Never both. A browser chooses among the rules of a family by
+weight and style first and does not try another rule of the family when
+the one it chose finds no font; a guess, which is for the regular weight,
+would be chosen before the server's rule for a family whose only font is
+of weight 900, find nothing on a machine without the font, and the
+server's copy would never be asked for (tried in Chromium).
+
+Until 1.0.1800 the second name was the family's and ` @server`, it stood
+for the server's copy alone, and it was written for every font - also for
+one the server did not give, where no rule declared it and it named
+nothing. Such a font was drawn only if the browser knew it by its
+family's name.
+
+**A font nobody has: a font of its family (from 1.0.1820).** After the two
+names a page names the families the font's name begins with, the longest
+first - for `Linotype Univers 320 CnLight`:
+`'Linotype Univers 320','Linotype Univers','Linotype'` (`onehtml.c`,
+`font_kin`). A browser takes the first family the machine has. That is
+what OneNote for Windows does with a font that is not installed, and the
+case that showed it: a text in *Linotype Univers 320 CnLight* on a
+machine that has the 420, the 620 and the 720 of Linotype Univers and
+not the 320. OneNote draws it with the 420 Condensed, which looks like
+the font that was meant; the page drew it in Times New Roman, and no
+name could have found a font that is not there. Now the page draws it
+with the 420 as well. On Windows the same names also reach the family a
+font is filed under that *is* installed and that no spelling found - the
+name without its words of weight and width; which font of that family
+is drawn with goes by the text's weight then, not by those words.
+
+What this does not do: if neither the font nor a font of its family is on
+the reader's machine and the server has no copy to give, the text is
+drawn in another font, as before - the remedy is the font in the
+server's font directory (a font whose maker allows embedding is then
+given to every reader, and any font is named exactly), or the font
+installed on the readers' machines. A font of the family is not the
+font: it may be another weight or width than the one that was meant.
+Last, a family in parts:
+where the server has a family's bold and may not give it, and a reader
+has only the family's regular font installed, bold text of that family
+is drawn in another font on that machine - the browser chooses the rule
+of the bold font, finds none, and does not go back to the regular one.
+
+**How it is done is a matter of security, and the three rules below are
+there for that reason and for no other.**
+
+1. **No file of the system is ever served.** Not from `C:\Windows\Fonts`,
+   not from `System32` or anything below the Windows directory, not from
+   LibreOffice's directories, not from `FontsDir`. The service *reads*
+   the font files there, once, at its start. What a browser is sent is a
+   file the service *wrote*: a WOFF2 file with the tables of one font,
+   made from a font file whose every table was found to lie inside it
+   (`src/common/webfont.c`). No address of this server leads to a path of
+   the system: a request names a font by a number
+   (`GET /oo/s/<session>/f<n>.woff2`), and the file read for it is
+   `<n>.woff2` in the one directory below - a name the service made, with
+   no part of the request and no part of the font's path in it.
+
+2. **The copies are made anew at every start of the service; nothing is
+   kept from one run to the next.** At every start the directory of the
+   copies is removed with everything in it and made again, and every copy
+   is written again from the font files; when the service stops, the
+   directory is removed. There is no cache that is found "still good" by
+   a name, a size or a date. A cache is a source of errors, and here it
+   would be a source of worse: files that lay in a directory while the
+   service did not run, served on its word. The price is the time of the
+   scan at every start (the service answers meanwhile; the pages get the
+   fonts when it is done) and the disk space of the copies while the
+   service runs - both are in the log line below.
+
+3. **The directory of the copies is closed to everybody but the server.**
+   It is `webfonts` below the data directory
+   (`C:\ProgramData\Systime\Open Office Online Server\webfonts`). The
+   service does not take a directory that is there: it removes what is
+   there - a link in its place is removed, not followed - and creates the
+   directory, in one call, with an access control list of its own:
+
+   ```
+   D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)
+   ```
+
+   SYSTEM, the Administrators and the owner - the service's own account,
+   which makes it - and nobody else; protected (`P`), so nothing is
+   inherited from the directory above, whatever that lets in; inherited
+   by every file inside. A worker - a sandboxed LibreOffice - is not let
+   in by it. Where the directory cannot be made new and closed, no font
+   is given at all. `icacls` shows the three entries and none marked
+   `(I)`:
+
+   ```
+   icacls "C:\ProgramData\Systime\Open Office Online Server\webfonts"
+   ```
+
+   And the service does not take the directory on trust afterwards. It
+   never writes into a file that exists there; for every copy it keeps
+   the length and a sum of what it wrote, in its own memory; and when a
+   font is asked for, the file is opened only if it is a plain file with
+   one name - no link, no second hard link -, read, and sent only if it
+   has that length and that sum. A copy that anything has changed is not
+   sent, and the log says so:
+
+   ```
+   [ERROR] web fonts: a copy is not the file that was written at the start and is not sent: C:\ProgramData\...\webfonts\17.woff2
+   ```
+
+The stylesheet and the fonts are answered to the session of a OneNote
+view - reading or editing - and to nothing else: their addresses have
+the session's secret in them. No browser and no proxy keeps them
+(`Cache-Control: no-store`, from 1.0.1790): which copy a number means is
+decided anew at every start of the service, and a stylesheet or a font
+kept from an earlier start would be another font's. A page fetches a
+font once and draws with it as long as it is open; a page opened later
+asks again.
+A font is answered with `Access-Control-Allow-Origin: *`: browsers fetch
+fonts as requests across origins, and the page of a view that reads is a
+sandbox without an origin of its own. That opens nothing to anyone who
+does not have the session's address. The page may load fonts from this
+server and from nowhere else (`font-src 'self'` in its policy).
+
+**Which fonts.** The font files the workers have, in this order: the
+server's own directory (`fonts` below the data directory, or `FontsDir`),
+the fonts LibreOffice brings along (`share\fonts\truetype` beside its
+`program`), and the fonts Windows has installed for all users (the files
+the service loads into its session before a self-test). Of a family's
+weight and style the first one found is given. The order is also the
+order of what readers' machines lack: if a limit leaves fonts out, it
+leaves out the ones of Windows, which most readers have.
+
+- **Only fonts whose makers allow embedding, wherever they are from**
+  (from 1.0.1790). Every font says what may be done with it (the
+  embedding permission, `fsType` of its `OS/2` table). A font that says
+  *installable*, *editable* or *preview and print* allows embedding and
+  is given. One that says *restricted*, or of which *only bitmaps* may be
+  embedded, does not, and stays on the server - also when it lies in the
+  server's own directory. No setting changes that. (1.0.1760 also kept
+  back the fonts for *preview and print*, which bought fonts often are;
+  1.0.1780 gave every font of the own directory whatever its maker
+  said. Neither was right.) A font given for *preview and print* is
+  counted in the log line and marked in `logs\webfonts.txt`: its maker
+  allows it to be shown and printed with, and the page that edits a
+  notebook shows a text in it too.
+- **A font that is not given is named** (from 1.0.1810; see above): where
+  its maker allows no embedding, where a limit left it out, or where its
+  copy could not be written, the stylesheet has a rule with the font's
+  full name and PostScript name and no copy. Once for a family's weight
+  and style, and at most 2048 of them. What such a rule tells is what a
+  page in that font says anyway - the family, and that there is a font of
+  that weight and style -, and the two names; nothing of the server's
+  files or paths.
+- A font of symbols (Wingdings) is given like any other (from 1.0.1780):
+  a browser draws a text in it as Windows does, each letter as the symbol
+  at its place.
+- A font that can be drawn in many weights or widths (a variable font) is
+  declared with its ranges, so that a bold text is drawn with the font's
+  own bold. Not declared: the single weights and widths of such a font
+  that Windows lists as families of their own ("Bahnschrift Light
+  Condensed") - a text in one of those is drawn by a machine that has
+  the font and in another font by one that has not.
+- Not given: a font whose family has a name a OneNote page cannot carry
+  (other than 1 to 31 letters, digits, spaces, hyphens and underscores),
+  a damaged file, a font file longer than 64 MB, and more than 2048 fonts
+  or 1024 MB of copies.
+
+The log says at every start what came of it, and where the copies are:
+
+```
+[INFO] web fonts: 431 fonts of 361 font files are given to the pages of OneNote views, as copies in C:\ProgramData\Systime\Open Office Online Server\webfonts (402 MB), 12 of them fonts whose makers allow embedding for preview and print only; not given: 9 whose makers allow no embedding (restricted, or bitmaps only), 21 that are damaged, have no outlines or have a name a page cannot carry, 9 that were there already; 9 of the fonts that are not given are named to the browsers, which draw with the font of a reader who has it installed; what became of each font is in C:\ProgramData\Systime\Open Office Online Server\logs\webfonts.txt
+```
+
+**`logs\webfonts.txt` answers "why is my font not there?"** It is
+written at every start and has a line for every font the service looked
+at: the number of its copy or why it has none - and, for a font that is
+not given, whether it is *named* -, the family, the weight, and the
+file.
+
+```
+f0	Systime Sans	400	C:\ProgramData\Systime\Open Office Online Server\fonts\SystimeSans-Regular.otf
+f1 (its maker allows embedding for preview and print)	Frutiger LT Std 45 Light	300	C:\ProgramData\...\fonts\FrutigerLTStd-Light.otf
+not given: no font the pages can have (damaged, without outlines, or with a family name that is not 1 to 31 letters, digits, spaces, hyphens and underscores)	-	-	C:\ProgramData\...\fonts\Old&New.ttf
+not given: this family's weight and style is given from another file	Arial	400	C:\Windows\Fonts\arial.ttf
+not given: its maker allows no embedding (restricted, or bitmaps only) - named: a reader who has it installed sees it	Some Font	400	C:\ProgramData\...\fonts\SomeFont.ttf
+```
+
+A font installed later is given from the next start of the service on -
+there is, on purpose, no way to add one to a running service's copies.
+
+**What a browser does with it.** Nothing, as long as it knows the fonts of
+a page by their families' names. Where it does not, it looks for the
+font on the reader's machine by the names a rule gives it, and draws
+with that; a copy is fetched when a page first shows a text in a font
+the machine does not have at all, and the text is shown in another font
+until it has come. The font box of the page that edits lists the families the
+server gives
+([The font box](#editing-pages-the-ribbon-outlines-pictures)). A browser
+from before web fonts in this form (Internet Explorer 11) is given none
+and shows what its machine has.
+
+**The copies are WOFF2 files that are not compressed.** A WOFF2 file
+holds a font's tables in a Brotli stream. The tree has no Brotli
+compressor, and none was taken into the service for this: the stream is
+written as *stored* blocks, which every reader of WOFF2 reads. A copy is
+as large as the font it was made from. The digital signature of a font
+file is left out of the copy, which it would not match.
+
+**Turning it off.** `OneNoteWebFonts` = 0 (a DWORD beside the other
+settings, written with 1 by the setup) and a restart: no copies are made,
+no directory, no stylesheet, no font; the pages show what the reader's
+machine has - each page declares its fonts by their names itself, the
+guess above, since there is no stylesheet that could know them better -,
+and the font box lists of the server's fonts those the browser finds
+there. Without `EnableOneNote` nothing of this runs.
+
+**Tested and not.** The reader of font files and the writer of the copies
+are tested on fonts made for it and on damaged ones (`make
+check-webfont`, the unit tests), and every copy is read back by another
+program's reader of WOFF2 (fontTools, with the Brotli library). The whole
+path runs in `test/e2e.py` (`webfonts_checks`) on Linux: the copies, the
+stylesheet, `logs/webfonts.txt`, the rule of embedding for the fonts of
+every source, a font by its number and nothing by anything else, a
+changed copy refused, the setting, and in Chromium: a text in a font no machine has drawn with the server's
+copy, a text in a font the machine has drawn with the machine's own -
+the very pictures a page without the server's stylesheet draws - and its
+copy never asked for, the bold of a font of many weights drawn by the
+font. For 1.0.1810 (`webfonts_reader_checks`) two Chromiums read the
+same pages, one whose machine has two fonts filed under families that
+are not the names the pages use - which is what a font looks like to a
+browser on Windows when DirectWrite has filed it elsewhere - and one
+without them: a font the server has never seen is drawn with the
+reader's own through the page's guess, a font the server has and may
+not give through the stylesheet's rule (by a full name that is not its
+family's, which only the server knows), neither is asked for as a copy,
+the browser without the fonts draws as if there were no rule, and a
+font the server gives in a weight that is not the regular one has no
+guess beside its rule and is drawn with the copy. For 1.0.1820 the
+reader's fonts have their names as the two fonts that were not found
+have them - the full name with a blank where the family's has a hyphen -
+and a third case: a font nobody has, of a family the reader has another
+font of, drawn with that one. **Not run on
+Windows:** that DirectWrite files fonts as said, and that a rule's
+`local()` finds them there by full name and PostScript name, is what
+Chromium's and Mozilla's own sources and bug reports say; here it was
+tried with Chromium on Linux, where a font named by its full name is
+not found by `font-family` either and is found by `local()`. For
+1.0.1820 the project's owner ran a page of tests in Chromium on the
+Windows machine in question: `local("Adelboden Black")` and
+`local("AdelbodenBlack")` find the font there, the family "Linotype
+Univers" is found and "Linotype Univers 320 CnLight" by no spelling -
+the machine does not have that font. The server's pages themselves are
+for the Windows farm to show. For 1.0.1780 a server was also given every font file of the test
+machine (183 files, 184 fonts), and each family was drawn in Chromium
+four ways - regular, bold, italic, bold italic - with the server's
+stylesheet and without it: 296 pictures, none different (with the rules
+of 1.0.1760: 40 different, and 121 when a limit had left fonts out). What
+runs only on Windows is not run by these tests and is checked on a
+Windows farm with each build ([On Windows, with SharePoint](#on-windows-with-sharepoint)):
+the list of the installed fonts, the fonts of `C:\Windows\Fonts` (each
+has a second name in Windows' component store, which is why they are
+read by a rule of their own, `plat_read_font`), and the access control
+list of the directory.
 
 ## When something does not work
 
@@ -3740,6 +4428,19 @@ The short version (details: [docs/SECURITY.md](docs/SECURITY.md)):
 - No script in the pages that show a document and no inline script in any
   page; strict CSP with `frame-ancestors` limited to the allowed hosts,
   `nosniff`, no referrer, `no-store`.
+- **No browser keeps an answer of this server** (`Cache-Control:
+  no-store` on every response, also on one whose handler says nothing
+  about it: `common_headers` in `app.c`). A kept answer is a source of
+  errors - the same address gives something else after the document has
+  changed, or after the service has started again. Two answers say
+  otherwise, because they cannot be wrong: a static file of the build -
+  a script, a stylesheet, a picture - asked for under the address of
+  this build (`/oo/static/<version>/`: that address never gives anything
+  else, so it is `immutable`; under any other address, and for
+  `/favicon.ico`, it is `no-cache`, asked about every time), and the
+  discovery document (`no-cache`). The test run looks at the
+  `Cache-Control` of every answer it gets from a server and fails on any
+  other.
 - **An editor's page** can send keys, clicks, commands from a fixed list,
   a value for one of five things (font, size, two colours, paragraph
   style) and plain text - never a command or an argument of its own
@@ -3748,6 +4449,20 @@ The short version (details: [docs/SECURITY.md](docs/SECURITY.md)):
 - Service with only `SeChangeNotifyPrivilege`, data directory readable only
   by SYSTEM, Administrators and the service; job directories are removed
   when the session ends (checked every minute), at shutdown and at start.
+- **Random numbers** - session ids, the key of the lock ids, the names of
+  job directories, the workers' SIDs - come from the entropy daemon the
+  package installs (timing jitter, health-tested as NIST SP 800-90B asks,
+  a Hash_DRBG), and from Windows' generator whenever the daemon gives
+  none; the log says which. The server asks only a pipe that
+  LocalService, SYSTEM or the administrators made, as an anonymous
+  client: a program that put a pipe of the daemon's name there gets no
+  request and no rights
+  ([The server's random numbers](#the-servers-random-numbers)).
+- **No file of the system is served.** The fonts the pages of OneNote get
+  are copies the service writes itself, at every start, into a directory
+  of its own that is closed to everybody else; a request names a copy by
+  a number, never by a path
+  ([Fonts for the pages of OneNote](#fonts-for-the-pages-of-onenote)).
 
 ## Testing
 
@@ -3764,7 +4479,7 @@ cd test
 make check
 ```
 
-- `unit`: 494 checks – descriptors and their validity checks (rule 15: what
+- `unit`: 541 checks – descriptors and their validity checks (rule 15: what
   is valid, a class D string whose length is not its block's, and in a
   child process the report and the end of a process that is handed an
   invalid descriptor), the STR$ semantics the code relies on
@@ -3777,7 +4492,10 @@ make check
   address, and that an address in a host list allows that address and no
   name that ends in it), the form of a WOPISrc path, which paths setup
   takes as `LogDirectory` (a folder below a drive or a share: no root, no
-  relative path, no `..`, no device path), proof data, Online Viewer addresses (UNC
+  relative path, no `..`, no device path), the command line setup writes
+  for the entropy daemon's service (each option as the daemon reads it;
+  none from a credit, an interval, a server's name or a pipe's name the
+  daemon would not take, or that could be read as another option), proof data, Online Viewer addresses (UNC
   syntax: device paths, `..`, streams, device names, admin shares, WebDAV
   forms) and links, the version header (its two forms of the number agree),
   the initialiser of the HTTP request structure, the session table (the
@@ -3787,15 +4505,32 @@ make check
   references, and what of an `X-Forwarded-For` header is an address list
   and what is not; of `FontAliases`, which entries are pairs of names
   that LibreOffice is given (text, a hundred bytes at most, the first
-  thirty-two), and which file names are those of font files. For the
+  thirty-two), and which file names are those of font files; of the web
+  fonts (`webfont.c`), with a font file the test makes byte by byte and a
+  reader of its own for the stored Brotli stream: which names a page can
+  carry, the sum of a copy, what is read of a font, the WOFF2 file read
+  back - the tables in order, `loca` after `glyf` wherever it stood, no
+  signature, every byte but the one bit a copy sets -, what is no
+  font or no copy (cut short, tables over one another, a table named
+  twice), and the ranges of a font of many weights and widths (rounded
+  outwards; none for an axis of one value, of a value below zero or
+  over 1000, or beyond the table's end). For the
   editor of 0.30: which keys may carry Shift and Ctrl, which input can
   change a document, the commands of the ribbon and the values a font, a
   size, a colour and a style may have - and how each is written for
   LibreOffice -, pasted text, text from the worker as part of a JSON
   answer, and the bands and the packed form of a tile, which a second
   implementation unpacks again; of 1.0.1470, the initials and the colour
-  the OneNote view gives a paragraph's author (`oneauthor.h`). Its last
-  check is that no block is left in any zone.
+  the OneNote view gives a paragraph's author (`oneauthor.h`); of
+  1.0.1830, where the server's random bytes come from (`rnd.c`, with a
+  played entropy daemon and a clock that is moved): the daemon's while it
+  gives them, in requests of 4096 bytes at the most; the operating
+  system's generator for the whole block when the daemon gives a part and
+  not the rest; a daemon that gave none left alone for five seconds, then
+  ten, twenty, forty and a minute, asked by one request and not by each,
+  and used again when it is back - and the lists of time servers the
+  installation takes for it (one to four, no empty name, no blank). Its
+  last check is that no block is left in any zone.
 - `check_stamp.py`: 66 checks – that every build gets version numbers of
   its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
   read from the script and applied to a copy of `version.h` (with LF and
@@ -3875,7 +4610,7 @@ make check
   `python3 -I base/tools/fnheader.py --config standards.json --write`
   brings them up to date and keeps the hand-written description and
   history.
-- `check_projects.py`: 65 checks – the Visual Studio projects against the
+- `check_projects.py`: 72 checks – the Visual Studio projects against the
   sources. The projects name their sources one by one, the Makefile takes
   `src/common/*.c`; a file added here and not added to a project passes
   every test and then fails to link on Windows. Each project must compile
@@ -3888,7 +4623,9 @@ make check
   `wopiui.vcxproj` from one string table and nothing else (no source, no
   entry point, no library), once for each language of `languages.props`,
   through `languages.vcxproj`, after `BuildVersion` and before the
-  package. The package installs the two programs, the licence and the
+  package. The entropy daemon's project is in the solution, builds to
+  where the server's programs are built, and the package is built after
+  it. The package installs the three programs, the two licences and the
   icon, and a language DLL in `lang\<tag>\` for each language, and nothing
   else - no DLL of Windows -, and the pictures and the licence of its pages are files that exist;
   `common.props` sets the linker and its `/DEPENDENTLOADFLAG` in one place,
@@ -3915,7 +4652,7 @@ make check
   reach the package: the WiX project reads version and ProductCode from
   `version.h` with two patterns that are applied to the file here, and the
   wizard's resource script includes `version.h`.
-- `e2e.py`: 946 checks (and those of a desktop section with `ONE_SAMPLE`) – discovery
+- `e2e.py`: 1054 checks (and those of a desktop section with `ONE_SAMPLE`) – discovery
   (proof keys verified as CSP blob and modulus; the four view actions, the
   icon, `requires` on `edit` only; with `EnableOneNote`, the app OneNote
   bound to the notebook's progid, to `.one` and - through its parent - to
@@ -3964,7 +4701,53 @@ make check
   one embedded for preview and print only is not and is reported, an
   alias goes before an embedded font of that name, 260 files are 256 for
   a worker and the log says so, and a directory that is not there is no
-  fonts and no error; a conversion that runs
+  fonts and no error; **the OneNote page's font box** on that server:
+  `GET onefonts` answers the names of `logs/fonts.txt` that a run can
+  carry (a server with fonts named for it: 31 letters and a digit yes, 32
+  letters and an ampersand no; a server without a self-test: none), a
+  view that does not edit is answered 404, and in Chromium the box has
+  OneNote's fonts and the server's that Chromium can draw - every one the
+  machine has under that name, not the test's own font -, a font with a
+  digit in its name chosen for a text is sent, saved into the section and
+  shown by the box when the page is read again; **web fonts**
+  (`webfonts_checks`), with fonts made for it - in the server's own
+  directory, as the system's installed fonts (one of them under two
+  names, as Windows keeps its own) and beside a LibreOffice: the log
+  line with its counts, the copies in `webfonts` below the data
+  directory and nowhere else - each a WOFF2 file another reader reads,
+  none the bytes of a font file, the directory closed, what an earlier
+  run left there gone -, the stylesheet with a rule for each font given
+  and none for a restricted one, one for preview and print, one of
+  symbols, one with a name no page can carry or one cut short, a font
+  by its number with its headers, 404 for sixteen addresses that are no
+  font's number in a OneNote session (other numbers, other names, paths
+  with `..` in them plain and encoded, another session, a session of a
+  Word document), a copy with one bit changed, another file in its
+  place, a copy with a second name and a link where it was all refused
+  and logged, the families in the font box's answer, the link and
+  `font-src 'self'` in the pages of both kinds of view, the page's own
+  font named with that font as a rule declares it after it, a font that
+  may not be given named in the stylesheet by its two names and without
+  a copy; 2400 requests for a view's
+  stylesheet, 32 at a time, each answered (until 1.0.1780 one request in
+  a hundred of those that came together was answered "not found": see
+  `SessionIdleMinutes`); in Chromium the
+  font box lists the fonts given and none that are kept, a text set in
+  the font no machine has names the font and the copy and is drawn with
+  the server's copy (fetched only then; a line of its letters is as wide
+  as that font makes it), the bold of a font of many weights is the
+  font's own, a font the machine has is drawn with the machine's own -
+  the pictures a page without the server's stylesheet draws - and its
+  copy not fetched, and the sandboxed page of a view that
+  reads gets the font too; with a second Chromium whose machine has
+  fonts filed under other families than the pages name them by
+  (`webfonts_reader_checks`), a font the server does not have and one it
+  may not give are drawn with the reader's own, by the page's rule and
+  by the stylesheet's, and no copy is asked for; after the server has
+  stopped the directory
+  is gone; and a server with `OneNoteWebFonts` 0 makes no copies,
+  links nothing and answers no font, and its pages declare their fonts
+  themselves; a conversion that runs
   into the time limit (the log line has what the worker wrote down about
   itself, on one line; the page has none of it), a file name with line
   breaks that stays on its log line, and a request that came through a
@@ -4219,11 +5002,41 @@ make check
   nothing left in its zones, and with no command LibreOffice did not carry
   out in its log but the mock worker's one. (The one a test kills on
   purpose cannot stop in order; its log is examined like the others.)
+  From 1.0.1830 the run starts the entropy daemon itself (the Linux build
+  of `base/entropyd`, which `make check` builds first) and a test server
+  that asks it: the server's log must say where the daemon is asked and
+  that the random numbers come from it; the daemon's log must have the
+  server's requests, by its process id, when a document is opened - and
+  when sixteen are opened on eight threads -; with the daemon stopped
+  documents must open as before, with one warning in the server's log
+  and not one for each request; and five seconds after
+  the daemon is started again the server must ask it, take its bytes and
+  say so ([The server's random numbers](#the-servers-random-numbers)).
 - `check-syms`: nothing of the C library in the product code and the base
   library's modules but the system calls `base/test/check_calls.py` and
   `test/calls-linux.txt` allow with their reasons, at -O2 and
   -O0, with gcc and clang (`wincheck.sh` does the same for the Windows
   objects).
+- `check-webfont`: the reader of font files and the writer of the WOFF2
+  copies the pages of OneNote are given (`src/common/webfont.c`;
+  [Fonts for the pages of OneNote](#fonts-for-the-pages-of-onenote)).
+  `test/webfont_check.py` makes 29 sample font files that each say one
+  thing the module has to tell apart - what a maker allows (installable,
+  editable, preview and print, restricted, two and three of the bits at
+  once, bitmaps only), weight and the three ways a font says italic, a
+  character map of symbols alone, outlines as CFF, a collection of three,
+  a digital signature, names for the Macintosh only or Japanese for
+  Windows, names no page can carry, tables missing, a file cut short -,
+  has the harness (`test/webfont_test.c`) say what the module reads of
+  each and write its fonts as WOFF2 files, and reads every one back with
+  fontTools, which decodes the stream with the Brotli library (the Python
+  modules `fonttools` and `brotli` are needed): the same tables, byte for
+  byte. Then 15000 rounds of the module on damaged copies of five of the
+  samples, under the sanitizers: a damaged font file is refused or read,
+  and the process does not stop. `make check-webfont
+  WEBFONT_DIRS=/usr/share/fonts` checks the font files of a machine the
+  same way (376 fonts of 308 files where this was written, TrueType, CFF
+  and collections of East Asian fonts among them).
 - `check-pe`: 10540 checks – the one part of the worker's Windows-only
   watch thread that reads a file format, and so the one part that can be
   run without Windows: the names of the functions a thread is in, taken
@@ -4332,6 +5145,19 @@ with **SharePoint Server Subscription Edition** and **SharePoint Server
 not passed all four is not published. The tests above cannot stand in
 for this: they run the portable core on Linux against a mock host, and
 `wincheck.sh` compiles the Windows code without running it.
+
+**Each build is checked and verified by the project's owner** - the
+designer named in the header of every function - **on a live SharePoint
+farm on Windows and with the OneNote app for Windows.** A build leaves
+the development with what the tests of this tree showed and with what
+they could not show: "Not verified here" in the sections below means
+*not by those tests*. What they cannot show is checked on the farm,
+build by build - the service installed and started, the documents of
+the farm's libraries shown and edited, and for OneNote the same
+notebooks opened in the OneNote app for Windows after this server has
+changed them: a page added, moved, indented or taken out, a version
+deleted, a text set in another font is looked at there, in the program
+the notebooks belong to. A build that does not pass is not published.
 
 ### The OneNote view
 
@@ -5422,6 +6248,55 @@ opens a menu. A button that cannot be used now (Delete, Arrange and
 Rotate on the Draw tab while nothing is chosen) is drawn in one grey. Tab and
 Shift+Tab move a paragraph a level in and out, as in OneNote.
 
+**The font box.** OneNote Online offers eleven fonts - Calibri, Calibri
+Light, Arial, Cambria, Consolas, Courier New, Georgia, Segoe UI, Tahoma,
+Times New Roman and Verdana - and until 1.0.1740 so did this page. From
+1.0.1750 the box offers the server's fonts besides, as the editors of
+text, spreadsheets and presentations do, and from 1.0.1760 the server
+gives the page those fonts, so that the box no longer depends on what the
+reader's machine has installed
+([Fonts for the pages of OneNote](#fonts-for-the-pages-of-onenote)): the
+families it gives are listed as they are, and what follows is how the box
+lists a font the server does not give (`OneNoteWebFonts` 0, a font whose
+maker allows no embedding, a browser from before web fonts). A font chosen in the box is set as the page writes
+every font: the family, and after it the family as a rule declares it. The page asks the server once
+(`GET /oo/s/<session>/onefonts`; `app.c`, `h_onenote_fonts`), which
+answers the families it gives the pages (`web`) and the fonts a worker
+has (`fonts` - the first list of `logs\fonts.txt`, as the self-test at
+the service's start found it) - and the box lists them
+with OneNote's own, in the order of the alphabet (`web/onenote.js`,
+`fontsAsk`). Two things are not as in the other editors, and both come
+from how a OneNote page is shown and saved:
+
+- **The browser draws the text, not LibreOffice.** A font that only the
+  server has would be shown in another font on the user's screen, and
+  choosing it would change nothing that is seen. So of the server's fonts
+  the box lists those the user's browser can draw: the page measures a
+  test text in each (Latin letters, and letters of other scripts) and
+  takes the font where the text is not as wide as in the browser's own
+  fallback. The box has what the server's worker and the user's machine
+  have in common. The fonts LibreOffice brings along and does not install
+  in Windows (DejaVu, Liberation, David CLM, ...) are in the other
+  editors' lists and here only on a workstation that has them installed;
+  a font of symbols without any of the test's letters is not found
+  either. OneNote's eleven are listed always, as before. The section
+  names the font chosen, and OneNote for Windows shows the text in it
+  where that machine has the font.
+- **A run carries its font by name, and not every name.** Through this
+  server a font's name is 1 to 31 letters, digits, spaces, hyphens and
+  underscores: that is what the page sends, the worker takes and the view
+  writes into a page (where no other character is let into a style). A
+  font named otherwise - with a dot or an ampersand, or in another
+  script - is not answered, since the next save would drop it.
+
+The list is the one of the service's start: a font installed later is in
+the box after the next start of the service (`wopisvc selftest` renews
+`fonts.txt`, not this list, which is written once so that requests read
+it without a lock). Where there is no list - the self-test has not come
+to its first document yet, or its worker did not answer - the box has
+OneNote's eleven fonts in OneNote's order. A view that does not edit has
+no font box and is answered 404.
+
 **The clipboard.** Ctrl+V, Ctrl+C and Ctrl+X always work: the page takes a
 paste as text, an outline's lines as its paragraphs. The ribbon's **Paste**
 can read the clipboard only where the browser lets the page do so: after
@@ -5779,8 +6654,24 @@ the section says at least (OneNote widens a column for what its cells
 hold), the borders where the table shows them (dashed while the page is
 edited where it does not), a cell's shading, each cell's paragraphs as an
 outline's - styles, runs, lists and levels -, who wrote them not shown in
-the cell. An outline with tables is one the page can rewrite, as long as
-its tables do not hold tables. **Insert, Table** opens a grid of eight
+the cell. A table is drawn with the measures OneNote for Windows draws it
+with (from 1.0.1770; they were taken from the app, pixel by pixel, on a
+table of five columns of 1.031 half-inches): the width the file has for a
+column is the width of what its cells hold, and a cell has a frame around
+that - the grid line, 4 px left of the text and 1.5 px right of it, 2 px
+above and 3.5 px below -, so the grid lines of a column are 6.5 px
+further apart than the file's width says (1.031 half-inches: 56 px from
+line to line, not 49) and a row of one line of Calibri 11 pt is 24.5 px
+high; the table hangs a grid line and a margin left of the text of its
+outline, so that the text in its first column begins where the outline's
+text begins. Before 1.0.1770 the columns were drawn at the file's width
+and the rows without the frame, and a table was a seventh smaller than in
+OneNote - ink that was drawn over or beside it then lay somewhere else on
+the table. A column carries the file's own width beside the drawn one
+(`data-w`), so that a table that is written again has the widths the file
+had, to the thousandth of a half-inch, and a column the reader's typing
+widened the drawn width less the frame. An outline with tables is one the
+page can rewrite, as long as its tables do not hold tables. **Insert, Table** opens a grid of eight
 columns and six rows - "3 × 2 Table" over the squares the pointer is on
 - and puts a table of that many columns and rows of empty cells after
 the paragraph the caret is in, at its level; with the caret in no
@@ -6456,8 +7347,11 @@ Done in this step:
   a Put Changes on the section, as OneNote Online makes it. The view shows
   the look of paragraphs in every section
   ([Editing pages: the ribbon, outlines, pictures](#editing-pages-the-ribbon-outlines-pictures)).
-  Not verified yet: that SharePoint and OneNote take every change - try it
-  on a copy of a notebook.
+  Not verified by the tests of this tree: that SharePoint and OneNote
+  take every change. That is checked for each build on a live SharePoint
+  farm and with the OneNote app for Windows
+  ([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm
+  of your own, try it on a copy of a notebook first.
 
 - **warm workers** (0.53.0): LibreOffices started before a document needs
   them, at least `WarmWorkers` (3) and `WarmWorkersPercent` (10) of the

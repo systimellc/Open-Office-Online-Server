@@ -369,33 +369,39 @@ static void selftest_file(const struct dsc$descriptor_a *lines, int passed)
 *
 * Parameters:
 *
-*       None
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       installed  buf *     -               IN/OUT
 *
-* Side effects: Through app_fonts, app_selftest, event_msg, plat_log,
-*               selftest_file: changes dsc_nul, g_evsrc, g_logdate, g_logfile,
-*               g_selftest_failed and w_nul; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+* Side effects: Stops the process with a stack dump (blk_fatal) if installed is
+*               not a valid buf.
+*               Through app_fonts, app_selftest, app_webfonts, event_msg,
+*               plat_log, selftest_file: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_one_fonts_set, g_rnd_ask_at, g_rnd_from, g_rnd_mtx
+*               and 10 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; changes security settings
+*               of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       The first run of a start makes the web fonts (app_webfonts)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void selftest_once(void)
+static void selftest_once(buf *installed)
 {
+    BLK_IN_OPT(installed, buf);
     $DESCRIPTOR_D(conv);
     $DESCRIPTOR_D(net);
     $DESCRIPTOR_D(fonts);       /* which fonts of Windows the session has    */
     $DESCRIPTOR_D(own);         /* which font files are the server's own     */
     $DESCRIPTOR_D(alias);       /* which names are drawn with other fonts    */
     $DESCRIPTOR_D(has);         /* which fonts a worker ends up with         */
+    $DESCRIPTOR_D(web);         /* which fonts the pages of OneNote get      */
     const struct dsc$descriptor *lines_[SELFTEST_LINES];
     struct dsc$descriptor_a lines;     /* the lines of the file, in order */
     int fw, ok;
@@ -406,7 +412,7 @@ static void selftest_once(void)
      * (setup_fonts_session). In this thread and not before the service
      * reports that it runs: loading a font that is new takes a moment,
      * and nobody is to wait for that. */
-    setup_fonts_session(&fonts);
+    setup_fonts_session(&fonts, installed);
     if (fonts.dsc$w_length && !plat_stopping()) plat_log(LOG_INFO, &fonts);
     /* and the other way a worker gets fonts, which asks nothing of
      * Windows: the font files the server keeps and hands to each (app.c,
@@ -427,6 +433,15 @@ static void selftest_once(void)
      * in both (plat_log sends errors to the Event Log) */
     if (ok) event_msg(LOG_INFO, &conv, NULL);
     else plat_log(LOG_ERROR, &conv);
+    /* The first run of a start: the copies of the server's fonts that the
+     * pages of OneNote views are given (app.c, "web fonts"), made from the
+     * font files that were loaded above. After the verdict, which nobody
+     * is to wait for longer than the test takes, and before the look at
+     * the firewall, which can take half a minute while Windows starts. */
+    if (installed) {
+        app_webfonts(&g_cfg, &installed->d, &web);
+        if (web.dsc$w_length && !plat_stopping()) plat_log(LOG_INFO, &web);
+    }
     /* The network block. While Windows is starting, the firewall service
      * may not answer yet although all is well; "cannot tell" is therefore
      * asked a second time half a minute later before it is reported. */
@@ -448,6 +463,7 @@ done:
     str$free1_dx(&own);
     str$free1_dx(&alias);
     str$free1_dx(&has);
+    str$free1_dx(&web);
     str$free1_dx(&conv);
     str$free1_dx(&net);
 }
@@ -467,17 +483,18 @@ done:
 *       arg        LPVOID    -               IN
 *
 * Side effects: Through selftest_once: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile, g_selftest_failed and w_nul; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+*               g_logfile, g_one_fonts_set, g_rnd_ask_at, g_rnd_from, g_rnd_mtx
+*               and 10 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; changes security settings
+*               of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       Hands the first run a list for the font files it loads (web fonts)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -486,12 +503,22 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 {
     HANDLE ev_[2];
     struct dsc$descriptor_a ev;        /* what is waited for, by place */
+    buf installed;                     /* the font files of the first run  */
+    int first = 1;
     (void) arg;
     /* the stop event first: when both are set, stopping wins */
     ARR_OF(ev, ev_);
     arr_set_ptr(&ev, 0, g_stop);
     arr_set_ptr(&ev, 1, g_selftest_ev);
-    while (WaitForMultipleObjects(2, ev_, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) selftest_once();
+    /* the first run also makes the web fonts, from the font files it
+     * loads into the session; their paths are needed for that run alone */
+    buf_init(&installed, 0, 0);
+    while (WaitForMultipleObjects(2, ev_, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
+        selftest_once(first ? &installed : NULL);
+        if (first) buf_free(&installed);
+        first = 0;
+    }
+    if (first) buf_free(&installed);
     return 0;
 }
 
@@ -512,7 +539,7 @@ static DWORD WINAPI selftest_main(LPVOID arg)
 *               Through app_start, app_stop, app_tick, clean_jobs,
 *               config_finish, event_msg and 17 more: changes dsc_nul,
 *               g_anon_max, g_data_, g_disc, g_disc_mtx, g_docs_mtx,
-*               g_docs_ready, g_edit_busy and 53 more; writes files, pipes or
+*               g_docs_ready, g_edit_busy and 66 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               changes services or the service status; changes the HTTP.sys
@@ -720,7 +747,7 @@ static DWORD WINAPI ctrl(DWORD code, DWORD type, LPVOID data, LPVOID ctx)
 *               Changes services or the service status
 *               (RegisterServiceCtrlHandlerExW).
 *               Through report, run_server: changes dsc_nul, g_anon_max, g_cfg,
-*               g_data_, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 56
+*               g_data_, g_disc, g_disc_mtx, g_docs_mtx, g_docs_ready and 69
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; starts threads; changes the
@@ -867,7 +894,7 @@ static void usage(void)
 *               Through run_server, setup_farm, setup_install, setup_rotate,
 *               setup_selftest, setup_start and 3 more: changes buf, dsc_nul,
 *               g_anon_max, g_cfg, g_data_, g_disc, g_disc_mtx, g_docs_mtx and
-*               58 more; writes files, pipes or devices; creates, moves or
+*               71 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
 *               the registry; starts, ends or controls processes and jobs;
 *               starts threads; changes the HTTP.sys configuration; changes

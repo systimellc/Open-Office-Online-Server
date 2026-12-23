@@ -192,8 +192,9 @@ out:
 *               (AssignProcessToJobObject, CreateProcessAsUserW, ResumeThread,
 *               TerminateJobObject, TerminateProcess).
 *               Through build_env, make_job, plat_mkdir, sandbox_open,
-*               sandbox_started: changes dsc_nul, g_evsrc, g_logdate and
-*               g_logfile; writes files, pipes or devices; creates, moves or
+*               sandbox_started: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 1 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; changes security settings of
 *               objects; writes the Event Log.
 *

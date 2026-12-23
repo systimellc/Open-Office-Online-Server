@@ -757,6 +757,9 @@ typedef struct opts {
     struct dsc$descriptor max_file_mb, max_sessions, edit_mem, edit_timeout;
     struct dsc$descriptor lowil, mitigations, sids;
     struct dsc$descriptor log_dir, log_keep;   /* where logs live; days kept */
+    /* from 1.0.1800: the options of the entropy daemon's service */
+    struct dsc$descriptor entd_credit, entd_rdseed, entd_every, entd_ntp, entd_pipe;
+    struct dsc$descriptor entd_logreq;   /* from 1.0.1830 */
 } opts;
 #define opts_BID BLK$K_OPTS
 
@@ -779,6 +782,7 @@ typedef struct opts {
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       No cluster directory
 *   2026-12-12  Bruli       Claude       The control block head first (dsc.h, "control blocks")
+*   2026-12-23  Bruli       Claude       The entropy daemon's options
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -796,6 +800,8 @@ static void opts_init(opts *o)
     dsc_init(&o->max_file_mb); dsc_init(&o->max_sessions); dsc_init(&o->edit_mem); dsc_init(&o->edit_timeout);
     dsc_init(&o->lowil); dsc_init(&o->mitigations); dsc_init(&o->sids);
     dsc_init(&o->log_dir); dsc_init(&o->log_keep);
+    dsc_init(&o->entd_credit); dsc_init(&o->entd_rdseed); dsc_init(&o->entd_every); dsc_init(&o->entd_ntp);
+    dsc_init(&o->entd_pipe); dsc_init(&o->entd_logreq);
 }
 
 /*
@@ -818,6 +824,7 @@ static void opts_init(opts *o)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       No cluster directory
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-23  Bruli       Claude       The entropy daemon's options
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -836,6 +843,8 @@ static void opts_free(opts *o)
     str$free1_dx(&o->max_file_mb); str$free1_dx(&o->max_sessions); str$free1_dx(&o->edit_mem); str$free1_dx(&o->edit_timeout);
     str$free1_dx(&o->lowil); str$free1_dx(&o->mitigations); str$free1_dx(&o->sids);
     str$free1_dx(&o->log_dir); str$free1_dx(&o->log_keep);
+    str$free1_dx(&o->entd_credit); str$free1_dx(&o->entd_rdseed); str$free1_dx(&o->entd_every);
+    str$free1_dx(&o->entd_ntp); str$free1_dx(&o->entd_pipe); str$free1_dx(&o->entd_logreq);
 }
 
 /*
@@ -912,6 +921,7 @@ static int unreplaced_property(const struct dsc$descriptor *v)
 *   2026-12-12  Bruli       Claude       No --cluster-dir any more: the farm edit lock of a shared folder is gone
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       The entropy daemon's five options (entropyd-...)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -951,6 +961,12 @@ static int parse_opts(const struct dsc$descriptor_a *args, opts *o)
     static const $DESCRIPTOR(o_sids, "sandbox-restricted-sids");
     static const $DESCRIPTOR(o_logdir, "log-dir");
     static const $DESCRIPTOR(o_logkeep, "log-retention-days");
+    static const $DESCRIPTOR(o_entd_credit, "entropyd-credit");
+    static const $DESCRIPTOR(o_entd_rdseed, "entropyd-rdseed");
+    static const $DESCRIPTOR(o_entd_every, "entropyd-reseed-every");
+    static const $DESCRIPTOR(o_entd_ntp, "entropyd-ntp");
+    static const $DESCRIPTOR(o_entd_pipe, "entropyd-pipe");
+    static const $DESCRIPTOR(o_entd_logreq, "entropyd-log-requests");
     static const $DESCRIPTOR(m_novalue, "option without value: ");
     static const $DESCRIPTOR(m_unknown, "unknown option: ");
     static const $DESCRIPTOR(m_unreplaced, "the package passed the name of a property instead of its value: ");
@@ -1000,6 +1016,12 @@ static int parse_opts(const struct dsc$descriptor_a *args, opts *o)
             else if (str$compare_eql(&key, &o_sids) == 0) cur = &o->sids;
             else if (str$compare_eql(&key, &o_logdir) == 0) cur = &o->log_dir;
             else if (str$compare_eql(&key, &o_logkeep) == 0) cur = &o->log_keep;
+            else if (str$compare_eql(&key, &o_entd_credit) == 0) cur = &o->entd_credit;
+            else if (str$compare_eql(&key, &o_entd_rdseed) == 0) cur = &o->entd_rdseed;
+            else if (str$compare_eql(&key, &o_entd_every) == 0) cur = &o->entd_every;
+            else if (str$compare_eql(&key, &o_entd_ntp) == 0) cur = &o->entd_ntp;
+            else if (str$compare_eql(&key, &o_entd_pipe) == 0) cur = &o->entd_pipe;
+            else if (str$compare_eql(&key, &o_entd_logreq) == 0) cur = &o->entd_logreq;
             else { say2(&m_unknown, &a); ok = 0; goto next; }
             dsc_part(&val, &a, (size_t) eq, DSC_MAX);
             if (unreplaced_property(&val)) { say2(&m_unreplaced, &a); ok = 0; goto next; }
@@ -1427,48 +1449,68 @@ static void sc_action(const struct dsc$descriptor_a *acts, size_t i, SC_ACTION_T
 /*
 * Function: install_service
 *
-* Description: Creates the service wopisvc, or brings an existing one up to
+* Description: Creates the service name_w, or brings an existing one up to
 *              date: own process, automatic start, the quoted path of the
-*              program, its dependencies and description, an unrestricted
-*              service SID, only the privileges it needs, and restart after a
-*              minute twice after a failure (counters reset after a day). 1, or
-*              0 with the reason in err.
+*              program exe with args behind it (empty, or beginning with a
+*              blank), its dependencies, account and description, an
+*              unrestricted service SID, only the privilege every program
+*              needs, and restart after a minute twice after a failure
+*              (counters reset after a day). The server's own service and the
+*              entropy daemon's are made here, alike. A service of that name
+*              that exists is changed only where mine says it is this
+*              installation's. 1; 2 where a service of that name is there and
+*              is not this installation's - it is left as it is; 0 with the
+*              reason in err.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name_w     dsc$descriptor *  const           IN
+*       display_w  dsc$descriptor *  const           IN
+*       desc_w     dsc$descriptor *  const           IN
+*       exe        dsc$descriptor *  const           IN
+*       args       dsc$descriptor *  const           IN
+*       deps_w     dsc$descriptor *  const           IN
+*       account_w  dsc$descriptor *  const           IN
+*       mine       int               -               IN
 *       err        dsc$descriptor *  -               IN/OUT
 *
-* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
-*               valid descriptor.
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name_w,
+*               display_w, desc_w, exe, args, deps_w, account_w or err are not
+*               a valid descriptor.
 *               Changes services or the service status (ChangeServiceConfig2W,
 *               ChangeServiceConfigW, CreateServiceW).
-*               Through exe_path: changes buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       Any service by its name: the server's and the entropy daemon's
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int install_service(struct dsc$descriptor *err)
+static int install_service(const struct dsc$descriptor *name_w, const struct dsc$descriptor *display_w,
+                           const struct dsc$descriptor *desc_w, const struct dsc$descriptor *exe,
+                           const struct dsc$descriptor *args, const struct dsc$descriptor *deps_w,
+                           const struct dsc$descriptor *account_w, int mine, struct dsc$descriptor *err)
 {
+    DSC_IN(name_w);
+    DSC_IN(display_w);
+    DSC_IN(desc_w);
+    DSC_IN(exe);
+    DSC_IN(args);
+    DSC_IN(deps_w);
+    DSC_IN(account_w);
     DSC_IN(err);
-    static const DESCRIPTOR_W(w_display, L"Open Office Online Server");
-    /* REG_MULTI_SZ lists: the literal's own NUL ends the list */
-    static const DESCRIPTOR_W(w_deps, L"HTTP\0");
+    /* a REG_MULTI_SZ list: the literal's own NUL ends the list */
     static const DESCRIPTOR_W(w_privs, L"SeChangeNotifyPrivilege\0");
-    static const DESCRIPTOR_W(w_desc, L"Views Office documents for SharePoint, Exchange and other WOPI hosts "
-                                      L"(LibreOffice back end).");
     static const $DESCRIPTOR(k_quote, "\"");
     static const $DESCRIPTOR(m_scm, "OpenSCManager");
     static const $DESCRIPTOR(m_change, "ChangeServiceConfig");
     static const $DESCRIPTOR(m_create, "CreateService");
-    static const $DESCRIPTOR(m_path, "cannot determine the program path");
-    $DESCRIPTOR_D(exe);
+    static const $DESCRIPTOR(m_path, "cannot put the service's command line together");
     $DESCRIPTOR_D(bin);
     $DESCRIPTOR_D(wbin);
     SC_HANDLE scm, svc;
@@ -1481,20 +1523,26 @@ static int install_service(struct dsc$descriptor *err)
     int ok = 0;
     /* quoted: the path contains blanks ("C:\Program Files\...") and an
      * unquoted service path with blanks is a classic privilege escalation */
-    if (!exe_path(&exe) || !$VMS_STATUS_SUCCESS(str$concat(&bin, &k_quote, &exe, &k_quote, DSC_END)) ||
+    if (!$VMS_STATUS_SUCCESS(str$concat(&bin, &k_quote, exe, &k_quote, args, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(dsc_to_w(&wbin, &bin))) {
         str$copy_dx(err, &m_path);
         goto out;
     }
     scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
     if (!scm) { win_error(err, &m_scm, GetLastError()); goto out; }
-    svc = CreateServiceW(scm, W(&w_svc_name), W(&w_display), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
-                         SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, W(&wbin), NULL, NULL, W(&w_deps),
-                         W(&w_svc_account), NULL);
+    svc = CreateServiceW(scm, W(name_w), W(display_w), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                         SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, W(&wbin), NULL, NULL, W(deps_w), W(account_w),
+                         NULL);
     if (!svc && GetLastError() == ERROR_SERVICE_EXISTS) {
-        svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_ALL_ACCESS);
+        if (!mine) {
+            /* somebody else's service of that name: not taken over */
+            CloseServiceHandle(scm);
+            ok = 2;
+            goto out;
+        }
+        svc = OpenServiceW(scm, W(name_w), SERVICE_ALL_ACCESS);
         if (svc && !ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                                         W(&wbin), NULL, NULL, W(&w_deps), W(&w_svc_account), NULL, W(&w_display))) {
+                                         W(&wbin), NULL, NULL, W(deps_w), W(account_w), NULL, W(display_w))) {
             win_error(err, &m_change, GetLastError());
             CloseServiceHandle(svc);
             CloseServiceHandle(scm);
@@ -1506,7 +1554,7 @@ static int install_service(struct dsc$descriptor *err)
         CloseServiceHandle(scm);
         goto out;
     }
-    desc.lpDescription = WBUF(&w_desc);
+    desc.lpDescription = WBUF(desc_w);
     ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
     /* the service SID appears in ACLs (data directory, keys, URL ACLs) */
     sidinfo.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
@@ -1529,7 +1577,6 @@ static int install_service(struct dsc$descriptor *err)
     CloseServiceHandle(scm);
     ok = 1;
 out:
-    str$free1_dx(&exe);
     str$free1_dx(&bin);
     str$free1_dx(&wbin);
     return ok;
@@ -1538,32 +1585,38 @@ out:
 /*
 * Function: stop_service
 *
-* Description: Stop and wait until it has stopped, a minute at most: the files
-*              cannot be replaced and the service cannot be deleted while it
-*              runs, and a service that does not stop within a minute is left
-*              to the caller's next step to fail on, with Windows' own message.
+* Description: Stops the service name_w and waits until it has stopped, a
+*              minute at most: the files cannot be replaced and the service
+*              cannot be deleted while it runs, and a service that does not
+*              stop within a minute is left to the caller's next step to fail
+*              on, with Windows' own message. No such service is not an error.
 *
 * Parameters:
 *
-*       None
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name_w     dsc$descriptor *  const           IN
 *
-* Side effects: Changes services or the service status (ControlService).
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name_w is
+*               not a valid descriptor.
+*               Changes services or the service status (ControlService).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       Any service by its name: the server's and the entropy daemon's
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void stop_service(void)
+static void stop_service(const struct dsc$descriptor *name_w)
 {
+    DSC_IN(name_w);
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc;
     SERVICE_STATUS st;
     int i;
     if (!scm) return;
-    svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_STOP | SERVICE_QUERY_STATUS);
+    svc = OpenServiceW(scm, W(name_w), SERVICE_STOP | SERVICE_QUERY_STATUS);
     if (svc) {
         ControlService(svc, SERVICE_CONTROL_STOP, &st);
         for (i = 0; i < 60 && QueryServiceStatus(svc, &st) && st.dwCurrentState != SERVICE_STOPPED; i++)
@@ -1576,28 +1629,34 @@ static void stop_service(void)
 /*
 * Function: delete_service
 *
-* Description: marks the service for deletion; Windows removes it when the last
-*              handle to it is closed. No such service is not an error.
+* Description: Marks the service name_w for deletion; Windows removes it when
+*              the last handle to it is closed. No such service is not an
+*              error.
 *
 * Parameters:
 *
-*       None
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name_w     dsc$descriptor *  const           IN
 *
-* Side effects: Changes services or the service status (DeleteService).
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name_w is
+*               not a valid descriptor.
+*               Changes services or the service status (DeleteService).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       Any service by its name: the server's and the entropy daemon's
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void delete_service(void)
+static void delete_service(const struct dsc$descriptor *name_w)
 {
+    DSC_IN(name_w);
     SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT), svc;
     if (!scm) return;
-    svc = OpenServiceW(scm, W(&w_svc_name), DELETE);
+    svc = OpenServiceW(scm, W(name_w), DELETE);
     if (svc) {
         DeleteService(svc);
         CloseServiceHandle(svc);
@@ -1608,48 +1667,476 @@ static void delete_service(void)
 /* ======================================================================== */
 /* Event Log source                                                         */
 
+/* the keys of the two sources this program is the message file of: the
+ * server's, and the entropy daemon's (below) */
+static const DESCRIPTOR_W(w_svc_events, L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\OpenOfficeOnlineServer");
+static const DESCRIPTOR_W(w_entd_events, L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\entropyd");
+
 /*
 * Function: eventlog_source
 *
-* Description: Registers the program as the Event Log source
-*              OpenOfficeOnlineServer (add: the message file and the event
-*              types it writes), or removes the registration (add 0).
+* Description: Registers this program as the message file of the Event Log
+*              source with the key key_w - the server's own,
+*              OpenOfficeOnlineServer, or the entropy daemon's, entropyd, whose
+*              events have the server's message numbers (add: the message file
+*              and the event types written) -, or removes the registration (add
+*              0).
 *
 * Parameters:
 *
-*       Parameter  Datatype  const/volatile  Input/Output/Both
-*       add        int       -               IN
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       key_w      dsc$descriptor *  const           IN
+*       add        int               -               IN
 *
-* Side effects: Changes the registry (RegCreateKeyExW, RegDeleteKeyExW).
+* Side effects: Stops the process with a stack dump (dsc_fatal) if key_w is not
+*               a valid descriptor.
+*               Changes the registry (RegCreateKeyExW, RegDeleteKeyExW).
 *               Through exe_path, set_dw, set_str_t: changes buf.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       Any source by its key: the server's and the entropy daemon's
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void eventlog_source(int add)
+static void eventlog_source(const struct dsc$descriptor *key_w, int add)
 {
-    static const DESCRIPTOR_W(w_key, L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Application\\OpenOfficeOnlineServer");
+    DSC_IN(key_w);
     static const DESCRIPTOR_W(w_msgfile, L"EventMessageFile");
     static const DESCRIPTOR_W(w_types, L"TypesSupported");
     $DESCRIPTOR_D(exe);
     HKEY k;
     if (!add) {
-        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, W(&w_key), KEY_WOW64_64KEY, 0);
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, W(key_w), KEY_WOW64_64KEY, 0);
         return;
     }
     if (!exe_path(&exe)) return;
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, W(&w_key), 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &k, NULL) ==
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, W(key_w), 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &k, NULL) ==
         ERROR_SUCCESS) {
         set_str_t(k, &w_msgfile, &exe, REG_EXPAND_SZ);
         set_dw(k, &w_types, EVENTLOG_ERROR_TYPE | EVENTLOG_WARNING_TYPE | EVENTLOG_INFORMATION_TYPE);
         RegCloseKey(k);
     }
     str$free1_dx(&exe);
+}
+
+/* ---- the entropy daemon's service ------------------------------------------
+ *
+ * entropyd.exe (base/entropyd, the random number source of the base
+ * library) is a file of the package, beside wopisvc.exe, and wopisvc
+ * install makes it a service of its own: "entropyd" - the name the daemon
+ * registers its control handler under (plat_win.c) -, started with
+ * Windows, under NT AUTHORITY\LocalService. The daemon needs nothing an
+ * account with rights has: it makes a pipe, reads the processor's timer
+ * and a few counters, and may ask a time server. It serves every program
+ * on the machine (its pipe is open to the authenticated users, and to no
+ * other machine), so it is not the server's worker, and it runs whether
+ * the server does or not.
+ *
+ * Its settings are the service's own, in the service's key:
+ * HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters - Credit,
+ * Rdseed, ReseedEvery, LogRequests (numbers), NtpServer, Pipe (strings).
+ * The daemon reads them at every start (base/entropyd/src/entropyd.c,
+ * settings; plat_win.c, plat_setting) and checks each: so the service has
+ * no command line, and what an administrator changes there holds from the
+ * next start of the service. Until 1.0.1830 the installation kept them
+ * under the product's key and made the service's command line of them,
+ * once: a change in the registry reached the daemon only through another
+ * "wopisvc install". Only the administrators and SYSTEM write below
+ * Services; the daemon, as LocalService, reads its settings and cannot
+ * change them.
+ *
+ * The installation writes there what its options give, leaves what is
+ * there and was not given, and writes the daemon's defaults for the
+ * numbers that are missing, so that they can be found. The values under
+ * the product's key (EntropydCredit and the others, wincfg.c) are where
+ * these settings are kept while there is no service to hold them: what
+ * 1.0.1800 to 1.0.1820 wrote there, and what "wopisvc uninstall" puts
+ * there before it removes the service - whose key goes with it - so that
+ * the configuration it keeps for a later installation is whole. An
+ * installation takes them over into the service's key, where the key has
+ * no value of that name yet, and removes them there.
+ *
+ * Its events (the Application log, source entropyd) are shown with the
+ * message file of wopisvc.exe: the daemon writes them with event number 1,
+ * which is "%1" there - the event's text is the daemon's line. Without
+ * that registration the Event Viewer shows Windows' own text for number 1
+ * ("Incorrect function.") and the daemon's line only under Details.
+ *
+ * Three rules.
+ * - It never stops the server's installation. The daemon measures the
+ *   machine when it starts and ends itself where it finds less entropy
+ *   than it is told to credit; a machine may have a daemon of its own. In
+ *   every such case install.log says what happened, and the server is
+ *   installed.
+ * - A service "entropyd" that this installation did not make is not
+ *   touched: not changed, not restarted, not removed, and neither are its
+ *   settings and its event source. EntropydService in the configuration
+ *   is 1 from the moment this installation has made the service, and only
+ *   then is one of that name changed or removed.
+ * - "Started" is said of a daemon that serves: the service is "starting"
+ *   until the daemon has measured the machine and opened its pipe
+ *   (plat_win.c, svc_main), and one that does not get there ends with an
+ *   error number of its own that says why (ENTD_EXIT_..., below). */
+static const DESCRIPTOR_W(w_entd_name, L"entropyd");
+static const DESCRIPTOR_W(w_entd_params, L"SYSTEM\\CurrentControlSet\\Services\\entropyd\\Parameters");
+/* the daemon's settings in that key, by the names the daemon reads
+ * (entropyd.c, settings) */
+static const DESCRIPTOR_W(pv_credit, L"Credit");
+static const DESCRIPTOR_W(pv_rdseed, L"Rdseed");
+static const DESCRIPTOR_W(pv_every, L"ReseedEvery");
+static const DESCRIPTOR_W(pv_logreq, L"LogRequests");
+static const DESCRIPTOR_W(pv_ntp, L"NtpServer");
+static const DESCRIPTOR_W(pv_pipe, L"Pipe");
+
+/* The error number of its own a daemon's service ends with when it could
+ * not start (base/entropyd/src/plat.h, PLAT_EXIT_...; check_projects.py
+ * holds the two lists to each other). */
+#define ENTD_EXIT_LOWENT 1u
+#define ENTD_EXIT_NOISE  2u
+#define ENTD_EXIT_SYSTEM 3u
+#define ENTD_EXIT_CONFIG 4u
+
+/*
+* Function: entd_num
+*
+* Description: One number of the daemon's settings, value name of the service's
+*              key p: what the option opt gives (checked by setup_install: a
+*              number from min to max); else what the key has; else what the
+*              product's key k keeps under kept, if that is such a number; else
+*              the daemon's default dflt. What k kept is removed there: the
+*              setting has one place.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       p          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       opt        dsc$descriptor *  const           IN
+*       k          HKEY              -               IN
+*       kept       dsc$descriptor *  const           IN
+*       min        unsigned          -               IN
+*       max        unsigned          -               IN
+*       dflt       unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name, opt or
+*               kept are not a valid descriptor.
+*               Changes the registry (RegDeleteValueW).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the daemon reads its settings from its service's key)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void entd_num(HKEY p, const struct dsc$descriptor *name, const struct dsc$descriptor *opt, HKEY k,
+                     const struct dsc$descriptor *kept, unsigned min, unsigned max, unsigned dflt)
+{
+    DSC_IN(name);
+    DSC_IN(opt);
+    DSC_IN(kept);
+    uint64_t v = 0;
+    unsigned was = get_dw(k, kept, max + 1u);
+    if (opt->dsc$w_length && dsc_to_u64(opt, &v) && v >= min && v <= max) {
+        set_dw(p, name, (DWORD) v);
+    } else if (RegQueryValueExW(p, W(name), NULL, NULL, NULL, NULL) != ERROR_SUCCESS) {
+        set_dw(p, name, was >= min && was <= max ? was : dflt);
+    }
+    RegDeleteValueW(k, W(kept));
+}
+
+/*
+* Function: entd_str
+*
+* Description: One string of the daemon's settings, value name of the service's
+*              key p - the NTP servers (host 1: one to four, separated by
+*              semicolons) or the pipe's name (host 0): what the option opt
+*              gives (checked by setup_install), where "none" takes the NTP
+*              servers away; else what the key has; else what the product's key
+*              k keeps under kept, if it is such a list, or a pipe's name. No
+*              value is the daemon's default: no server, the pipe entropyd.
+*              What k kept is removed there.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       p          HKEY              -               IN
+*       name       dsc$descriptor *  const           IN
+*       opt        dsc$descriptor *  const           IN
+*       k          HKEY              -               IN
+*       kept       dsc$descriptor *  const           IN
+*       host       int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name, opt or
+*               kept are not a valid descriptor.
+*               Changes the registry (RegDeleteValueW).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the daemon reads its settings from its service's key)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void entd_str(HKEY p, const struct dsc$descriptor *name, const struct dsc$descriptor *opt, HKEY k,
+                     const struct dsc$descriptor *kept, int host)
+{
+    DSC_IN(name);
+    DSC_IN(opt);
+    DSC_IN(kept);
+    static const $DESCRIPTOR(k_none, "none");
+    $DESCRIPTOR_D(was);
+    if (host && opt->dsc$w_length == k_none.dsc$w_length && str$case_blind_compare(opt, &k_none) == 0) {
+        RegDeleteValueW(p, W(name));
+    } else if (opt->dsc$w_length) {
+        set_str(p, name, opt);
+    } else if (RegQueryValueExW(p, W(name), NULL, NULL, NULL, NULL) != ERROR_SUCCESS && reg_get_str(k, kept, &was) &&
+               was.dsc$w_length && (host ? policy_entd_hosts(&was) : policy_entd_pipe(&was))) {
+        set_str(p, name, &was);
+    }
+    RegDeleteValueW(k, W(kept));
+    str$free1_dx(&was);
+}
+
+/*
+* Function: entd_settings
+*
+* Description: The daemon's settings into its service's key (see above): what
+*              the options o give, what is there, what the product's key k
+*              kept, the defaults of the numbers. The service must exist: its
+*              key is the service control manager's to make. 1, or 0 with
+*              Windows' message in err if the key Parameters cannot be made.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       o          opts *            const           IN
+*       err        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid opts.
+*               Changes the registry (RegCreateKeyExW).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the daemon reads its settings from its service's key)
+*   2026-12-23  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int entd_settings(HKEY k, const opts *o, struct dsc$descriptor *err)
+{
+    BLK_IN(o, opts);
+    DSC_IN(err);
+    static const $DESCRIPTOR(m_key, "RegCreateKeyEx (the service's key Parameters)");
+    HKEY p = NULL;
+    LSTATUS rc = RegCreateKeyExW(HKEY_LOCAL_MACHINE, W(&w_entd_params), 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL,
+                                 &p, NULL);
+    if (rc == ERROR_SUCCESS) {
+        /* the last number of each line is the daemon's own default
+         * (entropyd.c, defaults): one bit of entropy credited to a
+         * sample, RDSEED mixed in where the processor has it, a reseed
+         * before every request, the requests not logged one by one */
+        entd_num(p, &pv_credit, &o->entd_credit, k, &rv_entd_credit, POLICY_ENTD_CREDIT_MIN, POLICY_ENTD_CREDIT_MAX, 4);
+        entd_num(p, &pv_rdseed, &o->entd_rdseed, k, &rv_entd_rdseed, 0, 1, 1);
+        entd_num(p, &pv_every, &o->entd_every, k, &rv_entd_every, 1, POLICY_ENTD_EVERY_MAX, 1);
+        entd_num(p, &pv_logreq, &o->entd_logreq, k, &rv_entd_logreq, 0, 1, 0);
+        entd_str(p, &pv_ntp, &o->entd_ntp, k, &rv_entd_ntp, 1);
+        entd_str(p, &pv_pipe, &o->entd_pipe, k, &rv_entd_pipe, 0);
+        RegCloseKey(p);
+    } else {
+        win_error(err, &m_key, (DWORD) rc);
+    }
+    return rc == ERROR_SUCCESS;
+}
+
+/*
+* Function: entd_keep
+*
+* Description: The daemon's settings out of its service's key into the
+*              product's key k, under the names they are kept by there
+*              (EntropydCredit and the others): "wopisvc uninstall" removes the
+*              service, and its key with it, and keeps the configuration for a
+*              later installation - which takes them over again
+*              (entd_settings). A setting the key does not have is not kept.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       k          HKEY      -               IN
+*
+* Side effects: Through set_dw, set_str: changes the registry.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the daemon reads its settings from its service's key)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void entd_keep(HKEY k)
+{
+    $DESCRIPTOR_D(s);
+    HKEY p = NULL;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, W(&w_entd_params), 0, KEY_READ | KEY_WOW64_64KEY, &p) == ERROR_SUCCESS) {
+        /* a number above every setting's range stands for "not there" */
+        if (get_dw(p, &pv_credit, 0xFFFFFFFFu) != 0xFFFFFFFFu) set_dw(k, &rv_entd_credit, get_dw(p, &pv_credit, 0));
+        if (get_dw(p, &pv_rdseed, 0xFFFFFFFFu) != 0xFFFFFFFFu) set_dw(k, &rv_entd_rdseed, get_dw(p, &pv_rdseed, 0));
+        if (get_dw(p, &pv_every, 0xFFFFFFFFu) != 0xFFFFFFFFu) set_dw(k, &rv_entd_every, get_dw(p, &pv_every, 0));
+        if (get_dw(p, &pv_logreq, 0xFFFFFFFFu) != 0xFFFFFFFFu) set_dw(k, &rv_entd_logreq, get_dw(p, &pv_logreq, 0));
+        if (reg_get_str(p, &pv_ntp, &s) && s.dsc$w_length) set_str(k, &rv_entd_ntp, &s);
+        if (reg_get_str(p, &pv_pipe, &s) && s.dsc$w_length) set_str(k, &rv_entd_pipe, &s);
+        RegCloseKey(p);
+    }
+    str$free1_dx(&s);
+}
+
+/*
+* Function: entropyd_install
+*
+* Description: The entropy daemon as a service (see above): entropyd.exe beside
+*              the program exe, without a command line; its settings into the
+*              service's key, from the options o and what the configuration k
+*              kept; its event source; then started again so that it runs with
+*              these settings. Every outcome is a line of install.log - where
+*              the daemon did not start, with the reason its service ended
+*              with; none is an error of the installation.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       k          HKEY              -               IN
+*       exe        dsc$descriptor *  const           IN
+*       o          opts *            const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if exe is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if o is not a
+*               valid opts.
+*               Changes services or the service status (StartServiceW).
+*               Through entd_settings, eventlog_source, install_service, say,
+*               say2, set_dw and 1 more: changes buf; writes files, pipes or
+*               devices; changes the registry.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the entropy daemon is installed with the server)
+*   2026-12-23  Bruli       Claude       No command line: the settings in the service's key; why it did not start
+*   2026-12-23  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void entropyd_install(HKEY k, const struct dsc$descriptor *exe, const opts *o)
+{
+    DSC_IN(exe);
+    BLK_IN(o, opts);
+    static const DESCRIPTOR_W(w_display, L"entropyd");
+    static const DESCRIPTOR_W(w_desc, L"Random numbers for the programs on this computer: the processor's timing "
+                                      L"jitter, health-tested (NIST SP 800-90B) and served by a Hash_DRBG (SP "
+                                      L"800-90A). Installed with the Open Office Online Server.");
+    /* no service it depends on: an empty list */
+    static const DESCRIPTOR_W(w_nodeps, L"");
+    static const DESCRIPTOR_W(w_account, L"NT AUTHORITY\\LocalService");
+    static const $DESCRIPTOR(k_daemon, "entropyd.exe");
+    /* no command line: the daemon reads its settings (above) */
+    static const $DESCRIPTOR(k_noargs, "");
+    static const $DESCRIPTOR(m_path, "WARNING: the random number service entropyd is not installed: the path of "
+                                     "entropyd.exe beside wopisvc.exe could not be put together");
+    static const $DESCRIPTOR(m_failed, "WARNING: the random number service entropyd is not installed: ");
+    static const $DESCRIPTOR(m_other, "a service entropyd that this installation did not make is on this computer: "
+                                      "it is left as it is, and the options given here do not reach it");
+    static const $DESCRIPTOR(m_made, "random number service entropyd registered (NT AUTHORITY\\LocalService, no "
+                                     "command line): its settings are the values of HKLM\\SYSTEM\\CurrentControlSet\\"
+                                     "Services\\entropyd\\Parameters, read at every start of the service");
+    static const $DESCRIPTOR(m_settings, "WARNING: the settings of the random number service entropyd could not be "
+                                         "written - it runs with what is there, or its defaults: ");
+    static const $DESCRIPTOR(m_started, "random number service entropyd started: it serves");
+    static const $DESCRIPTOR(m_start, "WARNING: the random number service entropyd did not start: StartService");
+    static const $DESCRIPTOR(m_lowent, "WARNING: the random number service entropyd did not start: it measured less "
+                                       "entropy on this computer than its setting Credit claims (service-specific "
+                                       "error 1)");
+    static const $DESCRIPTOR(m_noise, "WARNING: the random number service entropyd did not start: its jitter source "
+                                      "failed the start-up test (service-specific error 2)");
+    static const $DESCRIPTOR(m_system, "WARNING: the random number service entropyd did not start: Windows refused "
+                                       "it a call - its pipe could not be opened (service-specific error 3)");
+    static const $DESCRIPTOR(m_config, "WARNING: the random number service entropyd did not start: one of its "
+                                       "settings makes no sense (service-specific error 4)");
+    static const $DESCRIPTOR(m_ended, "WARNING: the random number service entropyd did not start: it ended, or did "
+                                      "not serve within 40 seconds");
+    static const $DESCRIPTOR(m_see, "  the Application event log says more (source entropyd): what the daemon "
+                                    "measured, the setting, or the call. The server is installed all the same");
+    $DESCRIPTOR_D(path);
+    $DESCRIPTOR_D(err);
+    struct dsc$descriptor dir;
+    SC_HANDLE scm, svc = NULL;
+    SERVICE_STATUS st;
+    DWORD waited = 0, code, why;
+    int at = dsc_rposition(exe, '\\'), made, asked;
+    /* entropyd.exe next to wopisvc.exe: the directory ends at the last
+     * backslash, at 1-based position at */
+    dsc_part(&dir, exe, 0, (size_t) at);
+    if (at == 0 || !$VMS_STATUS_SUCCESS(str$concat(&path, &dir, &k_daemon, DSC_END))) {
+        say(&m_path);
+    } else {
+        made = install_service(&w_entd_name, &w_display, &w_desc, &path, &k_noargs, &w_nodeps, &w_account,
+                               get_dw(k, &rv_entd_service, 0) != 0, &err);
+        if (made == 2) {
+            say(&m_other);
+        } else if (made == 0) {
+            say2(&m_failed, &err);
+        } else {
+            set_dw(k, &rv_entd_service, 1);
+            say(&m_made);
+            if (!entd_settings(k, o, &err)) say2(&m_settings, &err);
+            eventlog_source(&w_entd_events, 1);
+            /* stopped first: a daemon that runs goes on with the settings
+             * it was started with */
+            stop_service(&w_entd_name);
+            scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+            if (scm) svc = OpenServiceW(scm, W(&w_entd_name), SERVICE_START | SERVICE_QUERY_STATUS);
+            asked = svc && StartServiceW(svc, 0, NULL);
+            code = asked ? NO_ERROR : GetLastError();
+            mem_fill(&st, 0, sizeof st);
+            /* while Windows says "starting": the daemon says "running"
+             * only once it serves, and it gave Windows 30 seconds for it */
+            while (asked && QueryServiceStatus(svc, &st) && waited < 40000 && st.dwCurrentState == SERVICE_START_PENDING) {
+                Sleep(500);
+                waited += 500;
+            }
+            why = st.dwWin32ExitCode == ERROR_SERVICE_SPECIFIC_ERROR ? st.dwServiceSpecificExitCode : 0;
+            if (asked && st.dwCurrentState == SERVICE_RUNNING) {
+                say(&m_started);
+            } else if (asked) {
+                say(why == ENTD_EXIT_LOWENT ? &m_lowent : why == ENTD_EXIT_NOISE ? &m_noise
+                    : why == ENTD_EXIT_SYSTEM ? &m_system : why == ENTD_EXIT_CONFIG ? &m_config : &m_ended);
+                say(&m_see);
+            } else {
+                /* Windows did not start it, and says why */
+                str$free1_dx(&err);
+                win_error(&err, &m_start, code);
+                say(&err);
+                say(&m_see);
+            }
+            if (svc) CloseServiceHandle(svc);
+            if (scm) CloseServiceHandle(scm);
+        }
+    }
+    str$free1_dx(&path);
+    str$free1_dx(&err);
 }
 
 /* ======================================================================== */
@@ -2954,8 +3441,13 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
  * list is gone through again: the session holds what it would hold after
  * a start of Windows, each font counted once more per time.
  *
- * report (class D): one line for the log. Callable from the service: it
- * reads the list and loads fonts, it changes nothing that stays.
+ * report (class D): one line for the log. paths, where it is given,
+ * receives the path of every font file that was loaded, a line feed
+ * after each: the service's first run hands them to app_webfonts(), which
+ * makes the copies the pages of OneNote views are given - the same fonts
+ * the workers have, and no second walk through the registry. Callable
+ * from the service: it reads the list and loads fonts, it changes nothing
+ * that stays.
  */
 #define FONTS_SESSION_MAX 8192u     /* entries looked at: a guard, not a limit
                                        a server comes near                  */
@@ -2967,16 +3459,20 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
 * Description: Has Windows load the fonts that are installed for all users into
 *              the session of the caller - for the service, whose session has
 *              only those that were installed when Windows started. report
-*              (class D): one line for the log. Callable from the service, any
-*              number of times.
+*              (class D): one line for the log. paths, if given: the path of
+*              each file that was loaded is appended, a line feed after it.
+*              Callable from the service, any number of times.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       report     dsc$descriptor *  -               IN/OUT
+*       paths      buf *             -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if report is
 *               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if paths is not
+*               a valid buf.
 *               Can give the memory of report back (it is empty then).
 *
 * Change history:
@@ -2985,13 +3481,16 @@ static void install_font_aliases(const struct dsc$descriptor *aliases, int add)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       An entry without a file name is a branch; no jump to the end of the loop
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       Can say which files it loaded (paths): the web fonts are made from them
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-void setup_fonts_session(struct dsc$descriptor *report)
+void setup_fonts_session(struct dsc$descriptor *report, buf *paths)
 {
     DSC_IN(report);
+    BLK_IN_OPT(paths, buf);
+    static const $DESCRIPTOR(k_nl, "\n");
     static const $DESCRIPTOR(k_sep, "\\");
     static const $DESCRIPTOR(k_fontsdir, "\\Fonts");
     static const $DESCRIPTOR(k_pathchars, "\\/:");
@@ -3056,6 +3555,12 @@ void setup_fonts_session(struct dsc$descriptor *report)
                 ok = $VMS_STATUS_SUCCESS(dsc_to_w(&wpath, &path)) && AddFontResourceW(W(&wpath)) > 0;
             if (ok) {
                 loaded++;
+                /* where the font's file is, for whoever asked (the web
+                 * fonts of the OneNote page, app_webfonts) */
+                if (paths) {
+                    buf_append(paths, &path);
+                    buf_append(paths, &k_nl);
+                }
             } else {
                 /* a file that is gone, or not a font Windows takes: the
                  * list has such entries on many machines, and the start of
@@ -4164,9 +4669,10 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *              directory (and log directory) with their permissions, the fonts
 *              and font aliases, the Event Log source, the URL reservations,
 *              the firewall rule, the certificate (the configured one, or a
-*              self-signed one it makes) with its SNI bindings, and the proof
-*              keys; each step is written to the install log. 0 on success,
-*              else an exit code for the installer.
+*              self-signed one it makes) with its SNI bindings, the proof keys,
+*              and the entropy daemon as a service of its own; each step is
+*              written to the install log. 0 on success, else an exit code for
+*              the installer.
 *
 * Parameters:
 *
@@ -4174,13 +4680,13 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *       args       dsc$descriptor_a *  const           IN
 *
 * Side effects: Changes the registry (RegDeleteValueW).
-*               Through bool_opt, dflt_dw, eventlog_source, firewall,
-*               http_cfg_begin, http_cfg_end and 25 more: changes buf and
-*               g_ilog; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; changes
-*               services or the service status; changes the HTTP.sys
-*               configuration; changes certificate stores or keys; changes
-*               security settings of objects; changes the firewall.
+*               Through bool_opt, dflt_dw, entropyd_install, eventlog_source,
+*               exe_path, firewall and 27 more: changes buf and g_ilog; writes
+*               files, pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; changes services or the
+*               service status; changes the HTTP.sys configuration; changes
+*               certificate stores or keys; changes security settings of
+*               objects; changes the firewall.
 *
 * Change history:
 *
@@ -4190,6 +4696,9 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *   2026-12-12  Bruli       Claude       ClusterLockDir no longer written; a value an earlier version left is deleted
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-19  Bruli       Claude       The data directory's folder made first; every refusal with its reason
+*   2026-12-23  Bruli       Claude       OneNoteWebFonts written with its default
+*   2026-12-23  Bruli       Claude       The entropy daemon: its options, and its service made last (entropyd_install)
+*   2026-12-23  Bruli       Claude       The entropy daemon's options: checked here, written into its service's key
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4263,8 +4772,29 @@ int setup_install(const struct dsc$descriptor_a *args)
     static const $DESCRIPTOR(k_one, "1");
     static const $DESCRIPTOR(k_jobs, "\\jobs");
     static const $DESCRIPTOR(k_logs, "\\logs");
+    /* the server's own service (install_service) */
+    static const DESCRIPTOR_W(w_svc_display, L"Open Office Online Server");
+    /* a REG_MULTI_SZ list: the literal's own NUL ends the list */
+    static const DESCRIPTOR_W(w_svc_deps, L"HTTP\0");
+    static const DESCRIPTOR_W(w_svc_desc, L"Views Office documents for SharePoint, Exchange and other WOPI hosts "
+                                          L"(LibreOffice back end).");
+    static const $DESCRIPTOR(k_noargs, "");
+    static const $DESCRIPTOR(m_exe, "cannot determine the program path");
+    /* the entropy daemon's options (entropyd_install) */
+    static const $DESCRIPTOR(m_entd_credit, "invalid --entropyd-credit (the quarter bits of entropy credited to a "
+                                            "jitter sample, 1 to 30): ");
+    static const $DESCRIPTOR(m_entd_every, "invalid --entropyd-reseed-every (the requests between two reseeds, 1 to "
+                                           "65536): ");
+    static const $DESCRIPTOR(m_entd_ntp, "invalid --entropyd-ntp (one to four hosts' names or addresses, separated by "
+                                         "semicolons - letters, digits, full stops, hyphens, colons - or none): ");
+    static const $DESCRIPTOR(m_entd_pipe, "invalid --entropyd-pipe (the name of the daemon's pipe below \\\\.\\pipe\\ - "
+                                          "letters, digits, full stops, hyphens, underscores): ");
+    static const $DESCRIPTOR(m_entd_rdseed, "invalid --entropyd-rdseed (the processor's RDSEED mixed in: 0 or 1): ");
+    static const $DESCRIPTOR(m_entd_logreq, "invalid --entropyd-log-requests (every request to the daemon logged: 0 or "
+                                            "1): ");
     opts o;
     $DESCRIPTOR_D(err);
+    $DESCRIPTOR_D(exe);
     $DESCRIPTOR_D(ext);
     $DESCRIPTOR_D(hosts);
     $DESCRIPTOR_D(dir);
@@ -4383,6 +4913,41 @@ int setup_install(const struct dsc$descriptor_a *args)
             !bool_opt(k, &rv_onenote, &o.onenote, &l_onenote, &why) ||
             !bool_opt(k, &rv_onenote_edit, &o.onenote_edit, &l_onenote_edit, &why)) { say(&why); goto done; }
     }
+    /* The entropy daemon's options (base/entropyd): checked here, before
+     * anything is installed - a value the daemon would refuse stops the
+     * installation with its name, instead of leaving a service that does
+     * not start - and written at the end, into the key of the service
+     * entropyd_install makes (entd_settings): each only when given, as
+     * every setting. "none" takes the NTP server away again. */
+    {
+        uint64_t v;
+        int none = o.entd_ntp.dsc$w_length == k_none.dsc$w_length && str$case_blind_compare(&o.entd_ntp, &k_none) == 0;
+        if (o.entd_credit.dsc$w_length &&
+            (!dsc_to_u64(&o.entd_credit, &v) || v < POLICY_ENTD_CREDIT_MIN || v > POLICY_ENTD_CREDIT_MAX)) {
+            say2(&m_entd_credit, &o.entd_credit);
+            goto done;
+        }
+        if (o.entd_every.dsc$w_length && (!dsc_to_u64(&o.entd_every, &v) || v < 1 || v > POLICY_ENTD_EVERY_MAX)) {
+            say2(&m_entd_every, &o.entd_every);
+            goto done;
+        }
+        if (o.entd_rdseed.dsc$w_length && (!dsc_to_u64(&o.entd_rdseed, &v) || v > 1)) {
+            say2(&m_entd_rdseed, &o.entd_rdseed);
+            goto done;
+        }
+        if (o.entd_logreq.dsc$w_length && (!dsc_to_u64(&o.entd_logreq, &v) || v > 1)) {
+            say2(&m_entd_logreq, &o.entd_logreq);
+            goto done;
+        }
+        if (o.entd_ntp.dsc$w_length && !none && !policy_entd_hosts(&o.entd_ntp)) {
+            say2(&m_entd_ntp, &o.entd_ntp);
+            goto done;
+        }
+        if (o.entd_pipe.dsc$w_length && !policy_entd_pipe(&o.entd_pipe)) {
+            say2(&m_entd_pipe, &o.entd_pipe);
+            goto done;
+        }
+    }
     dflt_dw(k, &rv_port, 443);
     dflt_dw(k, &rv_max_file_mb, 100);
     dflt_dw(k, &rv_conv_timeout, 120);
@@ -4402,6 +4967,10 @@ int setup_install(const struct dsc$descriptor_a *args)
      * wait is the administrator's to give back, and he has to find where */
     dflt_dw(k, &rv_warm, 3);
     dflt_dw(k, &rv_warm_pct, 10);
+    /* the fonts the pages of a OneNote view are given (app.c, "web fonts"):
+     * written for the same reason - an administrator who does not want
+     * the server to hand its fonts to browsers has to find where to say so */
+    dflt_dw(k, &rv_one_webfonts, 1);
     /* ClusterLockDir, which a version before 0.53.0 may have written: the
      * edit lock of a farm on a shared folder. The farm shares nothing, and
      * no version reads the value any more; left behind, it would only
@@ -4481,7 +5050,12 @@ int setup_install(const struct dsc$descriptor_a *args)
     if (!hosts.dsc$w_length) say(&m_nohosts);
 
     /* 2. service */
-    if (!install_service(&err)) { say(&err); goto done; }
+    if (!exe_path(&exe)) { say(&m_exe); goto done; }
+    if (!install_service(&w_svc_name, &w_svc_display, &w_svc_desc, &exe, &k_noargs, &w_svc_deps, &w_svc_account, 1,
+                         &err)) {
+        say(&err);
+        goto done;
+    }
     say(&m_service);
     if (!service_sid(&sid)) { say(&m_sid); goto done; }
 
@@ -4545,7 +5119,7 @@ int setup_install(const struct dsc$descriptor_a *args)
     }
 
     /* 4. Event Log, URL ACLs, firewall */
-    eventlog_source(1);
+    eventlog_source(&w_svc_events, 1);
     if (!http_cfg_begin()) { say(&m_httpapi); goto done; }
     http_on = 1;
     /* the prefix scheme follows ExternalUrl (http only for tests) */
@@ -4697,6 +5271,11 @@ int setup_install(const struct dsc$descriptor_a *args)
     /* 6. proof keys */
     if (!proofkeys_create(&sid, &err)) { say(&err); goto done; }
     say(&m_keys);
+
+    /* 7. the random number service: the entropy daemon beside this
+     * program, with the options of step 1. Last, and whatever comes of
+     * it, the server is installed (entropyd_install says what did). */
+    entropyd_install(k, &exe, &o);
     rc = 0;
 done:
     if (rc) say(&m_failed);
@@ -4707,7 +5286,7 @@ done:
     opts_free(&o);
     str$free1_dx(&err); str$free1_dx(&ext); str$free1_dx(&hosts); str$free1_dx(&dir);
     str$free1_dx(&sub); str$free1_dx(&why); str$free1_dx(&sid); str$free1_dx(&intl); str$free1_dx(&bound);
-    str$free1_dx(&fqdn); str$free1_dx(&domain);
+    str$free1_dx(&fqdn); str$free1_dx(&domain); str$free1_dx(&exe);
     ilog_close();
     return rc;
 }
@@ -4717,10 +5296,11 @@ done:
 *
 * Description: "wopisvc uninstall [--purge]": stops the service and removes its
 *              font aliases, URL reservations, SNI bindings, firewall rule,
-*              Event Log source and the service itself. With purge also the
-*              proof keys, its own self-signed certificate, the registry
-*              configuration and the data directory; without, its self-signed
-*              certificate is no longer trusted but kept. Always 0.
+*              Event Log source and the service itself, and the entropy
+*              daemon's service where this installation made it. With purge
+*              also the proof keys, its own self-signed certificate, the
+*              registry configuration and the data directory; without, its
+*              self-signed certificate is no longer trusted but kept. Always 0.
 *
 * Parameters:
 *
@@ -4728,9 +5308,9 @@ done:
 *       purge      int       -               IN
 *
 * Side effects: Changes the registry (RegDeleteKeyExW).
-*               Through delete_service, eventlog_source, farm_purge, firewall,
-*               http_cfg_begin, http_cfg_end and 13 more: changes buf, g_ilog
-*               and w_nul; writes files, pipes or devices; creates, moves or
+*               Through delete_service, entd_keep, eventlog_source, farm_purge,
+*               firewall, http_cfg_begin and 15 more: changes buf, g_ilog and
+*               w_nul; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
 *               services or the service status; changes the HTTP.sys
 *               configuration; changes certificate stores or keys; changes the
@@ -4741,6 +5321,8 @@ done:
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       The entropy daemon's service removed where this installation made it
+*   2026-12-23  Bruli       Claude       The entropy daemon's settings are kept with the configuration; its event source
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4751,6 +5333,8 @@ int setup_uninstall(int purge)
     static const $DESCRIPTOR(m_kept, "configuration (HKLM\\SOFTWARE\\Systime\\Open Office Online Server) and proof keys kept for a later "
                                      "installation");
     static const $DESCRIPTOR(m_done, "uninstalled");
+    static const $DESCRIPTOR(m_entd_gone, "random number service entropyd removed; its settings are kept with the "
+                                          "configuration");
     $DESCRIPTOR_D(err);
     $DESCRIPTOR_D(bh);
     $DESCRIPTOR_D(bhi);
@@ -4760,14 +5344,16 @@ int setup_uninstall(int purge)
     HKEY k;
     unsigned port = 443;
     unsigned char hash[20];
-    int own_cert = 0;
+    int own_cert = 0, entd = 0;
     ilog_open();
     say(&m_head);
-    stop_service();
+    stop_service(&w_svc_name);
     k = open_cfg(0);
     if (k) {
         $DESCRIPTOR_D(faliases);
         port = get_dw(k, &rv_port, 443);
+        /* the entropy daemon's service, if this installation made it */
+        entd = get_dw(k, &rv_entd_service, 0) != 0;
         /* A certificate setup made itself goes with --purge, like the rest
          * of what only this installation has use for. Without --purge it
          * stays with the configuration that names it: the installation
@@ -4793,8 +5379,27 @@ int setup_uninstall(int purge)
         http_cfg_end();
     }
     firewall(0, port, &err);
-    eventlog_source(0);
-    delete_service();
+    eventlog_source(&w_svc_events, 0);
+    delete_service(&w_svc_name);
+    /* The entropy daemon's service goes with the program it runs, which
+     * the package removes - but only the one this installation made; a
+     * service entropyd of somebody else's stays. Its settings are in the
+     * service's key, which goes with the service: they are taken into
+     * the configuration first (entd_keep), which may be kept (below) and
+     * then holds them for the next installation - and no longer says that
+     * there is a service of ours. */
+    if (entd) {
+        stop_service(&w_entd_name);
+        k = open_cfg(1);
+        if (k) {
+            entd_keep(k);
+            set_dw(k, &rv_entd_service, 0);
+            RegCloseKey(k);
+        }
+        delete_service(&w_entd_name);
+        eventlog_source(&w_entd_events, 0);
+        say(&m_entd_gone);
+    }
     /* The proof keys stay with the configuration, for the reason the
      * certificate does: the other side has been told about them. A host
      * reads the public key from discovery when it is connected and then
@@ -4859,6 +5464,7 @@ int setup_uninstall(int purge)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       The server's service by its name (stop_service)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -4869,7 +5475,7 @@ int setup_start(void)
     static const $DESCRIPTOR(m_not, "service not started - see the Application event log (source OpenOfficeOnlineServer)");
     SC_HANDLE scm, svc = NULL;
     ilog_open();
-    stop_service();
+    stop_service(&w_svc_name);
     scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
     if (scm) svc = OpenServiceW(scm, W(&w_svc_name), SERVICE_START);
     if (svc && StartServiceW(svc, 0, NULL)) say(&m_started);

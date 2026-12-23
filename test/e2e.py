@@ -51,7 +51,8 @@ WARM_PORT = 18083       # short-lived servers of warm_checks()
 # the two sections about fonts, WOPI_E2E_ONLY=browser the pages in Chromium,
 # WOPI_E2E_ONLY=edit what there is about editing, WOPI_E2E_ONLY=onenote
 # OneNote in discovery, WOPI_E2E_ONLY=deck the editing of presentations,
-# WOPI_E2E_ONLY=diag what a WOPI call carries and what the log says
+# WOPI_E2E_ONLY=diag what a WOPI call carries and what the log says,
+# WOPI_E2E_ONLY=random where the server's random bytes come from
 # (for work on them)
 ONLY = os.environ.get("WOPI_E2E_ONLY", "")
 # WOPI_E2E_SHOTS=<directory>: the browser section saves pictures of the
@@ -134,11 +135,23 @@ def server_stop(p):
     raise AssertionError("server_stop: not started by server_start")
 
 def server_verdicts():
-    """Four checks over all servers of the run. Call when every server
+    """Five checks over all servers of the run. Call when every server
     has been stopped and before the logs are deleted."""
     bad_exit = ["%s (%s)" % (s[0], s[3]) for s in SERVERS if s[3] != 0]
     check(not bad_exit, "all %d servers stop on SIGTERM and exit with 0%s"
           % (len(SERVERS), bad_exit and ": NOT " + ", ".join(bad_exit) or ""))
+    # No answer is kept by a browser, whatever was asked and whatever came
+    # back - a page, a font, an error -, except the two the server knows
+    # better about: a static file under the address of its build, and the
+    # discovery document, which is asked about every time.
+    # (an error at one of those two addresses is not kept either)
+    also = {"static": ("no-cache", "public, max-age=31536000, immutable"), "discovery": ("no-cache",)}
+    wrong = sorted("%s: %s" % (how, where) for (kind, how), where in KEPT.items()
+                   if how != "no-store" and how not in also.get(kind, ()))
+    check(not wrong and any(kind == "other" for kind, how in KEPT),
+          "every answer of the run says whether a browser may keep it, and none may but a static file of the "
+          "build and the discovery document, which is asked about every time (%d kinds of answer%s)"
+          % (len(KEPT), wrong and "; NOT: " + "; ".join(wrong[:6]) or ""))
     found, unclean, refused = [], [], []
     for path in sorted(set(s[2] for s in SERVERS)):
         with open(path, errors="replace") as f:
@@ -915,14 +928,32 @@ def input_seen(start=0):
     return lines[start:], len(lines)
 
 # ---------------------------------------------------------------- helpers
+# What the answers of the run's servers said about being kept by a browser:
+# (the kind of address, the Cache-Control) -> the first address answered so.
+# server_verdicts() judges it when the run is over.
+KEPT = {}
+
+def kept_kind(path):
+    """The three kinds of address a browser may be told different things
+    about: the static files of a build, the discovery document, and
+    everything else."""
+    if path.startswith("/oo/static/") or path == "/favicon.ico":
+        return "static"
+    if path.startswith("/hosting/discovery"):
+        return "discovery"
+    return "other"
+
 def req(method, path, body=None, headers=None, port=None):
     rq = urllib.request.Request("http://127.0.0.1:%d%s" % (port or SRV_PORT, path), data=body,
                                 method=method, headers=headers or {})
     try:
         with urllib.request.urlopen(rq, timeout=180) as r:
-            return r.status, dict(r.headers), r.read()
+            answer = r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
-        return e.code, dict(e.headers), e.read()
+        answer = e.code, dict(e.headers), e.read()
+    if (port or SRV_PORT) != MOCK_PORT:
+        KEPT.setdefault((kept_kind(path), answer[1].get("Cache-Control")), "%s %s (%d)" % (method, path[:70], answer[0]))
+    return answer
 
 def wopisrc(fid):
     return "http://127.0.0.1:%d/wopi/files/%s" % (MOCK_PORT, fid)
@@ -1248,9 +1279,13 @@ def run_checks(tmp):
     if ONLY == "diag":
         diag_checks(tmp)
         return
+    if ONLY == "random":
+        entropyd_checks(tmp)
+        return
     if ONLY == "fonts":
         fonts_checks(tmp)
         ownfonts_checks(tmp)
+        webfonts_checks(tmp)
         return
     if ONLY == "browser":
         browser_checks()
@@ -1485,6 +1520,9 @@ def run_checks(tmp):
     print("== start-up warnings for the switches that weaken the server")
     switch_checks(tmp)
 
+    print("== random numbers: the entropy daemon, and the operating system's generator behind it")
+    entropyd_checks(tmp)
+
     print("== OneNote in discovery (EnableOneNote)")
     onenote_checks(tmp)
     print("== OneNote edited (EnableOneNoteEditing)")
@@ -1498,6 +1536,7 @@ def run_checks(tmp):
     timeout_checks(tmp)
     fonts_checks(tmp)
     ownfonts_checks(tmp)
+    webfonts_checks(tmp)
 
     print("== edit: WOPI write protocol (lock + PutFile)")
     write_checks(tmp)
@@ -2401,11 +2440,23 @@ def fonts_checks(tmp):
         server_stop(p)
         lf.close()
 
-def probe_font(family="WOPI Probe-Sans", full="WOPI Probe Sans", ps="WOPIProbeSans"):
+def probe_font(family="WOPI Probe-Sans", full="WOPI Probe Sans", ps="WOPIProbeSans", fs_type=0, bold=False,
+               italic=False, symbol=False, axes=None, whole=None, weight=None):
     """A font no machine has, made here: boxes for letters and digits, and
     the three names a font goes by told apart the way real fonts tell them
     apart - a hyphen in the family's, a blank in the full name, neither in
-    the PostScript name (which is the one a PDF shows)."""
+    the PostScript name (which is the one a PDF shows). fs_type is what its
+    maker allows (the OS/2 table's embedding permission: 0 anything, 2
+    nothing, 4 to show and print, 8 to edit); bold and italic are said the
+    three ways a font says them; with symbol its character map is the one
+    of a font of symbols (Windows' symbol encoding, the letters at U+F000
+    and above) and it has no map for text. axes makes it a font that says
+    it can be drawn in many weights or widths - (tag, least, usual,
+    greatest) for each axis; it has the table of the axes and no other
+    outlines, so every weight of it looks the same -, whole is the name of
+    the larger family it is a part of (name 16), weight its weight where
+    that is neither regular nor bold. A letter's box is as wide as its
+    place among the letters says: PROBE_ADVANCE."""
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     chars = string.ascii_letters + string.digits + " .,-"
@@ -2430,12 +2481,40 @@ def probe_font(family="WOPI Probe-Sans", full="WOPI Probe Sans", ps="WOPIProbeSa
     fb.setupGlyf(glyphs)
     fb.setupHorizontalMetrics(metrics)
     fb.setupHorizontalHeader(ascent=800, descent=-200)
-    fb.setupNameTable({"familyName": family, "styleName": "Regular", "fullName": full, "psName": ps,
-                       "uniqueFontIdentifier": "wopisrv test:" + full, "version": "Version 1.000"})
-    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200, fsType=0)
+    style = " ".join(w for w, on in (("Bold", bold), ("Italic", italic)) if on) or "Regular"
+    named = {"familyName": family, "styleName": style, "fullName": full, "psName": ps,
+             "uniqueFontIdentifier": "wopisrv test:" + full, "version": "Version 1.000"}
+    if whole:
+        named["typographicFamily"] = whole
+    fb.setupNameTable(named)
+    if axes:
+        fb.setupFvar([(tag, low, usual, high, tag) for tag, low, usual, high in axes], [])
+    fb.setupOS2(sTypoAscender=800, sTypoDescender=-200, usWinAscent=800, usWinDescent=200, fsType=fs_type,
+                usWeightClass=weight or (700 if bold else 400),
+                fsSelection=(0x20 if bold else 0) | (0x01 if italic else 0) or 0x40)
+    fb.font["head"].macStyle = (1 if bold else 0) | (2 if italic else 0)
     fb.setupPost()
+    if symbol:
+        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+        sub = CmapSubtable.newSubtable(4)
+        sub.platformID, sub.platEncID, sub.language = 3, 0, 0
+        sub.cmap = {0xF000 + ord(c): names[i + 1] for i, c in enumerate(chars)}
+        fb.font["cmap"].tables = [sub]
     b = io.BytesIO()
     fb.save(b)
+    return b.getvalue()
+
+def PROBE_ADVANCE(c):
+    """how wide probe_font's box for the letter or digit c is, in thousandths of the font's size"""
+    return 500 + 13 * ((1 + (string.ascii_letters + string.digits + " .,-").index(c)) % 7)
+
+def probe_collection(fonts):
+    """the font files fonts (bytes) as one collection, a .ttc file"""
+    from fontTools.ttLib import TTCollection, TTFont
+    c = TTCollection()
+    c.fonts = [TTFont(io.BytesIO(f)) for f in fonts]
+    b = io.BytesIO()
+    c.save(b)
     return b.getvalue()
 
 def pdf_fonts(tmp, pdf):
@@ -2446,6 +2525,927 @@ def pdf_fonts(tmp, pdf):
         f.write(pdf)
     out = subprocess.run(["pdffonts", path], capture_output=True).stdout.decode("utf-8", "replace")
     return sorted(set(l.split()[0].split("+")[-1] for l in out.splitlines()[2:] if l.strip()))
+
+def onenote_fonts_open(tag):
+    """A notebook of one section on a host that offers cobalt (a text's font
+    is changed through cobalt), opened for editing and for reading on the
+    server at SWITCH_PORT: (the address of the editing view's pages, that of
+    the reading view's, the section as it was made) - an address is None
+    where the view did not open. tag tells the notebooks of several servers
+    apart."""
+    sys.path.insert(0, HERE)
+    import one_pack
+    sample = one_pack.Packer(one_pack.Sample(), one_pack.random.Random(1), True, False, []).write(True)
+    caps = {"UserCanWrite": True, "SupportsCobalt": True}
+    FILES["onefont" + tag] = {"name": "Fonts.one", "child": True, "content": sample, "extra": dict(caps),
+                              "cobalt": one_pack.cobalt_answer(sample)}
+    FOLDERS["nbfont" + tag] = {"name": "Notebook With Fonts", "children": [("Fonts.one", "onefont" + tag)]}
+    return onenote_fonts_view(tag, ""), onenote_fonts_view(tag, "edit=0&"), sample
+
+def onenote_fonts_view(tag, q):
+    """Another view of the notebook onenote_fonts_open(tag) made, opened with
+    the query q ("" to edit, "edit=0&" to read): the address of its pages,
+    or None. A view shows the section as it was when the view was opened."""
+    form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+    hdr = {"Content-Type": "application/x-www-form-urlencoded"}
+    src = "http://127.0.0.1:%d/wopi/folders/nbfont%s" % (MOCK_PORT, tag)
+    st, h, html = req("POST", "/oo/onenote?" + q + "WOPISrc=" + urllib.parse.quote(src, safe=""), form, hdr,
+                      port=SWITCH_PORT)
+    vp = re.search(rb'<iframe src="(/oo/s/[A-Za-z0-9_-]{43}/)view\.html"', html)
+    return vp.group(1).decode() if vp else None
+
+def onenote_fonts_checks(listed):
+    """The font box of the OneNote page, on a server whose self-test found
+    the fonts listed (the names of logs/fonts.txt): GET onefonts of an
+    editing view answers those of them a run of OneNote can carry (app.c,
+    one_font_fits: 1 to 31 letters, digits, spaces, hyphens, underscores),
+    and in Chromium the box offers OneNote's own eleven and, of the
+    server's, those Chromium can draw (web/onenote.js, fontsAsk) - not the
+    font of the server's own directory, which the browser's machine does not
+    have. One of them chosen for a text - one with a word that begins with a
+    digit, if there is one: the browser's command takes such a name only in
+    quotation marks (fontCss) - is sent with the change, saved into the
+    section, and is what the box shows when the page is read again."""
+    core = ["Calibri", "Calibri Light", "Arial", "Cambria", "Consolas", "Courier New", "Georgia", "Segoe UI",
+            "Tahoma", "Times New Roman", "Verdana"]
+    base, ro, sample = onenote_fonts_open("")
+    want = [n for n in listed if re.fullmatch(r"[A-Za-z0-9 _-]{1,31}", n) and n == n.strip(" ")][:600]
+    st, h, body = req("GET", (base or "/none/") + "onefonts", port=SWITCH_PORT)
+    try:
+        got = json.loads(body)
+    except ValueError:
+        got = None
+    check(st == 200 and h.get("Content-Type", "").startswith("application/json") and
+          h.get("Cache-Control") == "no-store" and got == {"fonts": want, "web": []} and len(want) > 5 and
+          "WOPI Probe-Sans" in want and "Liberation Sans" in want,
+          "an editing OneNote view is told the fonts the self-test found in a worker (GET onefonts): the names of "
+          "logs/fonts.txt that a run of a page can carry, as JSON, not to be kept by the browser (%s, %s, %d of "
+          "%d names; %d of the list are no such names)"
+          % (st, h.get("Cache-Control"), len(got["fonts"]) if isinstance(got, dict) and "fonts" in got else -1,
+             len(want), len(listed) - len(want)))
+    st = req("GET", (ro or "/none/") + "onefonts", port=SWITCH_PORT)[0]
+    check(ro is not None and st == 404, "a view that does not edit has no font box and is not told (%s)" % st)
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the font box in a browser is skipped")
+        return
+    url = "http://127.0.0.1:%d%ss0.html" % (SWITCH_PORT, base)
+    box = "[].map.call(document.querySelectorAll('select.rfont option'), function (o) { return o.value; })"
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+
+        def fresh():
+            """the section's page read anew, its font box filled: the page, and the box's fonts"""
+            pg = b.new_page(viewport={"width": 1400, "height": 900})
+            pg.errs, pg.sent = [], []
+            pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+            pg.on("console", lambda m: pg.errs.append(m.text) if m.type == "error" else None)
+            pg.on("request", lambda r: pg.sent.append(r.post_data or "") if "/onechange" in r.url else None)
+            pg.goto(url)
+            pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+            # polled, not wait_for_function: the page's policy forbids evaluating a string
+            fonts = []
+            for _ in range(300):
+                fonts = pg.evaluate(box)
+                if len(fonts) > len(core):
+                    break
+                pg.wait_for_timeout(100)
+            return pg, fonts
+
+        pg, fonts = fresh()
+        more = [f for f in fonts if f not in core]
+        check(len(more) > 0 and all(f in fonts for f in core) and all(f in want for f in more) and
+              len(set(x.lower() for x in fonts)) == len(fonts) and fonts == sorted(fonts, key=lambda x: x.lower()),
+              "in Chromium the font box offers OneNote's own fonts and fonts of the server besides, each once, in "
+              "the order of the alphabet (%d fonts, %d of the server's %d; not the server's: %s)"
+              % (len(fonts), len(more), len(want), [f for f in more if f not in want][:5]))
+        check("WOPI Probe-Sans" not in fonts and len(more) < len(want),
+              "... only those the browser can draw: not the font of the server's own directory, which Chromium "
+              "does not have - it would show the text in another font")
+        # the fonts this machine has for a browser, by their very names, with the letter m in them
+        had = set(x.strip() for x in subprocess.run(["fc-list", ":charset=6d", "family"], capture_output=True)
+                  .stdout.decode("utf-8", "replace").replace(",", "\n").split("\n"))
+        missed = [f for f in want if f in had and f not in fonts]
+        check(missed == [], "every font of the server that this machine has under that name, with Latin letters in "
+              "it, is in the box (missing: %s)" % missed[:8])
+        pick = [f for f in more if f.encode("utf-16-le") not in sample and f.encode() not in sample]
+        digit = [f for f in pick if re.search(r"(^| )[0-9]", f)]
+        pick = digit[0] if digit else pick[len(pick) // 2] if pick else ""
+        text = pg.evaluate("""(function () {
+            var q = [].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p[data-k]'), function (x) {
+              return x.textContent.trim() && !x.querySelector('a'); })[0], r = document.createRange(),
+              s = window.getSelection();
+            q.scrollIntoView({ block: 'center' });
+            q.parentNode.focus();
+            r.selectNodeContents(q);
+            s.removeAllRanges();
+            s.addRange(r);
+            return q.textContent; })()""")
+        pg.wait_for_timeout(300)
+        before = pg.evaluate("document.querySelector('select.rfont').value")
+        pg.locator("select.rfont").select_option(pick)
+        pg.keyboard.press("Control+s")
+        said = ""
+        for _ in range(600):
+            said = pg.evaluate("document.getElementById('onestat').textContent")
+            if said not in ("", "Saving\u2026"):
+                break
+            pg.wait_for_timeout(100)
+        sent = [x for t in pg.sent for x in t.split("\n") if x.startswith("fmt ")]
+        check(pick != "" and before in core and said == "Saved" and any(x.endswith(" " + pick) for x in sent) and
+              not pg.errs,
+              "one of the server's fonts chosen for a text goes with the change, by its name, and the page says "
+              "it saved (%r for %r, box before: %r, %r, sent %s, errors %s)"
+              % (pick, text, before, said, sent[:2], pg.errs))
+        content = FILES["onefont"]["content"]
+        check(pick != "" and (pick.encode("utf-16-le") in content or pick.encode() in content.replace(b"\x00", b"")),
+              "... and the section on the host names that font")
+        pg.close()
+        pg, fonts = fresh()
+        shown = pg.evaluate("""(function (text) {
+            var q = [].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p[data-k]'), function (x) {
+              return x.textContent === text; })[0], r = document.createRange(), s = window.getSelection(), n;
+            if (!q) return null;
+            for (n = q; n.firstChild; n = n.firstChild) { }
+            q.scrollIntoView({ block: 'center' });
+            q.parentNode.focus();
+            r.setStart(n, 0);
+            r.collapse(true);
+            s.removeAllRanges();
+            s.addRange(r);
+            return true; })""" + "(%s)" % json.dumps(text))
+        pg.wait_for_timeout(500)
+        value = pg.evaluate("document.querySelector('select.rfont').value")
+        check(shown and pick != "" and value == pick and not pg.errs,
+              "read again, the text is in that font, and with the caret in it the box shows the font's name "
+              "(%r, errors %s)" % (value, pg.errs))
+        pg.close()
+        b.close()
+
+def webfonts_checks(tmp):
+    """Web fonts (app.c, "web fonts"; src/common/webfont.c): at its start the
+    server writes a WOFF2 copy of each of its fonts that may be given away
+    into "webfonts" below its data directory, a stylesheet of a OneNote view
+    declares them, and a font is answered by its number - from that
+    directory and from nowhere else. The fonts are made here, so that it is
+    known what each says of itself: in the server's own directory a font no
+    machine has; as "the fonts the system has installed" (a directory, on
+    this platform) one that may be edited with, a bold italic of its
+    family, one of them once more, a collection of two, one of symbols, one
+    of many weights and widths and one that is a single weight of such a
+    family by its name, and those that are no fonts for a page - with a
+    name a page cannot carry, cut short - and, where the machine has it,
+    DejaVu Sans, which a browser here has installed; beside the LibreOffice
+    of workbooks one it "brings along". One rule for all of them, wherever
+    they lie: a font whose maker allows embedding is given - also one that
+    is for showing and printing only, in the server's own directory and
+    among the system's -, and one whose maker allows none is not:
+    restricted, or of bitmaps only, among the system's and in the server's
+    own directory alike. A copy is declared under a name of its own and
+    never under the family's, so that a font a reader has is not replaced,
+    and no browser keeps the stylesheet or a copy. Then a server that is
+    told not to give its fonts."""
+    try:
+        import fontTools  # noqa: F401
+    except ImportError as e:
+        check(False, "fontTools is needed to make the fonts of this test (%s)" % e)
+        return
+
+    def wait_port():
+        """until the server at SWITCH_PORT listens: it makes its copies before it does"""
+        for _ in range(900):
+            try:
+                socket.create_connection(("127.0.0.1", SWITCH_PORT), timeout=0.2).close()
+                return
+            except OSError:
+                time.sleep(0.1)
+
+    own = os.path.join(tmp, "webfonts-own")
+    sysdir = os.path.join(tmp, "webfonts-system")
+    lo = os.path.join(tmp, "webfonts-lo")
+    for d in (own, sysdir, os.path.join(lo, "program"), os.path.join(lo, "share", "fonts", "truetype")):
+        os.makedirs(d)
+    probe = probe_font()
+    made = {
+        os.path.join(own, "probe.ttf"): probe,
+        os.path.join(own, "bought.ttf"): probe_font("WOPI Own Preview", "WOPI Own Preview", "WOPIOwnPreview", fs_type=4),
+        os.path.join(own, "kept.ttf"): probe_font("WOPI Own Restricted", "WOPI Own Restricted Roman",
+                                                  "WOPIOwnRestricted", fs_type=2),
+        os.path.join(sysdir, "bitmaps.ttf"): probe_font("WOPI Bitmaps", "WOPI Bitmaps", "WOPIBitmaps", fs_type=0x0200),
+        os.path.join(sysdir, "variable.ttf"): probe_font("WOPI Variable", "WOPI Variable", "WOPIVariable",
+                                                         axes=[("wght", 300, 400, 700), ("wdth", 75, 100, 100)]),
+        os.path.join(sysdir, "variable-thin.ttf"): probe_font("WOPI Variable Thin", "WOPI Variable Thin",
+                                                              "WOPIVariable-Thin", whole="WOPI Variable", weight=100,
+                                                              axes=[("wght", 100, 100, 900)]),
+        os.path.join(sysdir, "editable.ttf"): probe_font("WOPI Editable", "WOPI Editable", "WOPIEditable", fs_type=8),
+        os.path.join(sysdir, "editable-bi.ttf"): probe_font("WOPI Editable", "WOPI Editable Bold Italic",
+                                                           "WOPIEditable-BoldItalic", fs_type=8, bold=True,
+                                                           italic=True),
+        os.path.join(sysdir, "probe-again.ttf"): probe,
+        os.path.join(sysdir, "two.ttc"): probe_collection([probe_font("WOPI Coll One", "WOPI Coll One", "WOPICollOne"),
+                                                           probe_font("WOPI Coll Two", "WOPI Coll Two", "WOPICollTwo")]),
+        os.path.join(sysdir, "restricted.ttf"): probe_font("WOPI Restricted", "WOPI Restricted", "WOPIRestricted",
+                                                           fs_type=2),
+        os.path.join(sysdir, "preview.ttf"): probe_font("WOPI Preview", "WOPI Preview", "WOPIPreview", fs_type=4),
+        os.path.join(sysdir, "symbols.ttf"): probe_font("WOPI Symbols", "WOPI Symbols", "WOPISymbols", symbol=True),
+        os.path.join(sysdir, "named.ttf"): probe_font("WOPI Probe & Sons", "WOPI Probe & Sons", "WOPIProbeSons"),
+        os.path.join(sysdir, "cut.ttf"): probe_font("WOPI Cut", "WOPI Cut", "WOPICut")[:900],
+        os.path.join(lo, "share", "fonts", "truetype", "bundled.ttf"): probe_font("WOPI Bundled", "WOPI Bundled",
+                                                                                  "WOPIBundled"),
+    }
+    dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    here = subprocess.run(["fc-list", "DejaVu Sans:style=Book", "file"], capture_output=True).stdout
+    local = os.path.exists(dejavu) and dejavu.encode() in here
+    if local:
+        with open(dejavu, "rb") as f:
+            made[os.path.join(sysdir, "DejaVuSans.ttf")] = f.read()
+    for path, data_ in made.items():
+        with open(path, "wb") as f:
+            f.write(data_)
+    # a font file of the system has a second name, as the fonts Windows comes
+    # with have (one in its Fonts directory, one in its component store) - it
+    # is read all the same; a copy the server wrote must not have one (below)
+    os.link(os.path.join(sysdir, "editable.ttf"), os.path.join(tmp, "webfonts-component-store.ttf"))
+    # no font file at all: a text named like one
+    with open(os.path.join(sysdir, "readme.ttf"), "w") as f:
+        f.write("not a font\n")
+    given = ["WOPI Probe-Sans", "WOPI Own Preview", "WOPI Preview", "WOPI Editable", "WOPI Coll One", "WOPI Coll Two",
+             "WOPI Bundled", "WOPI Symbols", "WOPI Variable", "WOPI Variable Thin"] + (["DejaVu Sans"] if local else [])
+    kept = ["WOPI Restricted", "WOPI Own Restricted", "WOPI Bitmaps", "WOPI Probe & Sons", "WOPI Cut"]
+    # the rule of each font: its weight - a range for the font of many - and its style
+    faces = {g: ("400", "", "normal") for g in given}
+    faces["WOPI Variable"] = ("300 700", "75% 100%", "normal")
+    faces["WOPI Variable Thin"] = ("100", "", "normal")
+    data = os.path.join(tmp, "data-webfonts")
+    os.makedirs(os.path.join(data, "webfonts"))
+    with open(os.path.join(data, "webfonts", "9.woff2"), "wb") as f:
+        f.write(b"left by an earlier run")
+    env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_SELFTEST="1", WOPI_FONTS_DIR=own,
+               WOPI_TEST_SYSTEM_FONTS=sysdir, WOPI_BOOK_LO_DIR=os.path.join(lo, "program"), WOPI_WEBFONTS="1",
+               WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT, WOPI_DATA_DIR=data,
+               WOPI_ONENOTE="1", WOPI_ONENOTE_EDIT="1", WOPI_EDITING="1")
+    path = os.path.join(tmp, "webfonts.log")
+    lf = open(path, "w")
+    p = server_start("web fonts", env, lf, path)
+    copies = os.path.join(data, "webfonts")
+    try:
+        wait_port()
+        with open(path) as f:
+            log = f.read()
+        line = ([l for l in log.splitlines() if l.startswith("[INFO] web fonts: ")] + [""])[0]
+        n = len(given) + 1                     # the family with a bold italic has two
+        listed = os.path.join(data, "logs", "webfonts.txt")
+        check(line.startswith("[INFO] web fonts: %d fonts of %d font files are given to the pages of OneNote views, "
+                              "as copies in %s (" % (n, len(made), copies)) and
+              " MB), 2 of them fonts whose makers allow embedding for preview and print only; not given: 3 whose "
+              "makers allow no embedding (restricted, or bitmaps only), 2 that are damaged, have no outlines or "
+              "have a name a page cannot carry, 1 that were there already; 3 of the fonts that are not given are "
+              "named to the browsers, which draw with the font of a reader who has it installed; what became of "
+              "each font is in " + listed in line and "could not be" not in line,
+              "at its start the server says which of its fonts the pages of OneNote views are given - of its own "
+              "directory, of LibreOffice's, of the system's -, how many of them for preview and print only, how "
+              "many not, by the reason, how many of those are named to the browsers all the same, and where the "
+              "list is: %r" % line[:640])
+        try:
+            with open(listed, newline="") as f:
+                lines = f.read().split("\r\n")
+        except OSError as e:
+            lines = [str(e)]
+        rows = [l.split("\t") for l in lines if l.count("\t") == 3]
+        what = {(r[1], r[2], os.path.basename(r[3])): r[0] for r in rows}
+        order = [os.path.basename(os.path.dirname(r[3].split("#")[0])) for r in rows]
+        check(lines[0].startswith("Open Office Online Server ") and len(rows) == len(made) + 1 and
+              re.fullmatch(r"f\d+", what.get(("WOPI Probe-Sans", "400", "probe.ttf"), "")) and
+              re.fullmatch(r"f\d+ \(its maker allows embedding for preview and print\)",
+                           what.get(("WOPI Own Preview", "400", "bought.ttf"), "")) and
+              re.fullmatch(r"f\d+ \(its maker allows embedding for preview and print\)",
+                           what.get(("WOPI Preview", "400", "preview.ttf"), "")) and
+              re.fullmatch(r"f\d+", what.get(("WOPI Editable", "700 italic", "editable-bi.ttf"), "")) and
+              re.fullmatch(r"f\d+", what.get(("WOPI Coll Two", "400", "two.ttc#1"), "")) and
+              all(what.get(key) == "not given: its maker allows no embedding (restricted, or bitmaps only) - named: "
+                                   "a reader who has it installed sees it"
+                  for key in (("WOPI Restricted", "400", "restricted.ttf"), ("WOPI Own Restricted", "400", "kept.ttf"),
+                              ("WOPI Bitmaps", "400", "bitmaps.ttf"))) and
+              what.get(("WOPI Probe-Sans", "400", "probe-again.ttf")) ==
+              "not given: this family's weight and style is given from another file" and
+              what.get(("-", "-", "named.ttf"), "").startswith("not given: no font the pages can have") and
+              what.get(("-", "-", "cut.ttf"), "").startswith("not given: no font file") and
+              order == sorted(order, key=["webfonts-own", "truetype", "webfonts-system"].index),
+              "logs/webfonts.txt has a line for every font: the number of its copy or why it has none, the family, "
+              "the weight, the file - the server's own first, then LibreOffice's, then the system's; a font that "
+              "allows no embedding is not given, in the server's own directory as among the system's - it is "
+              "named to the browsers, and its line says so -, and one that is for preview and print is given, "
+              "and says so (%d lines; %s)"
+              % (len(rows), [(k, v[:40]) for k, v in sorted(what.items())][:3]))
+        names = sorted(os.listdir(copies), key=lambda name: (len(name), name))
+        sources = set(made.values())
+        back, same = {}, []
+        from fontTools.ttLib import TTFont
+        for name in names:
+            with open(os.path.join(copies, name), "rb") as f:
+                raw = f.read()
+            if raw in sources:
+                same.append(name)
+            try:
+                font = TTFont(io.BytesIO(raw))
+                back[name] = (font.reader.flavor, font["name"].getDebugName(1), font["OS/2"].usWeightClass)
+            except Exception as e:
+                back[name] = (type(e).__name__, str(e)[:60], 0)
+        mode = os.stat(copies).st_mode & 0o777
+        check(names == ["%d.woff2" % i for i in range(n)] and same == [] and
+              all(v[0] == "woff2" for v in back.values()) and
+              sorted(v[1] for v in back.values()) == sorted(given + ["WOPI Editable"]) and mode == 0o700,
+              "the copies are in \"webfonts\" below the data directory and nowhere else: a file a number, each a "
+              "WOFF2 file another reader reads, none the bytes of a font file; the directory is the server's "
+              "alone, made anew - what an earlier run left there is gone (%s; %s; mode %o)"
+              % (names, sorted(set(v[:2] for v in back.values()))[:8], mode))
+        base, ro, sample = onenote_fonts_open("web")
+        st, h, css = req("GET", (base or "/none/") + "onefonts.css", port=SWITCH_PORT)
+        # a rule: the family under its second name, weight and style, the two
+        # names the font has on a reader's machine, and the copy where one
+        # is given
+        found = re.findall(r'@font-face\{font-family:"([^"]*) @face";font-weight:([0-9 ]+);(?:font-stretch:([0-9% ]+);)?'
+                           r'font-style:(\w+);font-display:swap;src:local\("([^"]*)"\),local\("([^"]*)"\)'
+                           r'(?:,url\(f(\d+)\.woff2\) format\("woff2"\))?\}\n', css.decode())
+        # (family, weight, stretch, style, the copy's number, full name, PostScript name)
+        rules = [(m[0], m[1], m[2], m[3], m[6], m[4], m[5]) for m in found if m[6]]
+        named = [(m[0], m[1], m[2], m[3], m[4], m[5]) for m in found if not m[6]]
+        by = {(r[0], r[1], r[3]): r for r in rules}
+        check(st == 200 and h.get("Content-Type", "").startswith("text/css") and
+              h.get("Cache-Control") == "no-store" and
+              "".join('@font-face{font-family:"%s @face";font-weight:%s;%sfont-style:%s;font-display:swap;'
+                      'src:local("%s"),local("%s")%s}\n'
+                      % (m[0], m[1], "font-stretch:%s;" % m[2] if m[2] else "", m[3], m[4], m[5],
+                         ',url(f%s.woff2) format("woff2")' % m[6] if m[6] else "") for m in found) == css.decode() and
+              sorted((r[0], r[1], r[2], r[3]) for r in rules) ==
+              sorted([(g,) + faces[g] for g in given] + [("WOPI Editable", "700", "", "italic")]) and
+              sorted(int(r[4]) for r in rules) == list(range(n)) and
+              by.get(("WOPI Probe-Sans", "400", "normal"), ("",) * 7)[5:] == ("WOPI Probe Sans", "WOPIProbeSans") and
+              by.get(("WOPI Editable", "700", "italic"), ("",) * 7)[5:] ==
+              ("WOPI Editable Bold Italic", "WOPIEditable-BoldItalic") and
+              not any(('font-family:"%s"' % g).encode() in css for g in given + kept),
+              "the stylesheet of a OneNote view declares them: a rule for each font - under a name of its own "
+              "(the family's and \" @face\"), never under the family's, which would replace the font of a "
+              "reader who has it; its weight and style, for a font of many weights and widths from where to "
+              "where, but not for one whose name says a single weight of them; first the font of the reader's "
+              "own machine, by its full name and its PostScript name, then the copy by its number -, never kept "
+              "by the browser (%s, %s, %d rules: %s)"
+              % (st, h.get("Cache-Control"), len(rules), sorted(by)[:4]))
+        check(sorted(named) == sorted([("WOPI Restricted", "400", "", "normal", "WOPI Restricted", "WOPIRestricted"),
+                                       ("WOPI Own Restricted", "400", "", "normal", "WOPI Own Restricted Roman",
+                                        "WOPIOwnRestricted"),
+                                       ("WOPI Bitmaps", "400", "", "normal", "WOPI Bitmaps", "WOPIBitmaps")]) and
+              not any(k in css.decode() for k in ("WOPI Probe & Sons", "WOPI Cut")),
+              "a font that is not given because its maker allows no embedding is named: a rule with its two names "
+              "and no copy, by which a browser draws with the font of a reader who has it installed - nothing of "
+              "the font leaves the server; what is no font for a page has no rule (%s)" % (sorted(named),))
+        st2, h2, css2 = req("GET", (ro or "/none/") + "onefonts.css", port=SWITCH_PORT)
+        check(st2 == 200 and css2 == css, "a view that reads gets the same stylesheet (%s)" % st2)
+        number = int(by[("WOPI Probe-Sans", "400", "normal")][4])
+        st, h, body = req("GET", base + "f%d.woff2" % number, port=SWITCH_PORT)
+        with open(os.path.join(copies, "%d.woff2" % number), "rb") as f:
+            copy = f.read()
+        check(st == 200 and h.get("Content-Type") == "font/woff2" and h.get("Access-Control-Allow-Origin") == "*" and
+              h.get("Cache-Control") == "no-store" and body == copy and body[:4] == b"wOF2" and
+              body != probe,
+              "a font is answered by its number: the copy of the directory, as font/woff2, for a page of any origin "
+              "- the page of a view that reads has none (%s, %s, %d bytes)"
+              % (st, h.get("Content-Type"), len(body)))
+        st = req("GET", ro + "f%d.woff2" % number, port=SWITCH_PORT)[0]
+        check(st == 200, "... to a view that reads as well (%s)" % st)
+        # what is not a font's number in a OneNote session is nothing
+        sid_len = len("/oo/s/") + 43
+        other = "/oo/s/" + "A" * 43 + "/"
+        tries = [base + "f%d.woff2" % n, base + "f%d.woff2" % (n + 9), base + "f99999.woff2", base + "f-1.woff2",
+                 base + "f.woff2", base + "f0.woff", base + "f0.woff2/", base + "webfonts/0.woff2",
+                 base + "f0.woff2/../../../logs/fonts.txt", base + "f..%2f..%2flogs%2ffonts.txt",
+                 base + "f0%2f..%2f..%2fwebfonts%2f0.woff2", base + "%2e%2e/webfonts/0.woff2",
+                 base + "f0.woff2%00.html", other + "f0.woff2", other + "onefonts.css",
+                 base[:sid_len - 1] + "f0.woff2"]
+        got = [req("GET", u, port=SWITCH_PORT) for u in tries]
+        check(all(g[0] in (400, 404) and b"wOF2" not in g[2] and b"LibreOffice" not in g[2] for g in got),
+              "a number that was not given out, a name that is none, a path with more in it, and a session that is "
+              "none get nothing (%s)" % [g[0] for g in got])
+        st, h, html = req("POST", "/oo/view?WOPISrc=" + urllib.parse.quote(wopisrc("hello"), safe=""),
+            urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode(),
+            {"Content-Type": "application/x-www-form-urlencoded"}, port=SWITCH_PORT)
+        doc = re.search(rb'(/oo/s/[A-Za-z0-9_-]{43}/)', html)
+        doc = doc.group(1).decode() if doc else "/none/"
+        got = [req("GET", doc + "f0.woff2", port=SWITCH_PORT)[0], req("GET", doc + "onefonts.css", port=SWITCH_PORT)[0]]
+        check(doc != "/none/" and got == [404, 404],
+              "the session of a document that is no notebook has neither the stylesheet nor a font (%s)" % got)
+        # a copy that something changed after the server wrote it is not sent
+        victim = int(by[("WOPI Coll Two", "400", "normal")][4])
+        vpath = os.path.join(copies, "%d.woff2" % victim)
+        with open(vpath, "rb") as f:
+            was = f.read()
+        os.chmod(vpath, 0o600)
+        with open(vpath, "wb") as f:
+            f.write(was[:200] + bytes([was[200] ^ 1]) + was[201:])
+        st_bit = req("GET", base + "f%d.woff2" % victim, port=SWITCH_PORT)
+        with open(vpath, "wb") as f:
+            f.write(probe)
+        st_other = req("GET", base + "f%d.woff2" % victim, port=SWITCH_PORT)
+        with open(vpath, "wb") as f:
+            f.write(was)
+        st_back = req("GET", base + "f%d.woff2" % victim, port=SWITCH_PORT)
+        # ... nor a copy that has got a second name, nor a link in its place
+        twin = os.path.join(tmp, "webfonts-twin.woff2")
+        os.link(vpath, twin)
+        st_twin = req("GET", base + "f%d.woff2" % victim, port=SWITCH_PORT)
+        os.remove(vpath)
+        os.symlink(twin, vpath)
+        st_link = req("GET", base + "f%d.woff2" % victim, port=SWITCH_PORT)
+        os.remove(vpath)
+        os.rename(twin, vpath)
+        st_again = req("GET", base + "f%d.woff2" % victim, port=SWITCH_PORT)
+        with open(path) as f:
+            log = f.read()
+        said = [l for l in log.splitlines() if "web fonts: a copy is not the file that was written at the start" in l]
+        check(st_bit[0] == 404 and st_other[0] == 404 and b"wOF2" not in st_bit[2] and probe[:16] not in st_other[2] and
+              st_back[0] == 200 and st_back[2] == was and st_twin[0] == 404 and st_link[0] == 404 and
+              b"wOF2" not in st_twin[2] + st_link[2] and st_again[0] == 200 and len(said) == 4 and
+              all(vpath in l for l in said),
+              "a copy with one bit changed is not sent, nor another file put in its place, nor a copy that has a "
+              "second name, nor a link where the copy was - the log says so, with the file - and the copy as it "
+              "was is sent again (%s, %s, %s, %s, %s, %s; %d lines)"
+              % (st_bit[0], st_other[0], st_back[0], st_twin[0], st_link[0], st_again[0], len(said)))
+        st, h, body = req("GET", base + "onefonts", port=SWITCH_PORT)
+        try:
+            told = json.loads(body)
+        except ValueError:
+            told = {}
+        firsts = []
+        for r in sorted(rules, key=lambda r: int(r[4])):
+            if r[0] not in firsts:
+                firsts.append(r[0])
+        check(st == 200 and told.get("web") == firsts and "Liberation Sans" in told.get("fonts", []),
+              "the font box is told the families the pages are given, each once, beside the fonts a worker has "
+              "(%s: %s)" % (st, told.get("web")))
+        st, h, page_ = req("GET", base + "s0.html", port=SWITCH_PORT)
+        st2, h2, page2 = req("GET", ro + "s0.html", port=SWITCH_PORT)
+        check(b'<link rel="stylesheet" href="onefonts.css">' in page_ and
+              b'<link rel="stylesheet" href="onefonts.css">' in page2 and
+              b'font:14.67px Calibri,"Calibri @face",Carlito' in page_ and
+              b'font:14.67px Calibri,"Calibri @face",Carlito' in page2 and
+              b"{{@" not in page_ + page2 and
+              "font-src 'self';" in h.get("Content-Security-Policy", "") and
+              "font-src 'self';" in h2.get("Content-Security-Policy", "") and
+              "default-src 'none'" in h2.get("Content-Security-Policy", "") and
+              "sandbox" in h2.get("Content-Security-Policy", ""),
+              "a section's page links the stylesheet, names the font of its text and after it that font as a "
+              "rule declares it, has no mark of the worker's left in it, and may load fonts from this server and "
+              "from nowhere else, where the view edits and where it reads (%r)"
+              % h2.get("Content-Security-Policy", "")[:120])
+        # Requests that come together: a page asks for its stylesheet, its
+        # fonts and its sections at once. Each is answered - until 1.0.1780
+        # one in a hundred was "not found", because a session whose last use
+        # another request had just written looked expired to this one.
+        with ThreadPoolExecutor(32) as ex:
+            got = list(ex.map(lambda _: req("GET", base + "onefonts.css", port=SWITCH_PORT)[0], range(2400)))
+        answers = {s: got.count(s) for s in set(got)}
+        check(answers == {200: 2400},
+              "2400 requests for a view's stylesheet, 32 at a time: each is answered - a session in use by another "
+              "request is not taken for an expired one (%s)" % answers)
+        webfonts_browser_checks(base, ro, by, given, kept, local)
+        webfonts_reader_checks(tmp, by)
+    finally:
+        server_stop(p)
+        lf.close()
+    check(not os.path.exists(copies), "when the server has stopped, the directory of the copies is gone")
+
+    # ---- a server that is told to keep its fonts (OneNoteWebFonts 0)
+    data = os.path.join(tmp, "data-nowebfonts")
+    os.makedirs(data)
+    env = dict(env, WOPI_WEBFONTS="0", WOPI_DATA_DIR=data, WOPI_SELFTEST="0")
+    path = os.path.join(tmp, "nowebfonts.log")
+    lf = open(path, "w")
+    p = server_start("no web fonts", env, lf, path)
+    try:
+        wait_port()
+        base, ro, sample = onenote_fonts_open("noweb")
+        st, h, page_ = req("GET", (base or "/none/") + "s0.html", port=SWITCH_PORT)
+        got = [req("GET", base + "onefonts.css", port=SWITCH_PORT)[0], req("GET", base + "f0.woff2", port=SWITCH_PORT)[0]]
+        told = req("GET", base + "onefonts", port=SWITCH_PORT)[2]
+        with open(path) as f:
+            log = f.read()
+        check(st == 200 and b"onefonts.css" not in page_ and "font-src" not in h.get("Content-Security-Policy", "") and
+              got == [404, 404] and told == b'{"fonts":[],"web":[]}' and "web fonts" not in log and
+              not os.path.exists(os.path.join(data, "webfonts")),
+              "a server that is told to keep its fonts makes no copies, links no stylesheet, lets its pages load "
+              "no font and answers none (%s, %s, %r)" % (st, got, told[:40]))
+        # ... and has no stylesheet that could declare a font: every font
+        # of a page is the page's to declare, so that a reader's own font
+        # is found (webfonts_reader_checks has what a browser makes of it)
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            sync_playwright = None
+            print("       playwright not available - a font set in a page of this server is skipped")
+        if sync_playwright:
+            with sync_playwright() as pw:
+                b = pw.chromium.launch()
+                pg = b.new_page(viewport={"width": 1400, "height": 900})
+                errs = []
+                pg.on("pageerror", lambda e: errs.append(str(e)))
+                pg.goto("http://127.0.0.1:%d%ss0.html" % (SWITCH_PORT, base))
+                pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+                said = font_set_and_saved(pg, "Arial")
+                b.close()
+            pages = [req("GET", (onenote_fonts_view("noweb", q) or "/none/") + "s0.html", port=SWITCH_PORT)[2]
+                     for q in ("", "edit=0&")]
+            rule = b'@font-face{font-family:"Arial @face";src:local("Arial"),local("Arial Regular")}\n'
+            styles = [b"".join(re.findall(rb'<style>((?:@font-face\{[^}]*\}\n)+)</style>', pg_)) for pg_ in pages]
+            check(said == "Saved" and not errs and all(rule in s for s in styles) and
+                  all(b"font-family:'Arial','Arial @face';" in pg_ and b"{{@" not in pg_ and
+                      b"onefonts.css" not in pg_ for pg_ in pages),
+                  "... and a text's font is declared by the page itself, where the view edits and where it reads: "
+                  "the reader's own font, by its name (%r, %s, errors %s)" % (said, styles, errs))
+    finally:
+        server_stop(p)
+        lf.close()
+
+def webfonts_browser_checks(base, ro, by, given, kept, local):
+    """In Chromium, on the server of webfonts_checks: the font box of the
+    page that edits offers the fonts the pages are given - also the one no
+    machine has - and none of those the server keeps; a text set in the
+    font no machine has is drawn with the server's copy (the browser has
+    fetched it, and a line of its letters is as wide as that font makes
+    it); a font the machine has is drawn with the machine's own, exactly
+    as a page without the server's stylesheet draws it, and its copy is not
+    fetched; the bold of a font of many weights is the font's own; and the
+    page of a view that reads, a sandbox without an origin, gets the font
+    as well. by: the stylesheet's rules by (family, weight, style), the
+    copy's number last."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - web fonts in a browser are skipped")
+        return
+    number = by[("WOPI Probe-Sans", "400", "normal")][4]
+    wide = sum(PROBE_ADVANCE(c) for c in "HHHHnnnn") / 10.0     # at 100 px
+    # as a page names a font: the family, then the family as a rule declares it
+    measure = """(function (family) {
+        var c = document.createElement('canvas').getContext('2d');
+        c.font = '100px "' + family + '", "' + family + ' @face", monospace';
+        return c.measureText('HHHHnnnn').width; })"""
+    # the letters as a font draws them, as a picture: (regular, bold)
+    drawn_by = """(function (font) {
+        var c = document.createElement('canvas'), x;
+        c.width = 700; c.height = 130;
+        x = c.getContext('2d');
+        return ['', 'bold '].map(function (w) {
+          x.clearRect(0, 0, 700, 130); x.font = w + '100px ' + font; x.fillText('HHHHnnnn', 5, 110);
+          return c.toDataURL(); }); })"""
+    box = "[].map.call(document.querySelectorAll('select.rfont option'), function (o) { return o.value; })"
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+
+        def opened(url):
+            """a page of the server, with what it asked of the server's fonts and what went wrong"""
+            pg = b.new_page(viewport={"width": 1400, "height": 900})
+            pg.errs, pg.sent, pg.fonts = [], [], {}
+            pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+            pg.on("console", lambda m: pg.errs.append(m.text) if m.type == "error" else None)
+            pg.on("request", lambda r: pg.sent.append(r.post_data or "") if "/onechange" in r.url else None)
+            pg.on("response", lambda r: pg.fonts.__setitem__(r.url.rsplit("/", 1)[1], r.status)
+                  if r.url.endswith(".woff2") or r.url.endswith("onefonts.css") else None)
+            pg.goto(url)
+            return pg
+
+        pg = opened("http://127.0.0.1:%d%ss0.html" % (SWITCH_PORT, base))
+        pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+        fonts = []
+        for _ in range(300):
+            fonts = pg.evaluate(box)
+            if "WOPI Probe-Sans" in fonts:
+                break
+            pg.wait_for_timeout(100)
+        check(all(g in fonts for g in given) and not any(k in fonts for k in kept) and
+              fonts == sorted(fonts, key=lambda x: x.lower()) and pg.fonts.get("onefonts.css") == 200,
+              "in Chromium the font box offers the fonts the pages are given - the one no machine has among them - "
+              "and none the server keeps (%d fonts; missing %s, wrong %s)"
+              % (len(fonts), [g for g in given if g not in fonts], [k for k in kept if k in fonts]))
+        before = pg.evaluate(measure + "('WOPI Probe-Sans')")
+        asked = dict(pg.fonts)
+        text = pg.evaluate("""(function () {
+            var q = [].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p[data-k]'), function (x) {
+              return x.textContent.trim() && !x.querySelector('a'); })[0], r = document.createRange(),
+              s = window.getSelection();
+            q.scrollIntoView({ block: 'center' });
+            q.parentNode.focus();
+            r.selectNodeContents(q);
+            s.removeAllRanges();
+            s.addRange(r);
+            return q.textContent; })()""")
+        pg.wait_for_timeout(300)
+        pg.locator("select.rfont").select_option("WOPI Probe-Sans")
+        loaded = pg.evaluate("document.fonts.load('100px \"WOPI Probe-Sans @face\"').then(function (f) { "
+                             "return f.map(function (x) { return x.status; }); })")
+        named = pg.evaluate("""(function () {
+            var n = window.getSelection().anchorNode, e = n.nodeType === 1 ? n : n.parentNode, k;
+            for (k = 0; k < 4 && e.firstElementChild; k++) e = e.firstElementChild;
+            return window.getComputedStyle(e).fontFamily; })()""")
+        for _ in range(100):
+            if pg.fonts.get("f%s.woff2" % number):
+                break
+            pg.wait_for_timeout(100)
+        after = pg.evaluate(measure + "('WOPI Probe-Sans')")
+        check(not any(k.endswith(".woff2") for k in asked) and pg.fonts.get("f%s.woff2" % number) == 200 and
+              loaded == ["loaded"] and abs(after - wide) < 0.5 and abs(before - wide) > 5 and
+              named == '"WOPI Probe-Sans", "WOPI Probe-Sans @face"' and not pg.errs,
+              "a text set in the font no machine has names the font and after it the font as a rule declares "
+              "it, and is drawn with the server's copy: no font was fetched before one was used, then that one, and a line of its letters is "
+              "as wide as the font makes it (%s, %s; asked before: %s, after: %s; %.1f px before, %.1f after, the "
+              "font's %.1f; errors %s)"
+              % (loaded, named, sorted(asked), sorted(pg.fonts), before, after, wide, pg.errs))
+        # a font of many weights: its bold is its own - here the same
+        # letters, the font has one set of outlines - where the bold of a
+        # font of one weight is the regular, thickened by the browser
+        pg.evaluate("Promise.all(['100px', 'bold 100px'].map(function (s) { return Promise.all(["
+                    "document.fonts.load(s + ' \"WOPI Variable @face\"'), "
+                    "document.fonts.load(s + ' \"WOPI Bundled @face\"')]); }))")
+        many = pg.evaluate(drawn_by + "('\"WOPI Variable @face\"')")
+        one = pg.evaluate(drawn_by + "('\"WOPI Bundled @face\"')")
+        blank = pg.evaluate(drawn_by + "('\"WOPI No Such Font @face\", monospace')")
+        check(many[0] == many[1] and one[0] != one[1] and many[0] != blank[0] and
+              pg.fonts.get("f%s.woff2" % by[("WOPI Variable", "300 700", "normal")][4]) == 200,
+              "the bold of a font of many weights is drawn by the font itself - its rule says from where to where "
+              "it goes -, where the bold of a font of one weight is thickened by the browser (the same picture: "
+              "%s; of one weight: %s)" % (many[0] == many[1], one[0] == one[1]))
+        pg.keyboard.press("Control+s")
+        said = ""
+        for _ in range(600):
+            said = pg.evaluate("document.getElementById('onestat').textContent")
+            if said not in ("", "Saving\u2026"):
+                break
+            pg.wait_for_timeout(100)
+        sent = [x for t in pg.sent for x in t.split("\n") if x.startswith("fmt ")]
+        check(said == "Saved" and any(x.endswith(" WOPI Probe-Sans") for x in sent) and not pg.errs,
+              "... and the font is saved with the text, by the family's name alone (%r, %s, errors %s)"
+              % (said, sent[:2], pg.errs))
+        if local:
+            # A font the reader's machine has: the text is set in it through
+            # the font box, and what the browser draws is the machine's own
+            # font - the very pictures a page without any stylesheet of the
+            # server draws - and the server's copy is never asked for.
+            local_no = by[("DejaVu Sans", "400", "normal")][4]
+            pg.evaluate("""(function () {
+                var q = [].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p[data-k]'), function (x) {
+                  return x.textContent.trim() && !x.querySelector('a'); })[0], r = document.createRange(),
+                  s = window.getSelection();
+                q.parentNode.focus();
+                r.selectNodeContents(q);
+                s.removeAllRanges();
+                s.addRange(r); })()""")
+            pg.wait_for_timeout(300)
+            pg.locator("select.rfont").select_option("DejaVu Sans")
+            pg.wait_for_timeout(700)
+            named = pg.evaluate("""(function () {
+                var n = window.getSelection().anchorNode, e = n.nodeType === 1 ? n : n.parentNode, k;
+                for (k = 0; k < 4 && e.firstElementChild; k++) e = e.firstElementChild;
+                return window.getComputedStyle(e).fontFamily; })()""")
+            here = pg.evaluate(drawn_by + "('\"DejaVu Sans\", \"DejaVu Sans @face\"')")
+            plain = b.new_page()
+            plain.goto("http://127.0.0.1:%d/oo/nothing-here" % SWITCH_PORT)
+            bare = plain.evaluate(drawn_by + "('\"DejaVu Sans\"')")
+            plain.close()
+            check(named == '"DejaVu Sans", "DejaVu Sans @face"' and here == bare and here[0] != here[1] and
+                  ("f%s.woff2" % local_no) not in pg.fonts and not pg.errs,
+                  "a font the reader's machine has installed is drawn with the machine's own font, regular and "
+                  "bold exactly as a page without the server's stylesheet draws them, and its copy is not "
+                  "fetched: the server's rules never declare a font under its family's name (%s; the same pictures: %s; asked: "
+                  "%s; errors %s)" % (named, here == bare, sorted(pg.fonts), pg.errs))
+        pg.close()
+        # the page of a view that reads, opened now that the text is saved: a
+        # sandbox, which runs no script of its own and has no origin
+        again = onenote_fonts_view("web", "edit=0&")
+        pg = opened("http://127.0.0.1:%d%ss0.html" % (SWITCH_PORT, again or "/none/"))
+        for _ in range(150):
+            if pg.fonts.get("f%s.woff2" % number):
+                break
+            pg.wait_for_timeout(100)
+        pg.wait_for_timeout(500)
+        try:
+            drawn = pg.evaluate("document.fonts.check('100px \"WOPI Probe-Sans @face\"')")
+        except Exception as e:      # a sandbox may not let the test's own question run either
+            drawn = "not asked: %s" % type(e).__name__
+        check(again is not None and pg.fonts.get("onefonts.css") == 200 and
+              pg.fonts.get("f%s.woff2" % number) == 200 and (drawn is True or isinstance(drawn, str)) and
+              not pg.errs,
+              "the page of a view that reads - a sandbox without an origin - links the stylesheet and gets the font "
+              "the text is in: the browser has fetched it and may use it (asked: %s, the font is there: %s, "
+              "errors %s)" % (sorted(pg.fonts), drawn, pg.errs))
+        pg.close()
+        b.close()
+
+FONT_PARAGRAPH = """[].filter.call(document.querySelectorAll('#s0-1 .el[data-o] > p[data-k]'), function (x) {
+    return x.textContent.trim() && !x.querySelector('a'); })[0]"""
+
+def font_set_and_saved(pg, name):
+    """In the editing page pg the first paragraph of text is given the font
+    name - through the font box, to which the name is added where the box
+    does not offer it: a section that comes from OneNote names fonts the
+    box of this page never offers - and the section is saved. What the page
+    said of the saving."""
+    chosen = False
+    # the page fills its box anew when the server has told it its fonts,
+    # which may be after the name was added: then once more
+    for _ in range(20):
+        pg.evaluate("""(function (name) {
+            var q = %s, r = document.createRange(), s = window.getSelection(),
+                box = document.querySelector('select.rfont'), o;
+            if (![].some.call(box.options, function (x) { return x.value === name; })) {
+              o = document.createElement('option');
+              o.value = o.textContent = name;
+              box.appendChild(o);
+            }
+            q.scrollIntoView({ block: 'center' });
+            q.parentNode.focus();
+            r.selectNodeContents(q);
+            s.removeAllRanges();
+            s.addRange(r); })""" % FONT_PARAGRAPH, name)
+        pg.wait_for_timeout(300)
+        try:
+            pg.locator("select.rfont").select_option(name, timeout=1500)
+            chosen = True
+            break
+        except Exception:
+            pg.wait_for_timeout(200)
+    if not chosen:
+        return "the font box did not take %s" % name
+    pg.wait_for_timeout(300)
+    pg.keyboard.press("Control+s")
+    said = ""
+    for _ in range(600):
+        said = pg.evaluate("document.getElementById('onestat').textContent")
+        if said not in ("", "Saving\u2026"):
+            break
+        pg.wait_for_timeout(100)
+    return said
+
+def webfonts_reader_checks(tmp, by):
+    """A font the reader's machine has and the browser does not find by its
+    family's name (src/common/onefont.h): OneNote names a font by the family
+    Windows' older text interface lists it in, the browsers on Windows sort
+    the installed fonts into other families, and a text in such a font was
+    drawn in Times New Roman on a machine that has the font. Here, on the
+    server of webfonts_checks, with two Chromiums - one whose machine has two
+    fonts under families of their own, which is what such a font looks like
+    to a browser, and one without them: a font the server has never seen is
+    declared by the page that uses it, by its name, and drawn with the
+    reader's own; a font the server has and may not give is declared by the
+    server's stylesheet, by the two names its file has, and drawn with the
+    reader's own - no copy of it is asked for or sent; a font the server
+    gives, in a weight that is not the regular one, has the server's rule
+    and no other, and is drawn with the copy. by: the stylesheet's rules by
+    (family, weight, style), the copy's number at [4]."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("       playwright not available - the fonts of a reader's machine in a browser are skipped")
+        return
+    home = os.path.join(tmp, "reader")
+    for d in (os.path.join(home, "data", "fonts"), os.path.join(home, "cache")):
+        os.makedirs(d)
+    # The reader's machine: the font the server keeps (kept.ttf of
+    # webfonts_checks: the same full name and PostScript name) and one the
+    # server has never seen - each filed under a family that is not the
+    # name OneNote has for it, the way the browsers on Windows find a font
+    # filed that Windows' older interface lists by another family's name.
+    # The second has its three names as a font of this project's owner has
+    # them (Adelboden-Bold: the family's with a hyphen, the full name with a
+    # blank, the PostScript name with neither), which 1.0.1810 did not find.
+    for name, font in (("kept.ttf", probe_font("WOPI Reader A", "WOPI Own Restricted Roman", "WOPIOwnRestricted")),
+                       ("nowhere.ttf", probe_font("WOPI Reader B", "WOPI Nowhere Black", "WOPINowhereBlack",
+                                                  weight=900)),
+                       # ... and the third is a font of a family of which the page names another one,
+                       # which no machine here has ("Linotype Univers 420 Condensed" was there, a text
+                       # was in "Linotype Univers 320 CnLight", and OneNote drew it with the 420)
+                       ("sister.ttf", probe_font("WOPI Univers", "WOPI Univers 420 Condensed", "WOPIUnivers-420Cn"))):
+        with open(os.path.join(home, "data", "fonts", name), "wb") as f:
+            f.write(font)
+    base, ro, sample = onenote_fonts_open("reader")
+    thin = by[("WOPI Variable Thin", "100", "normal")][4]
+    # the paragraph as the page draws it: how wide its text is - on one
+    # line, for the measuring: a line that is broken is as wide as its
+    # longest part -, the size and the names of its font, and the text
+    drawn = """(function () {
+        var q = %s, r = document.createRange(), cs = window.getComputedStyle(q.querySelector('span') || q);
+        q.style.whiteSpace = 'nowrap';
+        r.selectNodeContents(q);
+        return [r.getBoundingClientRect().width, parseFloat(cs.fontSize), cs.fontFamily, q.textContent]; })()""" \
+        % FONT_PARAGRAPH
+
+    def page_of(browser, view):
+        """a section's page of the view, in the browser, with what it was answered of the server's fonts"""
+        pg = browser.new_page(viewport={"width": 1400, "height": 900})
+        pg.errs, pg.fonts = [], {}
+        pg.on("pageerror", lambda e: pg.errs.append(str(e)))
+        pg.on("console", lambda m: pg.errs.append(m.text) if m.type == "error" else None)
+        pg.on("response", lambda r: pg.fonts.__setitem__(r.url.rsplit("/", 1)[1], r.status)
+              if r.url.endswith(".woff2") or r.url.endswith("onefonts.css") else None)
+        pg.goto("http://127.0.0.1:%d%ss0.html" % (SWITCH_PORT, view or "/none/"))
+        pg.wait_for_selector(".rib .rtab.on", timeout=30000)
+        return pg
+
+    def seen(browser, view, copy=None):
+        """(is the paragraph as wide as the made font draws it, the names of its font, the copies fetched)"""
+        pg = page_of(browser, view)
+        for _ in range(100 if copy else 0):
+            if pg.fonts.get("f%s.woff2" % copy):
+                break
+            pg.wait_for_timeout(100)
+        pg.evaluate("document.fonts.ready")
+        pg.wait_for_timeout(800)
+        width, size, family, text = pg.evaluate(drawn)
+        # a blank of the made font is 300 wide (probe_font); PROBE_ADVANCE is for what has a box
+        want = sum(300 if c == " " else PROBE_ADVANCE(c) for c in text) * size / 1000.0
+        got = (abs(width - want) < 0.02 * want, family, sorted(k for k in pg.fonts if k.endswith(".woff2")), pg.errs)
+        pg.close()
+        return got
+
+    def rules_of(view, family):
+        """the rules a section's page of the view carries for the family, and whether a mark is left in it"""
+        page = req("GET", (view or "/none/") + "s0.html", port=SWITCH_PORT)[2].decode("utf-8", "replace")
+        own = re.findall(r'<style>((?:@font-face\{[^}]*\}\n)*)</style>', page)
+        return [r for s in own for r in re.findall(r'@font-face\{[^}]*\}', s) if ('"%s @face"' % family) in r], \
+            "{{@" in page, ("font-family:'%s','%s @face'" % (family, family)) in page
+
+    env = dict(os.environ, XDG_DATA_HOME=os.path.join(home, "data"), XDG_CACHE_HOME=os.path.join(home, "cache"))
+    with sync_playwright() as p:
+        has, lacks = p.chromium.launch(env=env), p.chromium.launch()
+        edit = page_of(has, base)
+
+        # 1. a font the server has never seen
+        said = font_set_and_saved(edit, "WOPI Nowhere-Black")
+        views = [onenote_fonts_view("reader", ""), onenote_fonts_view("reader", "edit=0&")]
+        rules = [rules_of(v, "WOPI Nowhere-Black") for v in views]
+        guess = ['@font-face{font-family:"WOPI Nowhere-Black @face";src:local("WOPI Nowhere-Black"),'
+                 'local("WOPI Nowhere-Black Regular"),local("WOPI Nowhere Black"),local("WOPI-NowhereBlack"),'
+                 'local("WOPINowhere-Black"),local("WOPINowhereBlack")}']
+        with_it, without = seen(has, views[0]), seen(lacks, views[0])
+        check(said == "Saved" and rules == [(guess, False, True)] * 2,
+              "a text in a font the server does not have: the page names the family and the family as a rule "
+              "declares it, and brings the rule itself - the font of the reader's machine that has the family's "
+              "words as its full name or its PostScript name, in each way such names are spelled -, where the "
+              "view edits and where it reads; no mark of the worker's is left (%r, %s)"
+              % (said, rules))
+        check(with_it[0] and not without[0] and
+              with_it[1].startswith('"WOPI Nowhere-Black", "WOPI Nowhere-Black @face", "WOPI Nowhere"') and
+              with_it[2] == [] and without[2] == [] and not with_it[3] and not without[3],
+              "... and a browser whose machine has the font under another family, its full name with a blank "
+              "where the family's has a hyphen, draws the text with it, which by the family's name alone it does "
+              "not find; one whose machine lacks the font draws as if there were no rule; no copy is asked for "
+              "(drawn with it: %s and %s; %s; fetched %s, %s; errors %s)"
+              % (with_it[0], without[0], with_it[1], with_it[2], without[2], with_it[3] + without[3]))
+
+        # 1b. a font nobody has, of a family the reader has another font of
+        said = font_set_and_saved(edit, "WOPI Univers 320 CnLight")
+        views = [onenote_fonts_view("reader", ""), onenote_fonts_view("reader", "edit=0&")]
+        pages = [req("GET", (v or "/none/") + "s0.html", port=SWITCH_PORT)[2] for v in views]
+        kin = b"font-family:'WOPI Univers 320 CnLight','WOPI Univers 320 CnLight @face','WOPI Univers 320'," \
+              b"'WOPI Univers','WOPI';"
+        with_it, without = seen(has, views[0]), seen(lacks, views[0])
+        check(said == "Saved" and all(kin in pg_ for pg_ in pages) and with_it[0] and not without[0] and
+              with_it[2] == [] and without[2] == [] and not with_it[3] and not without[3],
+              "a text in a font neither the server nor the reader has: after the font's two names the page names "
+              "the families its name begins with, the longest first, and a browser whose machine has a font of "
+              "one of them draws the text with that - as OneNote for Windows does, and not in its default font "
+              "(%r, %s; drawn with it: %s and %s; fetched %s, %s; errors %s)"
+              % (said, [kin in pg_ for pg_ in pages], with_it[0], without[0], with_it[2], without[2],
+                 with_it[3] + without[3]))
+
+        # 2. a font the server has and may not give: named by the stylesheet
+        said = font_set_and_saved(edit, "WOPI Own Restricted")
+        views = [onenote_fonts_view("reader", ""), onenote_fonts_view("reader", "edit=0&")]
+        rules = [rules_of(v, "WOPI Own Restricted") for v in views]
+        with_it, without = seen(has, views[0]), seen(lacks, views[0])
+        check(said == "Saved" and rules == [([], False, True)] * 2,
+              "a text in a font the server has and may not give: the page brings no rule of its own - the "
+              "server's stylesheet has the one with the font's two names (%r, %s)" % (said, rules))
+        check(with_it[0] and not without[0] and with_it[2] == [] and without[2] == [] and
+              not with_it[3] and not without[3],
+              "... and a browser whose machine has that font draws the text with it - by the full name its file "
+              "has, which is not the family's -, one whose machine lacks it does not, and no copy of the font is "
+              "asked for: nothing of it leaves the server (drawn with it: %s and %s; fetched %s, %s; errors %s)"
+              % (with_it[0], without[0], with_it[2], without[2], with_it[3] + without[3]))
+
+        # 3. a font the server gives, of a weight that is not the regular one
+        said = font_set_and_saved(edit, "WOPI Variable Thin")
+        views = [onenote_fonts_view("reader", ""), onenote_fonts_view("reader", "edit=0&")]
+        rules = [rules_of(v, "WOPI Variable Thin") for v in views]
+        without = seen(lacks, views[0], thin)
+        check(said == "Saved" and rules == [([], False, True)] * 2 and without[0] and
+              without[2] == ["f%s.woff2" % thin] and not without[3],
+              "a text in a font the server gives, of weight 100: the page brings no rule of its own - a guess for "
+              "the regular weight would be the browser's choice and, finding nothing, hide the server's rule -, "
+              "and the text is drawn with the server's copy (%r, %s; drawn with it: %s; fetched %s; errors %s)"
+              % (said, rules, without[0], without[2], without[3]))
+        edit.close()
+        has.close()
+        lacks.close()
 
 def ownfonts_checks(tmp):
     print("== the server's own fonts: files in a directory, given to every worker")
@@ -2596,7 +3596,8 @@ def ownfonts_checks(tmp):
 
     # ---- the same directory, the real worker and LibreOffice, the self-test
     env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_SELFTEST="1", WOPI_FONT_ALIASES=aliases,
-               WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT, WOPI_DATA_DIR=data)
+               WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT, WOPI_DATA_DIR=data,
+               WOPI_ONENOTE="1", WOPI_ONENOTE_EDIT="1", WOPI_EDITING="1")   # for onenote_fonts_checks
     path = os.path.join(tmp, "ownfonts.log")
     lf = open(path, "w")
     p = server_start("fonts of its own", env, lf, path)
@@ -2635,6 +3636,7 @@ def ownfonts_checks(tmp):
         check(len([l for l in log.splitlines() if l.startswith("[INFO] self-test passed: ")]) == 1 and
               os.listdir(os.path.join(data, "jobs")) == [],
               "the self-test passes with it, and its job directories are gone")
+        fonts_found = text[3:-1]
 
         FILES["own1"] = {"name": "Own1.docx", "content": docx(
             font_para("WOPI Probe-Sans", "By the name of the family") + font_para("WOPI Probe Sans", "by its full name") +
@@ -2704,6 +3706,8 @@ def ownfonts_checks(tmp):
         jobs = os.path.join(data, "jobs")
         left = [f for d in os.listdir(jobs) for f in os.listdir(os.path.join(jobs, d)) if f != "out.pdf"]
         check(left == [], "no note of service or worker is left in the job directories %s" % left)
+        # ---- and what the OneNote page's font box is given of those fonts
+        onenote_fonts_checks(fonts_found)
     finally:
         server_stop(p)
         lf.close()
@@ -2762,6 +3766,46 @@ def ownfonts_checks(tmp):
               len([l for l in log.splitlines() if l.startswith("[INFO] self-test passed: ")]) == 1,
               "the server works as one without fonts of its own: the document is shown, and its line names the "
               "font it did not get %r" % ready(path))
+    finally:
+        server_stop(p)
+        lf.close()
+
+    # ---- fonts whose names a run of a OneNote page cannot carry
+    named = os.path.join(tmp, "namedfonts")
+    os.makedirs(named)
+    names = {"amp": "WOPI Probe & Sons", "long": "L" * 32, "most": "M" * 31, "digit": "WOPI 9 Lives"}
+    for key in names:
+        with open(os.path.join(named, key + ".ttf"), "wb") as f:
+            f.write(probe_font(names[key], names[key] + " Regular", "WOPINamed" + key))
+    data = os.path.join(tmp, "data-namedfonts")
+    os.makedirs(data)
+    env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_SELFTEST="1", WOPI_FONTS_DIR=named,
+               WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT, WOPI_DATA_DIR=data,
+               WOPI_ONENOTE="1", WOPI_ONENOTE_EDIT="1", WOPI_EDITING="1")
+    path = os.path.join(tmp, "namedfonts.log")
+    lf = open(path, "w")
+    p = server_start("fonts with names of all kinds", env, lf, path)
+    try:
+        wait_port()
+        try:
+            with open(os.path.join(data, "logs", "fonts.txt"), "rb") as f:
+                found = f.read().decode("utf-8", "replace").split("\r\n")[3:-1]
+        except OSError:
+            found = []
+        base = onenote_fonts_open("named")[0]
+        st, h, body = req("GET", (base or "/none/") + "onefonts", port=SWITCH_PORT)
+        try:
+            told = json.loads(body).get("fonts", [])
+        except (ValueError, AttributeError):
+            told = []
+        check(all(n in found for n in names.values()) and st == 200 and
+              names["most"] in told and names["digit"] in told and "Liberation Sans" in told and
+              names["amp"] not in told and names["long"] not in told and
+              told == [n for n in found if re.fullmatch(r"[A-Za-z0-9 _-]{1,31}", n) and n == n.strip(" ")],
+              "of the fonts a worker has, the OneNote page is told those whose names a run can carry: one of 31 "
+              "letters and one with a digit, not one of 32 letters and not one with \"&\" in its name - "
+              "the box would offer a font that the next save drops (%s; in the worker: %s; told: %s)"
+              % (st, [n in found for n in names.values()], [n in told for n in names.values()]))
     finally:
         server_stop(p)
         lf.close()
@@ -2906,6 +3950,137 @@ def switch_checks(tmp):
         up, warns = start(name, **env)
         check(up and len(warns) == 1 and word in warns[0],
               "%s: one warning at start, naming the registry value %s" % (word.split()[0], [w[:60] for w in warns]))
+
+def entropyd_checks(tmp):
+    """Where the server's random bytes come from (src/common/rnd.c): the
+    entropy daemon while it gives them, the operating system's generator
+    when it does not - and the log says which, and when that changes.
+
+    The daemon here is the real one, the Linux build of base/entropyd, on a
+    socket; the test server asks it with the daemon's protocol, as the
+    service asks the daemon's pipe on Windows (posix_plat.c: what Windows
+    adds, the check of whose pipe it is, is not tested here). When a daemon
+    that gave none is asked again - after five seconds, then less and less
+    often - is the unit test's to show (t_rnd), which moves the clock; here
+    the daemon is started again and the server finds it."""
+    daemon = os.path.join(os.path.dirname(HERE), "base", "entropyd", "build", "entropyd")
+    check(os.path.exists(daemon), "the entropy daemon is built (make -C base/entropyd build/entropyd)")
+    if not os.path.exists(daemon):
+        return
+    # a socket's path is short (the daemon takes 100 characters): not in tmp
+    sockdir = tempfile.mkdtemp(prefix="wopi-entd-", dir="/tmp")
+    sock = os.path.join(sockdir, "s")
+    dpath, spath = os.path.join(tmp, "entropyd-daemon.log"), os.path.join(tmp, "entropyd-server.log")
+    env = dict(BASE_ENV, WOPI_LISTEN_PORT=str(SWITCH_PORT), WOPI_EXTERNAL_URL="http://127.0.0.1:%d" % SWITCH_PORT,
+               WOPI_DATA_DIR=os.path.join(tmp, "data-entropyd"), WOPI_TEST_ENTROPYD=sock)
+    os.makedirs(env["WOPI_DATA_DIR"])
+
+    def log_of(path):
+        with open(path) as f:
+            return f.read()
+
+    def warned():
+        # the server's warnings about the daemon (it has two more at its
+        # start: the test's switches for plain http and loopback hosts)
+        return [l for l in log_of(spath).splitlines() if l.startswith("[WARN]") and "entropy daemon" in l]
+
+    def frame():
+        query = "WOPISrc=" + urllib.parse.quote(wopisrc("hello"), safe="")
+        form = urllib.parse.urlencode({"access_token": TOKEN, "access_token_ttl": "0"}).encode()
+        return req("POST", "/oo/view?" + query, form, {"Content-Type": "application/x-www-form-urlencoded"},
+                   port=SWITCH_PORT)
+
+    dlog = open(dpath, "w")
+    d = subprocess.Popen([daemon, "--socket", sock, "--log-requests"], stderr=dlog)
+    slog = open(spath, "w")
+    p = None
+    try:
+        for _ in range(100):
+            if "entropyd: serving at " in log_of(dpath):
+                break
+            time.sleep(0.1)
+        check("entropyd: serving at " + sock in log_of(dpath), "the daemon serves at its socket")
+        p = server_start("entropyd", env, slog, spath)
+        up = False
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", SWITCH_PORT), timeout=0.2).close()
+                up = True
+                break
+            except OSError:
+                time.sleep(0.1)
+        log = log_of(spath)
+        check(up and "[INFO] random numbers: the entropy daemon (entropyd) is asked at %s\n" % sock in log,
+              "the server's log says at its start where the entropy daemon is asked")
+        check("[INFO] random numbers come from the entropy daemon (entropyd); the operating system's generator "
+              "stands in whenever the daemon gives none\n" in log and warned() == [],
+              "and that the random numbers come from it - no warning about the daemon")
+        check("entropyd: first request served: 32 bytes - the client is process %d\n" % p.pid in log_of(dpath),
+              "the daemon's log has the server's first request: 32 bytes, asked by the server's process")
+        before = log_of(dpath).count("entropyd: request served: ")
+        st, h, body = frame()
+        served = log_of(dpath).count("entropyd: request served: ") - before
+        check(st == 200 and doc_path(body) is not None and served >= 2 and
+              "entropyd: request served: 32 bytes - the client is process %d\n" % p.pid in log_of(dpath),
+              "a document opened: its session id and the ids of its requests to the host are the daemon's bytes "
+              "(%d requests to the daemon)" % served)
+        before = log_of(dpath).count("entropyd: request served: ")
+        with ThreadPoolExecutor(8) as ex:
+            res = list(ex.map(lambda _: frame()[0], range(16)))
+        served = log_of(dpath).count("entropyd: request served: ") - before
+        check(all(s == 200 for s in res) and served >= 32 and warned() == [],
+              "16 documents opened on 8 threads: the server's threads ask the daemon side by side, and each gets its "
+              "bytes (%d requests to the daemon, no warning)" % served)
+        d.terminate()
+        d.wait(timeout=20)
+        check("entropyd: stopping: requests served " in log_of(dpath) and not os.path.exists(sock),
+              "the daemon is stopped, its socket gone")
+        down = time.time()
+        st, h, body = frame()
+        warns = warned()
+        check(st == 200 and doc_path(body) is not None,
+              "without the daemon a document opens as before: the operating system's generator stands in")
+        check(len(warns) == 1 and warns[0].startswith("[WARN] the entropy daemon (entropyd) gives no random numbers - "
+                                                      "its socket %s cannot be reached: connect (errno " % sock) and
+              warns[0].endswith(" - they come from the operating system's generator until it does; it is asked again "
+                                "in five seconds, then less and less often, at last every minute"),
+              "and the log says so, once, with the reason %s" % [w[:150] for w in warns])
+        st, h, body = frame()
+        check(st == 200 and len(warned()) == 1,
+              "the next document opens without another warning: one line for an outage, not one for a request")
+        with ThreadPoolExecutor(8) as ex:
+            res = list(ex.map(lambda _: frame()[0], range(16)))
+        check(all(s == 200 for s in res) and len(warned()) == 1,
+              "nor do 16 on 8 threads: all open, and the outage is still one line")
+        # the daemon again, into a log of its own; the server asks it
+        # again five seconds after it gave none
+        dlog.close()
+        dlog = open(dpath + "2", "w")
+        d = subprocess.Popen([daemon, "--socket", sock, "--log-requests"], stderr=dlog)
+        for _ in range(100):
+            if "entropyd: serving at " in log_of(dpath + "2"):
+                break
+            time.sleep(0.1)
+        time.sleep(max(0.0, down + 5.5 - time.time()))
+        st, h, body = frame()
+        again = [l for l in log_of(spath).splitlines()
+                 if l.startswith("[INFO] the entropy daemon (entropyd) gives random numbers again: they come from it (the "
+                                 "operating system's generator answered ")]
+        check(st == 200 and len(again) == 1 and again[0].endswith(" requests in between)") and len(warned()) == 1 and
+              "entropyd: first request served: " in log_of(dpath + "2") and
+              " bytes - the client is process %d\n" % p.pid in log_of(dpath + "2"),
+              "the daemon started again: five seconds after it gave none the server asks it, takes its bytes, and "
+              "says so in the log with how many requests the operating system's generator answered %s"
+              % [l[-60:] for l in again])
+    finally:
+        if d.poll() is None:
+            d.kill()
+            d.wait()
+        if p is not None:
+            server_stop(p)
+        dlog.close()
+        slog.close()
+        shutil.rmtree(sockdir, ignore_errors=True)
 
 def onenote_checks(tmp):
     """EnableOneNote: OneNote in discovery, the way a host has to find it to
@@ -3380,6 +4555,10 @@ def onenote_edit_checks(tmp):
         st, h, js = req("GET", "/oo/static/%s/onenote.js" % VER, port=SWITCH_PORT)
         check(st == 200 and h.get("Content-Type", "").startswith("text/javascript") and b"/onesave" in js,
               "the script is served (%s, %s)" % (st, h.get("Content-Type")))
+        st, h, fonts = req("GET", vp.rsplit("/", 1)[0] + "/onefonts", port=SWITCH_PORT)
+        check(st == 200 and fonts == b'{"fonts":[],"web":[]}' and h.get("Cache-Control") == "no-store",
+              "asked for the server's fonts (GET onefonts), a server that has run no self-test names none: the "
+              "font box keeps OneNote's own (%s %r)" % (st, fonts[:60]))
         keys = keys_of(body)
         title, para = "Read from SharePoint", "Text of the second revision, which replaces the first."
         asc = "Plain text on the second page: Käse for € 5."
@@ -5021,13 +6200,15 @@ def onenote_change_checks(logpath, form, hdr, sample):
     st2, g2, art = page1()
     tb = re.search(rb'<div class="el w" data-o="([0-9a-f]{32}\.[0-9]+)" style="margin:2880px 0 0 96px(?:;z-index:[0-9]+)?;'
                    rb'min-width:672px">\n'
-                   rb'<table class="tb" data-t="([0-9a-f]{32}\.[0-9]+)" data-l="1"[^>]*><colgroup><col style="width:96px">'
-                   rb'<col style="width:144px"></colgroup>\n<tr><td><p data-k="([^"]+)"[^>]*>Cell A</p>\n</td>'
+                   rb'<table class="tb" data-t="([0-9a-f]{32}\.[0-9]+)" data-l="1"[^>]*><colgroup>'
+                   rb'<col style="width:103px" data-w="2.000"><col style="width:151px" data-w="3.000"></colgroup>\n'
+                   rb'<tr><td><p data-k="([^"]+)"[^>]*>Cell A</p>\n</td>'
                    rb'<td><p data-k="([^"]+)"[^>]*>Cell B</p>\n</td></tr>\n</table>', art)
     check(st == 200 and changed(a) and len(keys) == 3 and tb and
           [tb.group(2).decode(), tb.group(3).decode(), tb.group(4).decode()] == keys,
           "a new outline with a table of one row of two cells: the answer names the table and each cell's text, "
-          "and the page shows them, its columns 96 and 144 px wide (%s %s)" % (st, a))
+          "and the page shows them, its columns as wide as the 2 and 3 half-inches their cells hold and a cell's "
+          "frame more, 103 and 151 px (%s %s)" % (st, a))
     if tb:
         st, a = change("outline %s %s 0 0 0\nfmt 0 0 - - -\npara 1 0 0 %s\npara 1 0 0\nrun 0 After the table\n"
                        % (g, tb.group(1).decode(), tb.group(2).decode()))
@@ -5530,14 +6711,15 @@ def onenote_change_browser_checks(base):
         tl = tbody.split("\n")
         head = [x for x in tl if x.startswith("table ")]
         check(grid == [48, "Insert Table"] and said == "3 \u00d7 2 Table" and len(head) == 1 and
-              head[0].split()[1:5] == ["1", "2", "3", "1"] and len(head[0].split()) == 8 and
+              head[0].split()[1:5] == ["1", "2", "3", "1"] and head[0].split()[5:] == ["1.031"] * 3 and
               tl.count("cell") == 6 and "endtable" in tl and
               [x.split(" ", 2)[2] for x in tl if x.startswith("run ")][-6:] == ["One", "Two", "Three", "Four", "Five",
                                                                                "Six"] and
               tans and tans.get("ok") is True and shown == [["One", "Two", "Three"], ["Four", "Five", "Six"]],
               "Insert, Table: a grid of eight columns and six rows, \"3 \u00d7 2 Table\" over the squares chosen; a "
               "table of two rows of three cells after the caret's paragraph, Tab from cell to cell, Ctrl+S sends it "
-              "with its borders and widths, cell by cell; read again, the page shows it (%s %s %s %s)"
+              "with its borders and widths - a new column's own, 1.031 half-inches, not the wider column the page "
+              "draws -, cell by cell; read again, the page shows it (%s %s %s %s)"
               % (grid, said, head, shown))
         # Insert, Table with no caret in an outline: a new outline below
         # what the page shows, the caret in its first cell
@@ -6099,18 +7281,33 @@ def onenote_kept_browser_checks(base):
                 r.collapse(false);
                 s.removeAllRanges();
                 s.addRange(r);
-                return [].map.call(t.querySelectorAll('col'), function (c) {
-                  return (parseFloat(c.style.width) / 48).toFixed(1); }); })()""")
+                return [].map.call(t.querySelectorAll('col'), function (c) { return c.getAttribute('data-w'); }); })()""")
+            # a cell as OneNote draws it: the column a cell's frame wider than
+            # the width the file has for what the cell holds, the margins of
+            # the stylesheet, and the table a grid line and a margin left of
+            # its outline's text
+            frame = pg.evaluate("""(function () {
+                var t = document.querySelector('#s0-1 .el[data-o] table'), c = t.rows[0].cells, s, out = [], k,
+                  cols = t.querySelectorAll('col');
+                for (k = 0; k < c.length; k++)
+                  out.push(Math.round((c[k].getBoundingClientRect().width - parseFloat(cols[k].getAttribute('data-w')) * 48) * 2) / 2);
+                s = window.getComputedStyle(c[0]);
+                return [out, [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft].join(' '),
+                        Math.round(t.getBoundingClientRect().left - t.parentNode.getBoundingClientRect().left)]; })()""")
             pg.keyboard.type("x")
             pg.evaluate("location.hash = '#s0-2'")
             pg.wait_for_timeout(1800)
             line = [x for t in pg.sent for x in t.split("\n") if x.startswith("table ")]
-            got = ["%.1f" % float(w) for w in line[0].split(" ")[5:]] if line else None
-            out = [got == want and len(want) > 0, pg.errs]
+            got = line[0].split(" ")[5:] if line else None
+            out = [got == want and len(want) > 0 and all(re.fullmatch(r"[0-9]+\.[0-9]{3}", w) for w in want),
+                   all(abs(f - 6.5) <= 0.5 for f in frame[0]), frame[1], frame[2], pg.errs]
             pg.close()
             return out
-        step("widths", widths, [True, []],
-             "a table changed and another page shown before it is sent: its columns keep their widths")
+        step("widths", widths, [True, True, "2px 1.5px 3.5px 4px", -4, []],
+             "a table as OneNote draws it - a column a cell's frame (6.5 px) wider than the width the file has for "
+             "what its cells hold, the cell's margins, the table a grid line and a margin left of its outline's "
+             "text; and changed, with another page shown before it is sent: its columns keep the widths the file "
+             "had, to the thousandth")
 
         def empty_place(pg):
             """a place of the first page with nothing on it"""
@@ -6130,6 +7327,8 @@ def onenote_kept_browser_checks(base):
             pg.mouse.click(*at)
             pg.locator("select.rfont").focus()
             pg.wait_for_timeout(200)
+            listed = pg.evaluate("[].map.call(document.querySelectorAll('select.rfont option'), "
+                                 "function (o) { return o.value; })")
             empty = pg.evaluate("document.querySelectorAll('.newbox').length")
             pg.mouse.click(at[0] + 5, at[1] + 8)
             pg.keyboard.type("In Georgia")
@@ -6139,12 +7338,16 @@ def onenote_kept_browser_checks(base):
             early = len(pg.sent)
             pg.keyboard.press("Control+s")
             pg.wait_for_timeout(500)
-            out = [empty, early, len(pg.sent) == 1 and "Georgia" in pg.sent[0] and "In Georgia" in pg.sent[0], pg.errs]
+            out = [empty, early, len(pg.sent) == 1 and "Georgia" in pg.sent[0] and "In Georgia" in pg.sent[0], pg.errs,
+                   listed]
             pg.close()
             return out
-        step("font list", font_list, [1, 0, True, []],
+        step("font list", font_list,
+             [1, 0, True, [], ["Calibri", "Calibri Light", "Arial", "Cambria", "Consolas", "Courier New", "Georgia",
+                               "Segoe UI", "Tahoma", "Times New Roman", "Verdana"]],
              "a new outline and the ribbon's font list: the outline stays, the font is its text's, and it is sent "
-             "when it is saved")
+             "when it is saved - the list OneNote's own eleven fonts in OneNote's order, on a server that has run "
+             "no self-test and so names no fonts of its own")
 
         def pen_dialog():
             pg = fresh("#s0-2")

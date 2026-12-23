@@ -159,6 +159,31 @@ check-loop: $(B)/loop_call_test
 	    echo "check-loop: the run with ThreadSanitizer SKIPPED - $(CC) cannot build with it here ($(B)/loop_call_tsan.log)"; \
 	fi
 
+# Web fonts (src/common/webfont.c): the reader of font files and the writer
+# of the WOFF2 copies the pages of a OneNote view are given. The harness
+# says what the module reads of a font file and writes its fonts as WOFF2
+# files; webfont_check.py makes sample fonts that each say one thing the
+# module has to tell apart (what a maker allows, weight and style, a map of
+# symbols, CFF, a collection, a signature, names no page can carry), reads
+# every WOFF2 file back with fontTools - another reader, which decodes the
+# stream with the Brotli library (pip install brotli) - and compares table
+# by table. Then the module on damaged copies of five of the samples, under
+# the sanitizers. WEBFONT_DIRS=<directories> checks the font files of a
+# machine the same way (make check-webfont WEBFONT_DIRS=/usr/share/fonts).
+WEBFONT_SRC = ../src/common/webfont.c ../base/src/common/dsc.c ../base/src/common/buf.c ../base/src/common/text.c
+WEBFONT_DIRS ?=
+
+$(B)/webfont_test: webfont_test.c $(WEBFONT_SRC) ../src/common/webfont.h one_test.h $(VMSRT_REST) $(B)/movc_san.o | $(B)
+	$(CC) $(CFLAGS) $(SAN) $(NOBUILTIN) $(INC) -o $@ webfont_test.c $(WEBFONT_SRC) $(VMSRT_REST) $(B)/movc_san.o
+
+check-webfont: $(B)/webfont_test
+	rm -rf $(B)/webfont
+	python3 -I webfont_check.py $(B)/webfont_test --samples $(B)/webfont
+	for f in installable.ttf cff.otf three.ttc signed.ttf mac-names.ttf; do \
+	    UBSAN_OPTIONS=halt_on_error=1 ./$(B)/webfont_test mutate $(B)/webfont/$$f 3000 || exit 1; \
+	done
+	[ -z "$(WEBFONT_DIRS)" ] || python3 -I webfont_check.py $(B)/webfont_test $(WEBFONT_DIRS)
+
 # OneNote harnesses. src/one (onestore, onepkg, onemodel, onerev, onetoc) is product
 # code (pure vmsrt, checked by check-syms); the one_*.c files are developer
 # tools and tests that use libc to read a file and print. Built sanitized like
@@ -635,7 +660,14 @@ check-syms: | $(B)
 # "python3 -I base/tools/fnheader.py --config standards.json --write" (from
 # the root) afterwards fails here. The base library's own functions are
 # read, not written: its run keeps their headers.
-check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-page check-one-outline check-one-change
+# The entropy daemon (base/entropyd), as its own Makefile builds it for
+# Linux: e2e.py runs the test server against it (entropyd_checks - where the
+# server's random bytes come from). The daemon's own tests are its own:
+# make -C ../base/entropyd check.
+entropyd:
+	$(MAKE) --no-print-directory -C ../base/entropyd build/entropyd
+
+check: all entropyd check-syms check-pe check-loop check-webfont check-one-pkg check-one-new check-one-page check-one-outline check-one-change
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_onetags.py --check
 	python3 -I ../tools/mk_web_assets.py --check
@@ -657,7 +689,7 @@ check: all check-syms check-pe check-loop check-one-pkg check-one-new check-one-
 # ThreadSanitizer sees makes the server exit with 66 and leaves a report in
 # its log; e2e.py fails on either. About two minutes, the build included.
 TSAN_B = build-tsan
-check-tsan:
+check-tsan: entropyd
 	$(MAKE) --no-print-directory B=$(TSAN_B) SAN="-fsanitize=thread -fno-omit-frame-pointer" all
 	./$(TSAN_B)/unit
 	WOPI_TEST_BUILD=$(CURDIR)/$(TSAN_B) python3 -I e2e.py
@@ -765,4 +797,4 @@ check-all: check check-tsan check-warm fuzz
 clean:
 	rm -rf $(B) $(TSAN_B)
 
-.PHONY: all one-tools check check-one check-one-pkg check-one-new check-syms check-pe check-loop check-tsan check-warm check-all fuzz clean
+.PHONY: all one-tools entropyd check check-one check-one-pkg check-one-new check-syms check-pe check-loop check-webfont check-tsan check-warm check-all fuzz clean

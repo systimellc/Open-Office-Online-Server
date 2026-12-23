@@ -1,10 +1,12 @@
 # azure-pipelines.yml - Open Office Online Server: build pipeline for
 # Azure DevOps Server (on-premises), one self-hosted Windows agent
 #
-# Produces wopisvc.exe, lokworker.exe, WopiServerSetup.msi and
+# Produces wopisvc.exe, lokworker.exe, entropyd.exe (the entropy daemon of
+# the base library, which the package installs as a service of its own),
+# WopiServerSetup.msi and
 # OpenOfficeOnlineServer.exe (the wizard, which carries the MSI), each build with version numbers of its
 # own, so that its package can be installed over the one of an earlier build
-# (README, "Version numbers" and "Upgrading"), and all four signed and
+# (README, "Version numbers" and "Upgrading"), and all five signed and
 # timestamped (README, "Code signing").
 #
 # What the server and the agent have to be:
@@ -170,6 +172,7 @@ jobs:
           $items = @(
             "$(Build.SourcesDirectory)\bin\$(buildPlatform)\$(buildConfiguration)\wopisvc.exe",
             "$(Build.SourcesDirectory)\bin\$(buildPlatform)\$(buildConfiguration)\lokworker.exe",
+            "$(Build.SourcesDirectory)\bin\$(buildPlatform)\$(buildConfiguration)\entropyd.exe",
             "$(Build.SourcesDirectory)\bin\$(buildPlatform)\$(buildConfiguration)\OpenOfficeOnlineServer.exe",
             "$(Build.SourcesDirectory)\installer\wix\bin\$(buildConfiguration)\WopiServerSetup.msi"
           )
@@ -188,7 +191,7 @@ jobs:
       # 5. Signatures. Each project signs what it builds, so an unsigned
       #    file should never get this far; this step looks at what is about
       #    to be published and does not take that for granted. Checked are
-      #    the two programs, the wizard, the package, and the programs,
+      #    the three programs, the wizard, the package, and the programs,
       #    language DLLs and PowerShell module as they are inside the
       #    package (it is unpacked for that): signed with the certificate,
       #    covering the file as it is,
@@ -202,7 +205,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "not everything this run would publish is signed and timestamped" }
         displayName: 'Check the signatures'
 
-      # 6. Publish, so that the run keeps wopisvc.exe, lokworker.exe, the
+      # 6. Publish, so that the run keeps wopisvc.exe, lokworker.exe, entropyd.exe, the
       #    MSI and the wizard. PublishBuildArtifacts stores them on the server itself;
       #    PublishPipelineArtifact is not offered by every Azure DevOps
       #    Server.

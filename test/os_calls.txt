@@ -127,15 +127,28 @@ CertSetCertificateContextProperty            setup
 CertStrToNameW                               setup
 CryptEncodeObjectEx                          setup
 
+# ---- the entropy daemon ----------------------------------------------------
+# The server asks the daemon's pipe for its random bytes (winrnd.c; the pipe is
+# opened with CreateFileW, read and written with ReadFile and WriteFile - files,
+# below). What only this needs: the wait for a pipe that is busy with another
+# client; the end of a read or write that was given two seconds; and the owner of
+# the pipe, who must be LocalService, SYSTEM or the administrators - the check
+# that keeps a program that put a pipe of the daemon's name there from giving
+# the server its random numbers.
+GetOverlappedResult                          winrnd
+GetSecurityInfo                              winrnd
+IsWellKnownSid                               winrnd
+WaitNamedPipeW                               winrnd
+
 # ---- registry --------------------------------------------------------------
 # The registry: the configuration (wincfg.c, winfarm.c), written by setup.
-RegCloseKey                                  setup wincfg winfarm
+RegCloseKey                                  setup wincfg winfarm winrnd
 RegCreateKeyExW                              setup winfarm
 RegDeleteKeyExW                              setup winfarm
 RegDeleteValueW                              setup winfarm
 RegEnumValueW                                setup
 RegGetValueW                                 proofkeys setup wincfg winfarm
-RegOpenKeyExW                                setup wincfg winfarm
+RegOpenKeyExW                                setup wincfg winfarm winrnd
 RegQueryInfoKeyW                             setup
 RegQueryValueExW                             setup
 RegSetKeySecurity                            winfarm
@@ -242,7 +255,7 @@ SleepConditionVariableSRW                    farm_lock farm_net
 SwitchToThread                               editworker
 TryAcquireSRWLockExclusive                   winplat
 WaitForMultipleObjects                       sandbox service
-WaitForSingleObject                          editworker httpsys lokworker sandbox service
+WaitForSingleObject                          editworker httpsys lokworker sandbox service winrnd
 WakeAllConditionVariable                     farm farm_lock farm_net
 WakeConditionVariable                        farm_lock
 
@@ -251,18 +264,18 @@ WakeConditionVariable                        farm_lock
 # LocalFree and CoTaskMemFree give back what Windows allocated for an answer.
 CoTaskMemFree                                setup wincfg
 GetSystemInfo                                vm_zone
-LocalFree                                    proofkeys sandbox setup winfarm winplat
+LocalFree                                    proofkeys sandbox setup winfarm winplat winrnd
 VirtualAlloc                                 vm_zone
 VirtualFree                                  vm_zone
 VirtualQuery                                 lokworker vm_zone
 
 # ---- files -----------------------------------------------------------------
 # Files, directories and pipes.
-CancelIoEx                                   httpsys
-CloseHandle                                  dsc editworker farm_lock farm_net httpclient httpsys lokworker sandbox service setup uncread winplat
+CancelIoEx                                   httpsys winrnd
+CloseHandle                                  dsc editworker farm_lock farm_net httpclient httpsys lokworker sandbox service setup uncread winplat winrnd
 CopyFileW                                    setup winplat
 CreateDirectoryW                             setup winplat
-CreateFileW                                  editworker httpclient lokworker setup uncread winplat
+CreateFileW                                  editworker httpclient lokworker setup uncread winplat winrnd
 CreatePipe                                   editworker
 DeleteFileW                                  service winplat
 DeviceIoControl                              setup
@@ -280,12 +293,12 @@ GetStdHandle                                 dsc lokworker setup winplat
 GetVolumeInformationByHandleW                setup
 MoveFileExW                                  service winplat
 PeekNamedPipe                                editworker
-ReadFile                                     editworker httpclient lokworker setup uncread winplat
+ReadFile                                     editworker httpclient lokworker setup uncread winplat winrnd
 RemoveDirectoryW                             winplat
 SetFileAttributesW                           winplat
 SHCreateDirectoryExW                         setup
 WriteConsoleW                                winplat
-WriteFile                                    dsc editworker httpclient lokworker setup uncread winplat
+WriteFile                                    dsc editworker httpclient lokworker setup uncread winplat winrnd
 
 # ---- places ----------------------------------------------------------------
 # Where things are: the program's own path, the Windows directory, the folders for
@@ -355,7 +368,7 @@ ReportEventW                                 winplat
 # does not say whether it failed - FindWindowExW at the end of the windows, or after
 # one that went away (the worker's search for the main loop's window, loop_call.h).
 _errno                                       farm_lock vm_zone
-GetLastError                                 editworker httpclient httpsys lokworker sandbox setup uncread winplat
+GetLastError                                 editworker httpclient httpsys lokworker sandbox setup uncread winplat winrnd
 SetLastError                                 httpclient lokworker setup
 
 # ---- fonts -----------------------------------------------------------------

@@ -31,6 +31,8 @@
  *   WOPI_TEST_UNC_ROOT (posix_plat.c: where \\server\share\... is read),
  *   WOPI_TICK_MS (how often app_tick() runs; the service: once a minute),
  *   WOPI_WARM, WOPI_WARM_PCT (WarmWorkers, WarmWorkersPercent; 0 here)
+ *   WOPI_WEBFONTS (OneNoteWebFonts; 0 here), WOPI_TEST_SYSTEM_FONTS (a
+ *   directory whose font files stand for the fonts the system has installed)
  *
  * SIGTERM or SIGINT stops it the way a stop control stops the service -
  * see "stopping" below. It then reports what the product code has not
@@ -357,6 +359,9 @@ int main(void)
     c.broadcast = (int) env_u("WOPI_BROADCAST", 0);
     c.onenote = (int) env_u("WOPI_ONENOTE", 0);
     c.onenote_edit = (int) env_u("WOPI_ONENOTE_EDIT", 0);
+    /* off unless a test asks: every server of e2e.py would otherwise copy
+     * the fonts of the machine at its start */
+    c.one_webfonts = (int) env_u("WOPI_WEBFONTS", 0);
     /* off unless a test asks: the tests of the PDF view expect a PDF */
     c.reading_docs = (unsigned) env_u("WOPI_READING", 0);
     c.edit_timeout_s = (unsigned) env_u("WOPI_EDIT_TIMEOUT_S", 60);
@@ -398,6 +403,25 @@ int main(void)
         str$free1_dx(&report);
         str$free1_dx(&own);
         str$free1_dx(&has);
+    }
+    /* What the service does after its first self-test: the copies of the
+     * server's fonts for the pages of OneNote views (app_webfonts; off
+     * unless a test asks, WOPI_WEBFONTS). The fonts the system has
+     * installed - on Windows a list in the registry - are here the font
+     * files of the directory WOPI_TEST_SYSTEM_FONTS, if that is set. Before
+     * the server listens, so that a test finds the fonts there. */
+    {
+        $DESCRIPTOR_D(report);
+        struct dsc$descriptor dir;
+        const char *sysdir = getenv("WOPI_TEST_SYSTEM_FONTS");
+        buf installed;
+        buf_init(&installed, 0, 0);
+        if (sysdir && $VMS_STATUS_SUCCESS(dsc_view(&dir, sysdir, strlen(sysdir))))
+            plat_fonts_list(&dir, &installed, 4096);
+        app_webfonts(&c, &installed.d, &report);
+        if (report.dsc$w_length) plat_log(LOG_INFO, &report);
+        buf_free(&installed);
+        str$free1_dx(&report);
     }
     g_listen = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     setsockopt(g_listen, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);

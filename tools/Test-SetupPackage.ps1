@@ -156,13 +156,17 @@ Write-Host ('  Sequence: InstallExecute ' + $sequence['InstallExecute'] + ', Rem
             $sequence['RemoveExistingProducts'] + ', InstallFinalize ' + $sequence['InstallFinalize'])
 
 # The files, and those among them that are not this product. Its files are
-# the two programs, the icon and the licence (installer\wix\Product.wxs,
-# the components of MainFeature), and a language DLL for each language that
+# the three programs - the service, the worker and the entropy daemon -,
+# the icon, the two licences and the PowerShell module of the farm
+# (installer\wix\Product.wxs, the components of MainFeature; the module was
+# missing from this list from the build that added it until 1.0.1800, and
+# this script would have called it foreign), and a language DLL for each language that
 # has a catalog: lang\<tag>\wopiui.dll, texts without code (Languages.wxs).
 # How many languages there are is in projects\languages.props, which
 # tools\mk_lang.py writes; the File table holds names without folders, so
 # the DLLs are counted, not told apart.
-$own = @('wopisvc.exe', 'lokworker.exe', 'systime.ico', 'COPYING.LESSER.txt')
+$own = @('wopisvc.exe', 'lokworker.exe', 'entropyd.exe', 'systime.ico', 'COPYING.LESSER.txt',
+         'COPYING.entropyd.txt', 'WopiFarm.psm1', 'WopiFarm.psd1')
 $languageProps = Join-Path $PSScriptRoot '..\projects\languages.props'
 $languages = 0
 if (Test-Path -LiteralPath $languageProps) {

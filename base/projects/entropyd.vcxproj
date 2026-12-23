@@ -4,7 +4,10 @@
      BCryptGenRandom, the service control manager, the event log), linked with the base library.
      NOT YET BUILT: plat_win.c was written without a Windows SDK at hand (entropyd\README.md,
      "Status"); the first build on Windows is its first compile. Same settings as base.vcxproj
-     (common.props: ClangCL, -fno-builtin, check-syms after the build). -->
+     (common.props: ClangCL, -fno-builtin, check-syms after the build).
+     A project of two solutions: Base.sln, and the Open Office Online Server's WopiServer.sln,
+     whose package installs entropyd.exe as a service (common.props puts the program below the
+     bin directory of the solution that builds it, which is where that package takes it from). -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|x64">

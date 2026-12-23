@@ -78,6 +78,7 @@
         "files": [
           "setup.c",
           "winplat.c",
+          "winrnd.c",
           "lokworker.c"
         ],
         "why": "the system: takes the length and reads no further"
@@ -91,7 +92,8 @@
       "ReadFile": {
         "files": [
           "httpclient.c",
-          "winplat.c"
+          "winplat.c",
+          "winrnd.c"
         ],
         "why": "the system: writes no more than the length"
       },

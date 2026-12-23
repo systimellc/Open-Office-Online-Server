@@ -93,6 +93,10 @@ static volatile sig_atomic_t g_stop;      /* set by the stop signals */
 static int g_listen = -1;                 /* the endpoint */
 static int g_conn = -1;                   /* the open connection */
 static int g_bound;                       /* 1 while the socket file is ours */
+/* the last call the system refused, for plat_error: its name (a constant
+ * of this file) and errno as it was then */
+static const struct dsc$descriptor *g_err_call;
+static int g_err_no;
 
 /*
 * Function: fld
@@ -248,6 +252,31 @@ unsigned int plat_init(void)
 unsigned int plat_service(void)
 {
     return ENT$_NOTSUP;
+}
+
+/*
+* Function: plat_serving
+*
+* Description: The daemon serves from here on (plat.h): nothing to tell here -
+*              systemd and launchd take a process that runs for a daemon that
+*              serves.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a Windows service is "starting" until it serves)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void plat_serving(void)
+{
 }
 
 /*
@@ -523,6 +552,142 @@ static uint64_t put_dec(const struct dsc64$descriptor *out, uint64_t off, uint64
         div /= 10;
     }
     return off;
+}
+
+/*
+* Function: put_text
+*
+* Description: The text s at off of out (as much as fits); the offset after it.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc64$descriptor *  const           IN
+*       off        uint64_t            -               IN
+*       s          dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out or s are
+*               not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (what the system refused, for the log)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t put_text(const struct dsc64$descriptor *out, uint64_t off, const struct dsc$descriptor *s)
+{
+    DSC64_IN(out);
+    DSC_IN(s);
+    struct dsc64$descriptor v;
+    uint64_t n = cr_dspan(out, 0, 0), i;
+    dsc64_of(&v, s);
+    for (i = 0; i < s->dsc$w_length && off < n; i++) cr_dbs(out, off++, cr_db(&v, i));
+    return off;
+}
+
+/*
+* Function: refused
+*
+* Description: Notes the call the system has just refused - call, a constant of
+*              this file - and its number no for plat_error: errno, or 0 for a
+*              connection the other end closed (a read that ends there sets no
+*              errno).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       call       dsc$descriptor *  const           IN
+*       no         int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if call is not
+*               a valid descriptor.
+*               Changes g_err_call and g_err_no.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (what the system refused, for the log)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void refused(const struct dsc$descriptor *call, int no)
+{
+    DSC_IN(call);
+    g_err_no = no;
+    g_err_call = call;
+}
+
+/*
+* Function: plat_error
+*
+* Description: What the system refused last (plat.h): the call's name, ": errno
+*              " and the number - or ": the other end closed the connection" -,
+*              into out as far as it reaches; the bytes written, 0 if no call
+*              was refused.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       out        dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
+*               valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (what the system refused, for the log)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+uint64_t plat_error(const struct dsc64$descriptor *out)
+{
+    DSC64_IN(out);
+    static const $DESCRIPTOR(k_errno, ": errno ");
+    static const $DESCRIPTOR(k_closed, ": the other end closed the connection");
+    uint64_t off = 0;
+    if (g_err_call != NULL) {
+        off = put_text(out, off, g_err_call);
+        off = put_text(out, off, g_err_no != 0 ? &k_errno : &k_closed);
+        if (g_err_no != 0) off = put_dec(out, off, (uint64_t) g_err_no);
+    }
+    return off;
+}
+
+/*
+* Function: plat_setting
+*
+* Description: The daemon's settings kept by the system (plat.h): there are
+*              none here - systemd's unit file and launchd's property list have
+*              the daemon's command line. 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       name       dsc$descriptor *    const           IN
+*       out        dsc64$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name or out
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (Windows keeps the daemon's settings in the registry)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+uint64_t plat_setting(const struct dsc$descriptor *name, const struct dsc64$descriptor *out)
+{
+    DSC_IN(name);
+    DSC64_IN(out);
+    return 0;
 }
 
 /*
@@ -957,11 +1122,13 @@ static socklen_t un_addr(struct sockaddr_un *sa, const struct dsc$descriptor *pa
 *               Changes g_bound and g_listen.
 *               Creates, moves or deletes files and directories (unlink).
 *               Sends on the network (connect).
+*               Through refused: changes g_err_call and g_err_no.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: entropy daemon
+*   2026-12-23  Bruli       Claude       The call the system refused is noted (plat_error)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -969,6 +1136,10 @@ static socklen_t un_addr(struct sockaddr_un *sa, const struct dsc$descriptor *pa
 unsigned int plat_listen(const struct dsc$descriptor *path)
 {
     DSC_IN(path);
+    static const $DESCRIPTOR(c_socket, "socket");
+    static const $DESCRIPTOR(c_bind, "bind");
+    static const $DESCRIPTOR(c_chmod, "chmod");
+    static const $DESCRIPTOR(c_listen, "listen");
     struct sockaddr_un sa;
     struct stat sb;
     const char *p = z_copy(path, PL_SOCK, PATHMAX);
@@ -986,9 +1157,15 @@ unsigned int plat_listen(const struct dsc$descriptor *path)
         if (probe >= 0) close(probe);
     }
     g_listen = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC_FLAG, 0);
-    if (g_listen >= 0 && bind(g_listen, (const struct sockaddr *) &sa, sl) == 0) {
+    if (g_listen < 0) {
+        refused(&c_socket, errno);
+    } else if (bind(g_listen, (const struct sockaddr *) &sa, sl) != 0) {
+        refused(&c_bind, errno);
+    } else {
         g_bound = 1;
-        if (chmod(p, 0666) == 0 && listen(g_listen, 16) == 0) st = SS$_NORMAL;
+        if (chmod(p, 0666) != 0) refused(&c_chmod, errno);
+        else if (listen(g_listen, 16) != 0) refused(&c_listen, errno);
+        else st = SS$_NORMAL;
     }
     return st;
 }
@@ -1104,11 +1281,13 @@ void plat_done(void)
 *               a valid descriptor.
 *               Changes g_conn.
 *               Sends on the network (connect).
+*               Through refused: changes g_err_call and g_err_no.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: entropy daemon
+*   2026-12-23  Bruli       Claude       The call the system refused is noted (plat_error)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1116,11 +1295,15 @@ void plat_done(void)
 unsigned int plat_connect(const struct dsc$descriptor *path)
 {
     DSC_IN(path);
+    static const $DESCRIPTOR(c_socket, "socket");
+    static const $DESCRIPTOR(c_connect, "connect");
     struct sockaddr_un sa;
     socklen_t sl = un_addr(&sa, path);
     unsigned int st = ENT$_SYSERR;
     g_conn = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC_FLAG, 0);
-    if (g_conn >= 0 && connect(g_conn, (const struct sockaddr *) &sa, sl) == 0) st = SS$_NORMAL;
+    if (g_conn < 0) refused(&c_socket, errno);
+    else if (connect(g_conn, (const struct sockaddr *) &sa, sl) != 0) refused(&c_connect, errno);
+    else st = SS$_NORMAL;
     return st;
 }
 
@@ -1139,11 +1322,13 @@ unsigned int plat_connect(const struct dsc$descriptor *path)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if buf is not a
 *               valid descriptor.
+*               Through refused: changes g_err_call and g_err_no.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: entropy daemon
+*   2026-12-23  Bruli       Claude       The call the system refused is noted (plat_error)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1151,6 +1336,7 @@ unsigned int plat_connect(const struct dsc$descriptor *path)
 unsigned int plat_conn_read(const struct dsc64$descriptor *buf, uint64_t timeout_ms)
 {
     DSC64_IN(buf);
+    static const $DESCRIPTOR(c_read, "read");
     uint64_t n = cr_dspan(buf, 0, 0), done = 0, start = plat_mono_ms(), now;
     struct pollfd pf;
     unsigned int st = SS$_NORMAL;
@@ -1167,6 +1353,7 @@ unsigned int plat_conn_read(const struct dsc64$descriptor *buf, uint64_t timeout
             if (k > 0) {
                 done += (uint64_t) k;
             } else if (!(k < 0 && errno == EINTR)) {
+                refused(&c_read, k < 0 ? errno : 0);
                 st = ENT$_SYSERR;
             }
         }
@@ -1186,12 +1373,14 @@ unsigned int plat_conn_read(const struct dsc64$descriptor *buf, uint64_t timeout
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if buf is not a
 *               valid descriptor.
-*               Through write_all: writes files, pipes or devices.
+*               Through refused, write_all: changes g_err_call and g_err_no;
+*               writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: entropy daemon
+*   2026-12-23  Bruli       Claude       The call the system refused is noted (plat_error)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1199,7 +1388,44 @@ unsigned int plat_conn_read(const struct dsc64$descriptor *buf, uint64_t timeout
 unsigned int plat_conn_write(const struct dsc64$descriptor *buf)
 {
     DSC64_IN(buf);
-    return write_all(g_conn, buf) ? SS$_NORMAL : ENT$_SYSERR;
+    static const $DESCRIPTOR(c_write, "write");
+    int ok = write_all(g_conn, buf);
+    if (!ok) refused(&c_write, errno);
+    return ok ? SS$_NORMAL : ENT$_SYSERR;
+}
+
+/*
+* Function: plat_conn_peer
+*
+* Description: The client of the open connection (plat.h): on Linux the process
+*              id the kernel noted when the socket was connected (SO_PEERCRED);
+*              0 on macOS, which is not asked, and where the kernel does not
+*              say.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (who asked, for the log)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+uint64_t plat_conn_peer(void)
+{
+    uint64_t pid = 0;
+#if defined(__linux__)
+    struct ucred uc;
+    socklen_t len = sizeof uc;
+    mem_fill(&uc, 0, sizeof uc);
+    if (g_conn >= 0 && getsockopt(g_conn, SOL_SOCKET, SO_PEERCRED, &uc, &len) == 0 && uc.pid > 0) pid = (uint64_t) uc.pid;
+#endif
+    return pid;
 }
 
 /*

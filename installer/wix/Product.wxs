@@ -35,7 +35,11 @@
   "install"/"uninstall") does the service, HTTP.sys, certificate, proof
   keys and firewall, and this MSI simply runs it with the settings on its
   command line - one tested path, whether driven by the wizard, by ECM or
-  by hand.
+  by hand. That holds for the second service of the package as well: the
+  entropy daemon (entropyd.exe, the random number source of the base
+  library, base\entropyd) is a file of this package, and wopisvc install
+  makes it a service with the settings the ENTROPYD... properties give
+  (setup.c, entropyd_install); wopisvc uninstall removes that service.
 
   Defaults live in ONE place, wopisvc.exe: every property here defaults to
   empty, and an option that arrives without a value tells the program to
@@ -73,7 +77,7 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
              Platform="x64" Manufacturer="Systime GmbH"
              Description="Open Office Online Server"
-             Comments="(C) Bruli, 2026. LGPL-2.1-or-later." />
+             Comments="(C) Bruli, 2026. LGPL-2.1-or-later; the entropy daemon (entropyd.exe) GPL-3.0-only." />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of Open Office Online Server is already installed. Remove it first if you really mean to install an older one." />
     <MediaTemplate EmbedCab="yes" />
@@ -121,15 +125,37 @@
          log folder (compressed where the volume allows it). -->
     <Property Id="LOGDIR" Secure="yes" />
     <Property Id="LOGRETENTIONDAYS" Secure="yes" />
+    <!-- the entropy daemon's settings (base\entropyd\README.md; setup.c,
+         entd_settings): the credit of a jitter sample in quarter bits,
+         RDSEED used or not (1 or 0), the requests between two reseeds, an
+         NTP server ("none" removes it), the name of its pipe, and every
+         request logged or not (1 or 0). They are written into the daemon's
+         own service key, HKLM\SYSTEM\CurrentControlSet\Services\entropyd\
+         Parameters, which the daemon reads at every start: its service
+         has no command line. Empty keeps what is set; on a first
+         installation the daemon's own defaults. Not here: its option to
+         feed the kernel's pool, which Windows has no way for. -->
+    <Property Id="ENTROPYDCREDIT" Secure="yes" />
+    <Property Id="ENTROPYDRDSEED" Secure="yes" />
+    <Property Id="ENTROPYDRESEED" Secure="yes" />
+    <Property Id="ENTROPYDNTP" Secure="yes" />
+    <Property Id="ENTROPYDPIPE" Secure="yes" />
+    <Property Id="ENTROPYDLOGREQUESTS" Secure="yes" />
 
-    <!-- Files: the program's own only. The retired .vdproj also shipped
+    <!-- Files: the programs' own only. The retired .vdproj also shipped
          ncrypt/bcrypt/httpapi/crypt32/winhttp - Windows' own DLLs, pulled
          in by its dependency scanner by mistake; redistributing them is
          wrong, so they are deliberately absent here. The product's only
          DLLs are its language DLLs, lang\<tag>\wopiui.dll (Languages.wxs,
          group cg_languages): texts without code, in folders of their own
          where no program looks for a DLL it imports, read by the service
-         as data. -->
+         as data.
+
+         entropyd.exe is built by the solution like the other two programs
+         (base\projects\entropyd.vcxproj, into the same directory) and has
+         a licence of its own, the GNU General Public License 3, which is
+         installed beside it: the daemon is a program by itself, which the
+         server's programs do not link. -->
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="VendorDir" Name="Systime">
@@ -140,8 +166,14 @@
             <Component Id="c_lokworker" Guid="*" Win64="yes">
               <File Id="fil_lokworker" Name="lokworker.exe" KeyPath="yes" Source="$(var.BinDir)\lokworker.exe" />
             </Component>
+            <Component Id="c_entropyd" Guid="*" Win64="yes">
+              <File Id="fil_entropyd" Name="entropyd.exe" KeyPath="yes" Source="$(var.BinDir)\entropyd.exe" />
+            </Component>
             <Component Id="c_license" Guid="*" Win64="yes">
               <File Id="fil_license" Name="COPYING.LESSER.txt" KeyPath="yes" Source="$(var.RepoRoot)\COPYING.LESSER" />
+            </Component>
+            <Component Id="c_license_entropyd" Guid="*" Win64="yes">
+              <File Id="fil_license_entropyd" Name="COPYING.entropyd.txt" KeyPath="yes" Source="$(var.RepoRoot)\base\entropyd\COPYING" />
             </Component>
             <Component Id="c_icon" Guid="*" Win64="yes">
               <File Id="fil_icon" Name="systime.ico" KeyPath="yes" Source="$(var.InstallerDir)\systime.ico" />
@@ -172,7 +204,9 @@
     <Feature Id="MainFeature" Title="Open Office Online Server" Level="1" Absent="disallow">
       <ComponentRef Id="c_wopisvc" />
       <ComponentRef Id="c_lokworker" />
+      <ComponentRef Id="c_entropyd" />
       <ComponentRef Id="c_license" />
+      <ComponentRef Id="c_license_entropyd" />
       <ComponentRef Id="c_icon" />
       <ComponentRef Id="c_psm1" />
       <ComponentRef Id="c_psd1" />
@@ -224,8 +258,10 @@
       Value="--max-file-mb=[MAXFILEMB] --max-sessions=[MAXSESSIONS] --edit-worker-memory-mb=[EDITMEM] --edit-timeout-sec=[EDITTIMEOUT] --start-page-urls=[STARTURLS] --sandbox-low-integrity=[LOWIL] --sandbox-mitigations=[MITIGATIONS]" />
     <CustomAction Id="SetInstallArgs4" Property="WopiInstallArgs4" Execute="immediate"
       Value="--sandbox-restricted-sids=[SIDS] --log-dir=[LOGDIR] --log-retention-days=[LOGRETENTIONDAYS]" />
+    <CustomAction Id="SetInstallArgs5" Property="WopiInstallArgs5" Execute="immediate"
+      Value="--entropyd-credit=[ENTROPYDCREDIT] --entropyd-rdseed=[ENTROPYDRDSEED] --entropyd-reseed-every=[ENTROPYDRESEED] --entropyd-ntp=[ENTROPYDNTP] --entropyd-pipe=[ENTROPYDPIPE] --entropyd-log-requests=[ENTROPYDLOGREQUESTS]" />
     <CustomAction Id="SetRunInstall" Property="RunInstall" Execute="immediate"
-      Value="&quot;[#fil_wopisvc]&quot; install [WopiInstallArgs1] [WopiInstallArgs2] [WopiInstallArgs3] [WopiInstallArgs4]" />
+      Value="&quot;[#fil_wopisvc]&quot; install [WopiInstallArgs1] [WopiInstallArgs2] [WopiInstallArgs3] [WopiInstallArgs4] [WopiInstallArgs5]" />
     <CustomAction Id="RunInstall" BinaryKey="WixCA" DllEntry="CAQuietExec64"
                   Execute="deferred" Impersonate="no" Return="check" />
 
@@ -239,7 +275,8 @@
       <Custom Action="SetInstallArgs2" After="SetInstallArgs1"><![CDATA[NOT REMOVE]]></Custom>
       <Custom Action="SetInstallArgs3" After="SetInstallArgs2"><![CDATA[NOT REMOVE]]></Custom>
       <Custom Action="SetInstallArgs4" After="SetInstallArgs3"><![CDATA[NOT REMOVE]]></Custom>
-      <Custom Action="SetRunInstall" After="SetInstallArgs4"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetInstallArgs5" After="SetInstallArgs4"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="SetRunInstall" After="SetInstallArgs5"><![CDATA[NOT REMOVE]]></Custom>
       <Custom Action="RunInstall" After="SetRunInstall"><![CDATA[NOT REMOVE]]></Custom>
       <Custom Action="SetRunUninstall" Before="RunUninstall"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>
       <Custom Action="RunUninstall" Before="RemoveFiles"><![CDATA[REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE]]></Custom>

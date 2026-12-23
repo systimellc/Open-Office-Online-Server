@@ -23,6 +23,7 @@
  * and the UTF-16 descriptors of winutil.h
  */
 #include "winutil.h"
+#include "rnd.h"
 #include "text.h"
 #include "font.h"
 #include <bcrypt.h>
@@ -484,7 +485,8 @@ uint64_t plat_mono_ms(void)
 * Description: The system's generator fills the block the descriptor covers:
 *              its address with its own length (a word: no count can be too
 *              large for the ULONG). A descriptor without memory is refused
-*              rather than passed on.
+*              rather than passed on. Called by rnd_bytes (rnd.c), which asks
+*              the entropy daemon first: Windows' generator stands in for it.
 *
 * Parameters:
 *
@@ -498,6 +500,7 @@ uint64_t plat_mono_ms(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-23  Bruli       Claude       The server's code asks rnd_bytes: the entropy daemon first, this behind it
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1290,6 +1293,65 @@ int plat_mkdir(const struct dsc$descriptor *path)
 }
 
 /*
+* Function: plat_mkdir_closed
+*
+* Description: plat_mkdir_closed() - plat.h. The directory is made with its
+*              access control list, in one call, so that it is at no moment
+*              open to anybody else:
+*
+*                  D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)
+*
+*              P: protected - nothing is inherited from the directory above,
+*              whatever that one lets in. SY, BA: SYSTEM and the
+*              Administrators. OW: the owner, which is the account that makes
+*              the directory - the service's own. OICI: the same for every file
+*              and directory made inside. Nobody else is named, so nobody else
+*              gets in; a worker, which runs as the service's account under
+*              restricting SIDs, is not let in by any of the three either (the
+*              second of its two access checks finds none of its SIDs). Made by
+*              this call or not at all: CreateDirectoryW fails where the name
+*              is taken, and that is the answer 0.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Creates, moves or deletes files and directories
+*               (CreateDirectoryW).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the directory of the web fonts' copies)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_mkdir_closed(const struct dsc$descriptor *path)
+{
+    DSC_IN(path);
+    static const DESCRIPTOR_W(sddl, L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)");
+    $DESCRIPTOR_D(w);
+    PSECURITY_DESCRIPTOR sd = NULL;     /* Windows' memory: LocalFree below, whatever
+                                           happened (dsc.h, "Memory") */
+    SECURITY_ATTRIBUTES sa;
+    int ok = 0;
+    if ($VMS_STATUS_SUCCESS(dsc_to_w(&w, path)) &&
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(W(&sddl), SDDL_REVISION_1, &sd, NULL)) {
+        sa.nLength = (DWORD) sizeof sa;
+        sa.lpSecurityDescriptor = sd;
+        sa.bInheritHandle = FALSE;
+        ok = CreateDirectoryW(W(&w), &sa) != 0;
+    }
+    if (sd) LocalFree(sd);
+    str$free1_dx(&w);
+    return ok;
+}
+
+/*
 * Function: label_low
 *
 * Description: the mandatory label "low": the low-integrity worker may write
@@ -1356,8 +1418,11 @@ static int label_low(const struct dsc$descriptor *dir)
 *               valid config.
 *               Creates, moves or deletes files and directories
 *               (CreateDirectoryW).
-*               Through label_low, plat_mkdir: changes security settings of
-*               objects.
+*               Through label_low, plat_mkdir, rnd_bytes: changes g_evsrc,
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and g_rnd_wait; writes files, pipes or devices;
+*               opens or creates files; changes security settings of objects;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -1381,7 +1446,7 @@ int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
     int ok = 0;
     mem_fill(r, 0, sizeof r);
     dsc_view(&r_d, r, sizeof r);
-    if (!plat_random(&r_d)) return 0;
+    if (!rnd_bytes(&r_d)) return 0;
     /* the job directory inherits the protected DACL of <data>\jobs (set by
      * setup: SYSTEM, Administrators, the service SID) */
     if (!$VMS_STATUS_SUCCESS(str$concat(&jobs, &c->data_dir, &k_jobs, DSC_END)) || !plat_mkdir(&jobs)) goto done;
@@ -1447,18 +1512,24 @@ int plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descri
 }
 
 /*
-* Function: open_plain_file
+* Function: open_for_read
 *
-* Description: opens a file for reading only if it is a plain file: no reparse
-*              point (symbolic link, junction) and no second hard link. Files
-*              the sandboxed worker wrote are opened this way, so it cannot
-*              point the service at a file it may not read itself.
+* Description: Opens a file for reading only if it is a file and not a way to
+*              another: no reparse point (symbolic link, junction), no
+*              directory - and, with one_name, no second hard link.
 *              INVALID_HANDLE_VALUE otherwise.
+*
+*              one_name is the rule for a file the sandboxed worker wrote
+*              (open_plain_file): a second name could be the name of a file the
+*              worker may not read itself. It is not the rule for a font file
+*              the system lists (plat_read_font): the files Windows comes with
+*              have two names, one of them in its component store.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       path       dsc$descriptor *  const           IN
+*       one_name   int               -               IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
 *               a valid descriptor.
@@ -1468,11 +1539,12 @@ int plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descri
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-23  Bruli       Claude       The opening of open_plain_file, with the second name as the caller's choice
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-HANDLE open_plain_file(const struct dsc$descriptor *path)
+static HANDLE open_for_read(const struct dsc$descriptor *path, int one_name)
 {
     DSC_IN(path);
     $DESCRIPTOR_D(w);
@@ -1489,11 +1561,44 @@ HANDLE open_plain_file(const struct dsc$descriptor *path)
     str$free1_dx(&w);
     if (h == INVALID_HANDLE_VALUE) return h;
     if (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-        (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fi.nNumberOfLinks != 1) {
+        (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (one_name && fi.nNumberOfLinks != 1)) {
         CloseHandle(h);
         return INVALID_HANDLE_VALUE;
     }
     return h;
+}
+
+/*
+* Function: open_plain_file
+*
+* Description: opens a file for reading only if it is a plain file: no reparse
+*              point (symbolic link, junction) and no second hard link. Files
+*              the sandboxed worker wrote are opened this way, so it cannot
+*              point the service at a file it may not read itself.
+*              INVALID_HANDLE_VALUE otherwise.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Through open_for_read: opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-23  Bruli       Claude       Its opening is open_for_read
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+HANDLE open_plain_file(const struct dsc$descriptor *path)
+{
+    DSC_IN(path);
+    return open_for_read(path, 1);
 }
 
 /*
@@ -1649,13 +1754,60 @@ static void remove_w(const struct dsc$descriptor *p)
 }
 
 /*
+* Function: read_whole
+*
+* Description: Reads the open file h to its end into into, a piece at a time,
+*              and closes it: 1, or 0 if a piece could not be read, the file is
+*              longer than max - it is refused rather than cut: the caller
+*              would otherwise serve a page that ends in the middle - or into
+*              did not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       h          HANDLE    -               IN
+*       into       buf *     -               IN/OUT
+*       max        uint64_t  -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if into is not
+*               a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-06  Bruli       Claude       New (the OneNote view)
+*   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-23  Bruli       Claude       The loop of plat_read_file, for plat_read_font as well
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int read_whole(HANDLE h, buf *into, uint64_t max)
+{
+    BLK_IN(into, buf);
+    unsigned char part[8192];
+    struct dsc64$descriptor v;
+    uint64_t got = 0;
+    int ok = 1;
+    for (;;) {
+        DWORD k = 0;
+        if (!ReadFile(h, part, (DWORD) sizeof part, &k, NULL)) { ok = 0; break; }
+        if (k == 0) break;
+        if (k > max - got) { ok = 0; break; }
+        got += k;
+        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, part, k)) || !buf_append64(into, &v)) { ok = 0; break; }
+    }
+    CloseHandle(h);
+    return ok && !into->failed;
+}
+
+/*
 * Function: plat_read_file
 *
 * Description: Reads the plain file path into into, a piece at a time (plat.h).
 *              The file is opened as plat_file_size opens one (open_plain_file:
 *              no link, no directory, one name), and a file longer than max is
-*              refused rather than cut: the caller would otherwise serve a page
-*              that ends in the middle.
+*              refused rather than cut (read_whole).
 *
 * Parameters:
 *
@@ -1675,6 +1827,7 @@ static void remove_w(const struct dsc$descriptor *p)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the OneNote view)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-23  Bruli       Claude       Its loop is read_whole
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1683,22 +1836,47 @@ int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
 {
     DSC_IN(path);
     BLK_IN(into, buf);
-    unsigned char part[8192];
-    struct dsc64$descriptor v;
-    uint64_t got = 0;
     HANDLE h = open_plain_file(path);
-    int ok = 1;
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    for (;;) {
-        DWORD k = 0;
-        if (!ReadFile(h, part, (DWORD) sizeof part, &k, NULL)) { ok = 0; break; }
-        if (k == 0) break;
-        if (k > max - got) { ok = 0; break; }
-        got += k;
-        if (!$VMS_STATUS_SUCCESS(dsc64_view(&v, part, k)) || !buf_append64(into, &v)) { ok = 0; break; }
-    }
-    CloseHandle(h);
-    return ok && !into->failed;
+    return h != INVALID_HANDLE_VALUE && read_whole(h, into, max);
+}
+
+/*
+* Function: plat_read_font
+*
+* Description: plat_read_font() - plat.h: plat_read_file for a font file the
+*              system or an administrator names. No link is followed and no
+*              directory read, but the file may have a second name: the fonts
+*              Windows comes with lie in its Fonts directory and in its
+*              component store, one file under two names, and open_plain_file
+*              would refuse every one of them.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       path       dsc$descriptor *  const           IN
+*       into       buf *             -               IN/OUT
+*       max        uint64_t          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if into is not
+*               a valid buf.
+*               Through open_for_read: opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_read_font(const struct dsc$descriptor *path, buf *into, uint64_t max)
+{
+    DSC_IN(path);
+    BLK_IN(into, buf);
+    HANDLE h = open_for_read(path, 0);
+    return h != INVALID_HANDLE_VALUE && read_whole(h, into, max);
 }
 
 /*
@@ -1832,9 +2010,15 @@ void plat_remove_tree(const struct dsc$descriptor *path)
 }
 
 /*
-* Function: plat_fonts_copy
+* Function: fonts_walk
 *
-* Description: plat_fonts_copy() - plat.h.
+* Description: The font files of the directory from, for plat_fonts_copy and
+*              plat_fonts_list: every plain file in it that begins like a font
+*              file is counted in found - until max_files files or max_bytes
+*              bytes are reached - and, with paths, its full path appended to
+*              paths with a line feed after it; without paths and with to,
+*              copied into the directory to. 0 if the directory cannot be read
+*              at all.
 *
 *              The directory is an administrator's (the data directory, or
 *              FontsDir), the files in it are fonts of the server's choosing,
@@ -1852,12 +2036,15 @@ void plat_remove_tree(const struct dsc$descriptor *path)
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       from       dsc$descriptor *  const           IN
 *       to         dsc$descriptor *  const           IN
+*       paths      buf *             -               IN/OUT
 *       max_files  unsigned          -               IN
 *       max_bytes  uint64_t          -               IN
 *       found      fonts_found *     -               OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if from or to
 *               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if paths is not
+*               a valid buf.
 *               Creates, moves or deletes files and directories (CopyFileW).
 *               Through plat_read_head: opens or creates files.
 *
@@ -1866,17 +2053,20 @@ void plat_remove_tree(const struct dsc$descriptor *path)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       The cases of an entry are branches; no jumps to the end of the loop
+*   2026-12-23  Bruli       Claude       The walk of plat_fonts_copy, which can list the files as well (web fonts)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descriptor *to, unsigned max_files,
-                    uint64_t max_bytes, fonts_found *found)
+static int fonts_walk(const struct dsc$descriptor *from, const struct dsc$descriptor *to, buf *paths,
+                      unsigned max_files, uint64_t max_bytes, fonts_found *found)
 {
     DSC_IN(from);
     DSC_IN_OPT(to);
+    BLK_IN_OPT(paths, buf);
     static const $DESCRIPTOR(k_all, "\\*");
     static const $DESCRIPTOR(k_bs, "\\");
+    static const $DESCRIPTOR(k_nl, "\n");
     $DESCRIPTOR_D(pat);
     $DESCRIPTOR_D(wpat);
     WIN32_FIND_DATAW fd;
@@ -1914,9 +2104,11 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
             } else if (found->files >= max_files || size > max_bytes - found->bytes) {
                 found->more = 1;
             } else {
-                ok = !to || ($VMS_STATUS_SUCCESS(str$concat(&dst, to, &k_bs, &name, DSC_END)) &&
-                             $VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src)) &&
-                             $VMS_STATUS_SUCCESS(dsc_to_w(&wdst, &dst)) && CopyFileW(W(&wsrc), W(&wdst), TRUE));
+                if (paths) ok = buf_append(paths, &src) && buf_append(paths, &k_nl);
+                else
+                    ok = !to || ($VMS_STATUS_SUCCESS(str$concat(&dst, to, &k_bs, &name, DSC_END)) &&
+                                 $VMS_STATUS_SUCCESS(dsc_to_w(&wsrc, &src)) &&
+                                 $VMS_STATUS_SUCCESS(dsc_to_w(&wdst, &dst)) && CopyFileW(W(&wsrc), W(&wdst), TRUE));
                 if (ok) {
                     found->files++;
                     found->bytes += size;
@@ -1931,6 +2123,81 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
     } while (FindNextFileW(f, &fd));
     FindClose(f);
     return 1;
+}
+
+/*
+* Function: plat_fonts_copy
+*
+* Description: plat_fonts_copy() - plat.h; the walk is fonts_walk.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       from       dsc$descriptor *  const           IN
+*       to         dsc$descriptor *  const           IN
+*       max_files  unsigned          -               IN
+*       max_bytes  uint64_t          -               IN
+*       found      fonts_found *     -               OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if from or to
+*               are not a valid descriptor.
+*               Through fonts_walk: creates, moves or deletes files and
+*               directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
+*   2026-12-11  Bruli       Claude       The cases of an entry are branches; no jumps to the end of the loop
+*   2026-12-23  Bruli       Claude       Its walk is fonts_walk, shared with plat_fonts_list
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descriptor *to, unsigned max_files,
+                    uint64_t max_bytes, fonts_found *found)
+{
+    DSC_IN(from);
+    DSC_IN_OPT(to);
+    return fonts_walk(from, to, NULL, max_files, max_bytes, found);
+}
+
+/*
+* Function: plat_fonts_list
+*
+* Description: plat_fonts_list() - plat.h: the walk of plat_fonts_copy
+*              (fonts_walk), which appends each file's path instead of copying
+*              the file. A font file of any size is listed; the reader of each
+*              has its own limit.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dir        dsc$descriptor *  const           IN
+*       paths      buf *             -               IN/OUT
+*       max_files  unsigned          -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir is not a
+*               valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if paths is not
+*               a valid buf.
+*               Through fonts_walk: creates, moves or deletes files and
+*               directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_fonts_list(const struct dsc$descriptor *dir, buf *paths, unsigned max_files)
+{
+    DSC_IN(dir);
+    BLK_IN(paths, buf);
+    fonts_found found;
+    return fonts_walk(dir, NULL, paths, max_files, UINT64_MAX, &found) && !paths->failed;
 }
 
 /* ======================================================================== */

@@ -60,6 +60,7 @@ enum {
 #define ENT$_NOTSUP   ((ENT$_FACILITY << STS$V_FAC_NO) | (6 << STS$V_MSG_NO) | STS$K_ERROR)  /* not on this system */
 #define ENT$_SYSERR   ((ENT$_FACILITY << STS$V_FAC_NO) | (7 << STS$V_MSG_NO) | STS$K_ERROR)  /* the system refused a call */
 #define ENT$_LOWENT   ((ENT$_FACILITY << STS$V_FAC_NO) | (8 << STS$V_MSG_NO) | STS$K_ERROR)  /* less entropy measured than credited */
+#define ENT$_BADCFG   ((ENT$_FACILITY << STS$V_FAC_NO) | (9 << STS$V_MSG_NO) | STS$K_ERROR)  /* a setting or an option that makes no sense */
 
 /* the protocol (proto.c): at most this many bytes per request */
 #define ENT_MAXREQ 4096u

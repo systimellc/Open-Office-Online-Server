@@ -10,6 +10,7 @@
  */
 #include "onehtml.h"
 #include "oneauthor.h"
+#include "onefont.h"    /* how a page names a font to the browser */
 
 /* [MS-ONE] gives offsets and sizes in half-inch increments; a CSS pixel is
  * a 96th of an inch */
@@ -18,6 +19,19 @@
 #define HIMETRIC_PX  (2540.0 / 96.0)
 #define HALF_INCH_HM 1270.0     /* a half-inch in HIMETRIC                    */
 #define INK_ROP_MASK 9u         /* one_stroke.rop: MaskPen, a highlighter     */
+/* A table's cell as OneNote for Windows draws it. TableColumnWidths is the
+ * width of what a cell holds, not of the column: around it are the cell's
+ * own margins and a grid line. Measured in the app at 100 %, on a table of
+ * five columns of 1.0308 half-inches (49.5 px) with one line of Calibri 11
+ * pt in a row: 56.0 px from grid line to grid line, 24.4 px from row to
+ * row, the text 5 px after the line at its left and 7 px below the one
+ * above it. So a column takes its width and CELL_FRAME_PX more: the grid
+ * line (1), the margin at the left (4) and at the right (1.5). The page's
+ * stylesheet gives a cell exactly that (app.c, ".el table.tb td"), and the
+ * editing page takes it off again when it says how wide a column is shown
+ * (web/onenote.js, TABLE_CELL_FRAME). Until 1.0.1760 the width was taken
+ * for the whole column, and a table was an eighth too narrow. */
+#define CELL_FRAME_PX 6.5f
 /* where the title block begins on a page that does not say
  * (PageMarginOriginX/Y), in half-inches: what every page of the real files
  * carries, those made in OneNote and the one made in a browser alike */
@@ -33,6 +47,12 @@
 /* nesting deeper than this is not drawn: the tree comes from a file, and
  * each level is a frame of the stack here */
 #define DEPTH_MAX    64
+/* the marks of a section's fonts for the server (fonts_note), together:
+ * room for sixty-four of the longest names. A section with more fonts
+ * than that has no mark for the rest, and such a font is then found by
+ * its family's name or by the server's stylesheet, or not (onefont.h). */
+#define FONTS_BYTES  2560u
+_Static_assert(ONE_FMT_FONT_MAX <= ONE_FONT_MARK_NAME, "a font's name must fit its mark for the server (onefont.h)");
 /* a paragraph a level deeper is indented by this many pixels: 0.75 of a
  * half-inch, the step of RgOutlineIndentDistance in OneNote's outlines */
 #define LEVEL_PX     36u
@@ -745,15 +765,129 @@ static int tag_defs(buf *out, const one_doc *doc, const one_node *page)
 }
 
 /*
+* Function: fmt_font
+*
+* Description: The font's name of the format f, as a view of its field in name:
+*              the bytes up to the first zero, where there are any and each is
+*              a letter, a digit, a space, a hyphen or an underscore. Only such
+*              a name is ever written into a page - into a style attribute
+*              (css_fmt), which anything else could end, and into a mark for
+*              the server (fonts_note). 1; 0 for a format that names no font or
+*              one with another character in its name, and name is then not to
+*              be used.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       f          one_fmt *         const           IN
+*       name       dsc$descriptor *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New, out of css_fmt: the marks of a section's fonts ask the same
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fmt_font(const one_fmt *f, struct dsc$descriptor *name)
+{
+    struct dsc64$descriptor font;
+    size_t n = 0;
+    unsigned int c;
+    int fits = 1;
+    /* the name up to its first zero, each byte through the field's
+     * descriptor */
+    dsc64_view(&font, f->font, sizeof f->font);
+    while (n < sizeof f->font && rd_u8(&font, n) != 0u) {
+        c = rd_u8(&font, n);
+        fits = fits && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' ||
+                        c == '-' || c == '_');
+        n++;
+    }
+    return n && fits && $VMS_STATUS_SUCCESS(dsc_view(name, f->font, n));
+}
+
+/*
+* Function: font_kin
+*
+* Description: Appends to out, each as one more name of a font-family list
+*              (",'name'"), the families the font name begins with: name
+*              without its last word, without its last two, ... down to its
+*              first word - words being what blanks and hyphens keep apart.
+*              "Linotype Univers 320 CnLight" has 'Linotype Univers 320',
+*              'Linotype Univers' and 'Linotype'; a name of one word has none.
+*              These are the last names of the list. Where the font is not on
+*              the reader's machine, by none of its names, and the server has
+*              no copy, a browser then draws with a font of the family the font
+*              belongs to, if the machine has one - as OneNote for Windows
+*              does, which shows such a text in a sister font and not in its
+*              default. The browsers on Windows file a font under the family
+*              without its words of weight and width, so the family of a font
+*              that is installed is among these names too (onefont.h). A family
+*              that is not there is passed over; the longer name comes first.
+*              name is one fmt_font let through. 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       out        buf *             -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a font that is not installed: a font of its family, as OneNote shows)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int font_kin(buf *out, const struct dsc$descriptor *name)
+{
+    BLK_IN(out, buf);
+    DSC_IN(name);
+    static const $DESCRIPTOR(k_next, ",'");
+    static const $DESCRIPTOR(k_quote, "'");
+    struct dsc$descriptor part;
+    size_t i = name->dsc$w_length;
+    unsigned int c, before;
+    int ok = 1;
+    /* from the end: a word begins after a blank or a hyphen, and what is
+     * before the blanks and hyphens in front of it is a family's name */
+    while (ok && i > 1u) {
+        i--;
+        c = ch_at(name, i);
+        before = ch_at(name, i - 1u);
+        if ((c == ' ' || c == '-') && before != ' ' && before != '-') {
+            dsc_part(&part, name, 0, i);
+            ok = buf_append(out, &k_next) && buf_append(out, &part) && buf_append(out, &k_quote);
+        }
+    }
+    return ok;
+}
+
+/*
 * Function: css_fmt
 *
 * Description: Appends the CSS declarations of what the format f sets - bold,
 *              italic, underline and strike, super- and subscript, the size (a
 *              half-point is half a CSS point), the font, the colour and the
 *              highlight -, each ending in ";". A font's name goes in only of
-*              letters, digits, spaces, hyphens and underscores: anything else
-*              could end the attribute, and such a name is left out (the
-*              style's font shows instead).
+*              letters, digits, spaces, hyphens and underscores (fmt_font): any
+*              other name is left out (the style's font shows instead). The
+*              font is a list of names, and a browser takes the first it has:
+*              the family, which is the font of the reader's machine where the
+*              browser knows it by that name; the family as a rule declares it
+*              - the same font by its other names, or the server's copy
+*              (onefont.h); and the families the name begins with (font_kin),
+*              for a reader who has neither.
 *
 * Parameters:
 *
@@ -769,6 +903,9 @@ static int tag_defs(buf *out, const one_doc *doc, const one_node *page)
 *   Date        Designer    Coder        What was changed
 *   2026-12-18  Bruli       Claude       New (the formatting of paragraphs shown)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       A font is named with the server's copy of it after it (onefont.h)
+*   2026-12-23  Bruli       Claude       The second name: the family as a rule declares it (@face); fmt_font
+*   2026-12-23  Bruli       Claude       After the two names, the families the name begins with (font_kin)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -788,15 +925,12 @@ static int css_fmt(buf *out, const one_fmt *f)
     static const $DESCRIPTOR(k_half, ".5");
     static const $DESCRIPTOR(k_pt, "pt;");
     static const $DESCRIPTOR(k_font, "font-family:'");
-    static const $DESCRIPTOR(k_font_end, "';");
+    static const $DESCRIPTOR(k_font_copy, "','");
+    static const $DESCRIPTOR(k_font_face, ONE_FONT_FACE "'");
     static const $DESCRIPTOR(k_colour, "color:");
     static const $DESCRIPTOR(k_back, "background-color:");
-    struct dsc64$descriptor font;
     struct dsc$descriptor name;
-    size_t n = 0;
-    unsigned int c;
-    int ok = 1, name_ok = 1;
-    dsc64_view(&font, f->font, sizeof f->font);
+    int ok = 1;
     if (f->flags & ONE_FMT_BOLD) ok = buf_append(out, &k_bold);
     if (ok && (f->flags & ONE_FMT_ITALIC)) ok = buf_append(out, &k_italic);
     if (ok && (f->flags & (ONE_FMT_UNDERLINE | ONE_FMT_STRIKE))) {
@@ -808,18 +942,16 @@ static int css_fmt(buf *out, const one_fmt *f)
     if (ok && f->size2 >= 2u && f->size2 <= 800u)
         ok = buf_append(out, &k_size) && buf_append_u64(out, (uint64_t) (f->size2 / 2u)) &&
              (!(f->size2 & 1u) || buf_append(out, &k_half)) && buf_append(out, &k_pt);
-    /* the font's name up to its first zero, each byte through the field's
-     * descriptor; only a name of these characters is written into the
-     * style attribute */
-    while (n < sizeof f->font && rd_u8(&font, n) != 0u) {
-        c = rd_u8(&font, n);
-        name_ok = name_ok && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-                              c == ' ' || c == '-' || c == '_');
-        n++;
-    }
-    if (ok && n && name_ok) {
-        ok = $VMS_STATUS_SUCCESS(dsc_view(&name, f->font, n)) && buf_append(out, &k_font) &&
-             buf_append(out, &name) && buf_append(out, &k_font_end);
+    /* the font: the family, which the browser draws with the font of the
+     * reader's machine where it knows the font by that name; after it the
+     * family as a rule declares it - the stylesheet of the server's
+     * fonts, or the guess the page carries for a font the server does not
+     * know (onefont.h; fonts_note marks the font for that); and last the
+     * families the name begins with (font_kin) */
+    if (ok && fmt_font(f, &name)) {
+        ok = buf_append(out, &k_font) && buf_append(out, &name) && buf_append(out, &k_font_copy) &&
+             buf_append(out, &name) && buf_append(out, &k_font_face) && font_kin(out, &name) &&
+             buf_append(out, &k_semi);
     }
     if (ok && f->colour != ONE_FMT_COLOUR_NONE)
         ok = buf_append(out, &k_colour) && css_colour(out, f->colour) && buf_append(out, &k_semi);
@@ -2405,13 +2537,14 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
                  int rich, const one_node **au);
 
 /*
-* Function: col_px
+* Function: col_width
 *
-* Description: The width of column i of the table t in CSS pixels, as its
-*              TableColumnWidths holds it (onemodel.h: a count of columns in a
-*              byte, then each width, a float of four bytes, least significant
-*              first, in half-inches); the caller has checked that the value
-*              holds column i.
+* Description: The width of column i of the table t as its TableColumnWidths
+*              holds it (onemodel.h: a count of columns in a byte, then each
+*              width, a float of four bytes, least significant first, in
+*              half-inches) - the width of what a cell of the column holds; the
+*              caller has checked that the value holds column i. A width that
+*              is no number or less than nothing is 0.
 *
 * Parameters:
 *
@@ -2425,16 +2558,94 @@ static int items(buf *out, const one_node *n, int depth, const one_node *el, uns
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-21  Bruli       Claude       New (tables)
+*   2026-12-23  Bruli       Claude       The width as the file has it; col_px and col_html make of it what they need
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static float col_width(const one_node *t, size_t i)
+{
+    uint32_t bits = rd_le32(&t->tbl_widths, 1u + 4u * i);
+    float f;
+    mem_move(&f, &bits, sizeof f);
+    return f > 0.0f ? f : 0.0f;
+}
+
+/*
+* Function: col_px
+*
+* Description: How wide column i of the table t is drawn, in CSS pixels, from
+*              grid line to grid line: the width of what its cells hold
+*              (col_width) and the frame of a cell around it (CELL_FRAME_PX),
+*              to the nearest pixel; PX_MAX at most.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       t          one_node *  const           IN
+*       i          size_t      -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-21  Bruli       Claude       New (tables)
+*   2026-12-23  Bruli       Claude       A column is its cells' width and a cell's frame, as OneNote draws it
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static uint64_t col_px(const one_node *t, size_t i)
 {
-    uint32_t bits = rd_le32(&t->tbl_widths, 1u + 4u * i);
-    float f;
-    mem_move(&f, &bits, sizeof f);
-    return px_of(f);
+    float px = col_width(t, i) * HALF_INCH_PX + CELL_FRAME_PX + 0.5f;
+    return px < (float) PX_MAX ? (uint64_t) px : PX_MAX;
+}
+
+/*
+* Function: col_html
+*
+* Description: Appends column i of the table t to its <colgroup>: how wide it
+*              is drawn (col_px), and the width the file has for it in
+*              thousandths of a half-inch (data-w, "1.031") - what the editing
+*              page sends back for a column it did not widen, so that a table
+*              saved again keeps its widths and does not take on the rounded
+*              pixels of a screen. 1, or 0 if out did not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       out        buf *       -               IN/OUT
+*       t          one_node *  const           IN
+*       i          size_t      -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a column's own width for the editing page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int col_html(buf *out, const one_node *t, size_t i)
+{
+    BLK_IN(out, buf);
+    static const $DESCRIPTOR(k_col, "<col style=\"width:");
+    static const $DESCRIPTOR(k_w, "px\" data-w=\"");
+    static const $DESCRIPTOR(k_point, ".");
+    static const $DESCRIPTOR(k_zero, "0");
+    static const $DESCRIPTOR(k_end, "\">");
+    float f = col_width(t, i);
+    /* thousandths of a half-inch; a width past PX_MAX pixels is PX_MAX */
+    uint64_t th = f * HALF_INCH_PX < (float) PX_MAX ? (uint64_t) (f * 1000.0f + 0.5f)
+                                                    : (uint64_t) PX_MAX * 1000u / (uint64_t) HALF_INCH_PX;
+    return buf_append(out, &k_col) && buf_append_u64(out, col_px(t, i)) && buf_append(out, &k_w) &&
+           buf_append_u64(out, th / 1000u) && buf_append(out, &k_point) &&
+           (th % 1000u >= 100u || buf_append(out, &k_zero)) && (th % 1000u >= 10u || buf_append(out, &k_zero)) &&
+           buf_append_u64(out, th % 1000u) && buf_append(out, &k_end);
 }
 
 /*
@@ -2443,17 +2654,17 @@ static uint64_t col_px(const one_node *t, size_t i)
 * Description: Appends the table t - the content of a paragraph of level level
 *              (1 at the outline's edge) - as OneNote shows it: a <table>, its
 *              borders where the file shows them (TableBordersVisible; "nb"
-*              where not), each column as wide as the file says
-*              (TableColumnWidths, half-inches: as wide at least, wider where
-*              what a cell holds needs it, as OneNote widens a column that is
-*              not locked), each cell with its shading and its paragraphs as an
-*              outline's (items, each cell's own levels from 1; who wrote them
-*              is not shown in a cell; who put the table there or changed it
-*              last - its element el's - is shown beside it, as a paragraph's:
-*              author_attrs). rich: the editing page may rewrite the outline
-*              (outline_simple) - the table says its identity (data-t) and
-*              level (data-l), its cells' paragraphs theirs, as an outline's
-*              do.
+*              where not), each column as wide as the file says its cells are
+*              and a cell's frame more (TableColumnWidths, half-inches; col_px:
+*              as wide at least, wider where what a cell holds needs it, as
+*              OneNote widens a column that is not locked), each cell with its
+*              shading and its paragraphs as an outline's (items, each cell's
+*              own levels from 1; who wrote them is not shown in a cell; who
+*              put the table there or changed it last - its element el's - is
+*              shown beside it, as a paragraph's: author_attrs). rich: the
+*              editing page may rewrite the outline (outline_simple) - the
+*              table says its identity (data-t) and level (data-l), its cells'
+*              paragraphs theirs, as an outline's do.
 *
 * Parameters:
 *
@@ -2475,6 +2686,7 @@ static uint64_t col_px(const one_node *t, size_t i)
 *   2026-12-21  Bruli       Claude       New (tables)
 *   2026-12-21  Bruli       Claude       Who put the table there or changed it last (author_attrs)
 *   2026-12-22  Bruli       Claude       Its note tags
+*   2026-12-23  Bruli       Claude       A column is its cells' width and a cell's frame (col_html)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2492,8 +2704,6 @@ static int table_html(buf *out, const one_node *t, int depth, const one_node *el
     static const $DESCRIPTOR(k_px, "px;");
     static const $DESCRIPTOR(k_gt, ">");
     static const $DESCRIPTOR(k_cols, "<colgroup>");
-    static const $DESCRIPTOR(k_col, "<col style=\"width:");
-    static const $DESCRIPTOR(k_col_end, "px\">");
     static const $DESCRIPTOR(k_cols_end, "</colgroup>\n");
     static const $DESCRIPTOR(k_tr, "<tr>");
     static const $DESCRIPTOR(k_tr_end, "</tr>\n");
@@ -2519,9 +2729,7 @@ static int table_html(buf *out, const one_node *t, int depth, const one_node *el
     /* the widths the file has room for: a count, then a float each */
     if (ok && ncols && 1u + 4u * ncols <= t->tbl_widths.dsc64$q_length) {
         ok = buf_append(out, &k_cols);
-        for (i = 0; ok && i < ncols; i++)
-            ok = buf_append(out, &k_col) && buf_append_u64(out, col_px(t, i)) &&
-                 buf_append(out, &k_col_end);
+        for (i = 0; ok && i < ncols; i++) ok = col_html(out, t, i);
         ok = ok && buf_append(out, &k_cols_end);
     }
     for (r = t->first_child; ok && r; r = r->next) {
@@ -3102,6 +3310,148 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
     return items(out, c, 0, (const one_node *) 0, 0u, 0u, rich, &au) && buf_append(out, &k_div_end);
 }
 
+/* ---- the fonts of a section, marked for the server ---------------------------
+ *
+ * A text names its font twice (css_fmt): the family, and the family as a
+ * rule declares it. For a font the server has, the server's stylesheet has
+ * that rule. For any other font the page itself has to bring it - a guess
+ * that finds the font on the reader's machine by its full name, which with
+ * nearly every font is the family's name (onefont.h says why a font that
+ * is installed is otherwise not found by the browsers on Windows). Which
+ * of the two it is the worker cannot know: it has the file and nothing of
+ * the server. So it writes, after the pages of a section and inside a
+ * version's page, a <style> element with a mark for each font the texts
+ * name, and the server puts the rule in the mark's place, or nothing
+ * (app.c, one_place). The name in a mark is one fmt_font let through:
+ * letters, digits, spaces, hyphens and underscores. */
+
+/*
+* Function: fonts_note
+*
+* Description: Notes the font of the format f in marks, as its mark for the
+*              server (ONE_FONT_MARK, the name, ONE_FONT_MARK_END): once for
+*              each name, and no more of them than FONTS_BYTES hold. A format
+*              without a font, or with one whose name a page cannot carry
+*              (fmt_font), adds nothing. 1, or 0 if marks did not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       marks      buf *      -               IN/OUT
+*       f          one_fmt *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if marks is not
+*               a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a font the reader has installed is found by its name)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fonts_note(buf *marks, const one_fmt *f)
+{
+    BLK_IN(marks, buf);
+    static const $DESCRIPTOR(k_mark, ONE_FONT_MARK);
+    static const $DESCRIPTOR(k_end, ONE_FONT_MARK_END);
+    struct dsc$descriptor name;
+    $DESCRIPTOR_D(mark);
+    int ok = 1;
+    if (fmt_font(f, &name)) {
+        /* a whole mark is looked for, so a name that is the end of a
+         * longer one is not taken for it */
+        ok = $VMS_STATUS_SUCCESS(str$concat(&mark, &k_mark, &name, &k_end, DSC_END));
+        if (ok && marks->d.dsc64$q_length + mark.dsc$w_length <= FONTS_BYTES &&
+            dsc64_find(&marks->d, 0, &mark) == DSC64_NONE)
+            ok = buf_append(marks, &mark);
+    }
+    str$free1_dx(&mark);
+    return ok;
+}
+
+/*
+* Function: fonts_of
+*
+* Description: Notes in marks (fonts_note) every font that n and what is below
+*              it name: a paragraph's style and the formats of its runs - the
+*              two places css_fmt writes a font from. More than the view shows
+*              does no harm (a mark for a font no text of the page is drawn
+*              with is a rule nothing asks for). Nesting deeper than DEPTH_MAX
+*              is not looked at, as it is not drawn. 1, or 0 if marks did not
+*              take a mark.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       marks      buf *       -               IN/OUT
+*       n          one_node *  const           IN
+*       depth      int         -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if marks is not
+*               a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a font the reader has installed is found by its name)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fonts_of(buf *marks, const one_node *n, int depth)
+{
+    BLK_IN(marks, buf);
+    const one_node *c;
+    one_fmt f;
+    uint32_t k;
+    int ok = 1;
+    if (!n || depth > DEPTH_MAX) return 1;
+    if (n->has_pstyle) ok = fonts_note(marks, &n->pstyle);
+    for (k = 0; ok && k < n->nruns; k++) {
+        arr_get(&f, sizeof f, &n->run_fmts, k);
+        ok = fonts_note(marks, &f);
+    }
+    for (c = n->first_child; ok && c; c = c->next) ok = fonts_of(marks, c, depth + 1);
+    return ok;
+}
+
+/*
+* Function: fonts_style
+*
+* Description: Appends the marks of a section's fonts (fonts_of) to out, in a
+*              <style> element: the server writes a rule in the place of each,
+*              or nothing (app.c, one_place), and what is left is a stylesheet.
+*              Nothing where there are no marks. 1, or 0 if out has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       out        buf *     -               IN/OUT
+*       marks      buf *     const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if out is not a
+*               valid buf or marks is not a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a font the reader has installed is found by its name)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fonts_style(buf *out, const buf *marks)
+{
+    BLK_IN(out, buf);
+    BLK_IN(marks, buf);
+    static const $DESCRIPTOR(k_open, "<style>");
+    static const $DESCRIPTOR(k_close, "</style>\n");
+    return !marks->d.dsc64$q_length ||
+           (buf_append(out, &k_open) && buf_append64(out, &marks->d) && buf_append(out, &k_close));
+}
+
 /*
 * Function: page_html
 *
@@ -3148,6 +3498,7 @@ static int box_html(buf *out, const one_node *c, uint64_t z)
 *   2026-12-21  Bruli       Claude       The title says nothing of where it lies (page_stacked)
 *   2026-12-22  Bruli       Claude       The title's note tags; the page's definitions of tags
 *   2026-12-22  Bruli       Claude       A version's article: its own address and class (ver)
+*   2026-12-23  Bruli       Claude       A version carries the marks of its fonts, inside its article
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3178,7 +3529,8 @@ static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t 
     static const $DESCRIPTOR(k_art_end, "</article>\n");
     const one_node *c, *title = NULL, *run;
     uint64_t y = 0, i = 0, k = 1;
-    int stacked;
+    buf marks;
+    int stacked, ok = 1;
     float mx = page->margin.has_x ? page->margin.x : MARGIN_X;
     float my = page->margin.has_y ? page->margin.y : MARGIN_Y;
     title = page_title(page);
@@ -3219,7 +3571,16 @@ static int page_html(buf *out, const one_doc *doc, const one_node *page, size_t 
     if (!buf_append(out, &k_cv_end)) return 0;
     if (ink_lost(page, 0) && !buf_append(out, &k_ink)) return 0;
     if (page->src_decl_id == ONE_DECL_PKG && !tag_defs(out, doc, page)) return 0;
-    return buf_append(out, &k_art_end);
+    if (ver) {
+        /* A version is asked for by itself and is one element, its
+         * article (web/onenote.js, versionOpen): the marks of its fonts
+         * are inside it. A section's pages have theirs once, after the
+         * last page (one_html_pages). */
+        buf_init(&marks, 0, 0);
+        ok = fonts_of(&marks, page, 0) && fonts_style(out, &marks);
+        buf_free(&marks);
+    }
+    return ok && buf_append(out, &k_art_end);
 }
 
 /*
@@ -3299,13 +3660,15 @@ void one_html_page_name(const one_doc *doc, size_t i, struct dsc64$descriptor *n
 *              versions with their number, data-v, and after it an entry for
 *              each version, hidden: its address, its time and who made it),
 *              then the pages, each an <article> with the place "{{@}}-n", then
-*              the rule that marks the link of the page shown. Which page is
-*              shown is the browser's to choose from the address (CSS :target -
-*              the view runs no script); the section's tab, its name and its
-*              place in the notebook are the service's to write, which knows
-*              the section's name from the host and puts the section's prefix
-*              in place of {{@}}. Returns 1, or 0 if out failed (it is sticky:
-*              out->failed).
+*              the marks of the fonts the pages' texts name, in a <style>
+*              element - the service writes a rule in each one's place, or
+*              nothing (fonts_note; onefont.h) -, then the rule that marks the
+*              link of the page shown. Which page is shown is the browser's to
+*              choose from the address (CSS :target - the view runs no script);
+*              the section's tab, its name and its place in the notebook are
+*              the service's to write, which knows the section's name from the
+*              host and puts the section's prefix in place of {{@}}. Returns 1,
+*              or 0 if out failed (it is sticky: out->failed).
 *
 * Parameters:
 *
@@ -3332,6 +3695,7 @@ void one_html_page_name(const one_doc *doc, size_t i, struct dsc64$descriptor *n
 *   2026-12-22  Bruli       Claude       A page that may change its level says so (data-i, data-d)
 *   2026-12-22  Bruli       Claude       No data-x where the section node cannot be written anew
 *   2026-12-22  Bruli       Claude       data-x also for a subpage and a page with subpages (may_leave)
+*   2026-12-23  Bruli       Claude       The marks of the pages' fonts after the pages (fonts_note)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3395,6 +3759,8 @@ int one_html_pages(const one_doc *doc, buf *out)
     size_t np = doc ? one_doc_page_count(doc) : 0, i, shown = np < ONE_HTML_MAX_PAGES ? np : ONE_HTML_MAX_PAGES;
     size_t nv, v;
     uint32_t colour = doc ? one_doc_colour(doc) : ONE_NO_COLOUR;
+    buf marks;
+    int ok = 1;
 
     if (colour != ONE_NO_COLOUR) {
         /* a COLORREF is 0x00BBGGRR: written as RRGGBB */
@@ -3452,6 +3818,14 @@ int one_html_pages(const one_doc *doc, buf *out)
         const one_node *page = one_doc_page(doc, i);
         if (page && !page_html(out, doc, page, i + 1, 0)) return 0;
     }
+    /* the fonts the pages' texts name, each marked once for the server,
+     * which knows whether its stylesheet declares the font or the page
+     * has to bring a rule of its own (fonts_note) */
+    buf_init(&marks, 0, 0);
+    for (i = 0; ok && i < shown; i++) ok = fonts_of(&marks, one_doc_page(doc, i), 0);
+    ok = ok && fonts_style(out, &marks);
+    buf_free(&marks);
+    if (!ok) return 0;
     if (shown) {
         if (!buf_append(out, &k_mark)) return 0;
         for (i = 0; i < shown; i++)
@@ -3476,8 +3850,9 @@ int one_html_pages(const one_doc *doc, buf *out)
 *              <article>, with the address "{{@}}-<page>v<ver>" - the service
 *              puts the section's prefix in place of {{@}}, as in the section's
 *              own page - and the class ver; nothing in it names an object, so
-*              nothing of it can be changed. 1; 0 if doc has no page or out
-*              failed.
+*              nothing of it can be changed. The marks of its fonts are inside
+*              the article, as its last element (page_html). 1; 0 if doc has no
+*              page or out failed.
 *
 * Parameters:
 *
@@ -3494,6 +3869,7 @@ int one_html_pages(const one_doc *doc, buf *out)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-22  Bruli       Claude       New (a page's versions)
+*   2026-12-23  Bruli       Claude       The marks of the version's fonts are in its article
 *
 * Copyright: (C) Bruli, 2026
 *

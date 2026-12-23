@@ -79,11 +79,46 @@ uint64_t plat_ticks(void);           /* .NET ticks: 100 ns since 0001-01-01
  * (system start); only differences mean anything.
  */
 uint64_t plat_mono_ms(void);
-/* Cryptographically secure random bytes: fills the block that out
- * describes (a view of the caller's memory - dsc_view(&v, key, sizeof key)),
- * all of it. 0 if the system cannot supply them - callers then refuse the
- * operation instead of using weaker ones. */
+/* Random bytes of the operating system's own generator: fills the block
+ * that out describes (a view of the caller's memory - dsc_view(&v, key,
+ * sizeof key)), all of it. 0 if the system cannot supply them. Called by
+ * rnd_bytes (rnd.h) only: the server's code takes its random bytes from
+ * there, where the entropy daemon is asked first and this generator stands
+ * in for it. */
 int plat_random(struct dsc$descriptor *out);
+
+/* The entropy daemon (base/entropyd: the service entropyd, which the
+ * package installs beside the server) as a source of random bytes.
+ *
+ * plat_entropyd_open: called once at the start, while the service is
+ * single-threaded. 1 if this platform has a daemon to ask, with where
+ * (class D) the name it is asked at, for the log; 0 if it has none - it is
+ * then never asked. Windows: 1 always; the daemon's pipe, \\.\pipe\ and
+ * the name its own setting Pipe gives (the daemon's service key; entropyd
+ * if there is none), read here once - a server that is to ask at another
+ * name is started again. The test platform: 1 if a test names a daemon's
+ * socket (posix_plat.c).
+ *
+ * plat_entropyd: out's length - 1 to 4096 bytes, the most one request of
+ * the daemon's protocol gives (base/entropyd/src/proto.h) - of random
+ * bytes from the daemon, all of them: 1. Or 0, with why (class D) what
+ * stood in the way, for the log, and out in any state - the caller fills
+ * it from elsewhere. It does not wait long for a daemon that does not
+ * answer (seconds), and it may be called on several threads at once.
+ *
+ * What is the daemon, on Windows: any program can make a pipe of a name
+ * nobody holds. A daemon that is down leaves its pipe's name free, and a
+ * program that took it would hand the server the "random" numbers of its
+ * session ids and keys. So the pipe is asked only if LocalService - the
+ * account the daemon's service runs under -, SYSTEM or the administrators
+ * own it: an owner an unprivileged program cannot give a pipe it makes.
+ * And the pipe is opened so that its server cannot act as the service
+ * (anonymous: no impersonation), whoever it is.
+ *
+ * plat_entropyd_close: called at the stop; gives back what open made. */
+int  plat_entropyd_open(struct dsc$descriptor *where);
+int  plat_entropyd(struct dsc$descriptor *out, struct dsc$descriptor *why);
+void plat_entropyd_close(void);
 /* HMAC-SHA-256 (RFC 2104) of data under key: 32 bytes into out. 0 if the
  * system's cryptography refuses - callers then do without what they
  * wanted the value for. Used to give a document's host lock an id that
@@ -126,6 +161,15 @@ int plat_stopping(void);
  * with SandboxRestrictedSids off, every worker. */
 int     plat_mkdir_job(const config *c, struct dsc$descriptor *path);
 int     plat_mkdir(const struct dsc$descriptor *path);
+/* A new directory for files of the server's own that nobody else is to
+ * read, change or add to - the copies of its fonts that it serves (app.c,
+ * "web fonts"). Made closed: on Windows with an access control list of
+ * its own - SYSTEM, the Administrators and the account that makes it, the
+ * service's; nothing inherited from the directory above; inherited by
+ * everything made inside. 1 only if this call made it: a directory - or
+ * anything else - that is there under the name already is not taken (0),
+ * so what is served from it was put there by this run of the server. */
+int     plat_mkdir_closed(const struct dsc$descriptor *path);
 /* A new file with data as its whole content; never writes into a file that
  * exists. data is a 64-bit descriptor: a file can be longer than a string. */
 int     plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descriptor *data);
@@ -201,6 +245,28 @@ typedef struct fonts_found {
 } fonts_found;
 int     plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descriptor *to, unsigned max_files,
                         uint64_t max_bytes, fonts_found *found);
+/*
+ * The font files of directory `dir`, for the web fonts of the OneNote
+ * page (app.c, "web fonts"): the full path of every file plat_fonts_copy
+ * would take - a plain file that begins like a font file; no link,
+ * nothing in a subdirectory - appended to `paths`, a line feed after
+ * each, at most max_files of them. Only where the files are: the caller
+ * reads each one (plat_read_file, with its own limit) and serves none of
+ * them - what a browser is sent is a file the server wrote
+ * (webfont.h). 0 if the directory cannot be read at all; it need not
+ * exist.
+ */
+int     plat_fonts_list(const struct dsc$descriptor *dir, buf *paths, unsigned max_files);
+/*
+ * The whole font file path, appended to into, at most max bytes - a
+ * longer file is a failure. plat_read_file for a file the system or an
+ * administrator names, not a worker: no link is followed and no
+ * directory read, but the file may have a second name (hard link). The
+ * fonts Windows comes with have one - each lies in the Fonts directory
+ * and in the component store -, and plat_read_file, whose rule is for
+ * what a worker wrote, reads none of them.
+ */
+int     plat_read_font(const struct dsc$descriptor *path, buf *into, uint64_t max);
 
 /* ---- HTTP client (WOPI host calls; Online Viewer downloads) ------------ */
 #define HTTP_MAX_XHDR 12            /* a WOPI call sends up to ten          */

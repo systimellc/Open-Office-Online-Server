@@ -79,6 +79,7 @@
  * and for each of those why.
  */
 #include "winutil.h"
+#include "rnd.h"
 #include "wframe.h"
 #include <sddl.h>
 #include <aclapi.h>
@@ -282,7 +283,11 @@ static int known_sid(WELL_KNOWN_SID_TYPE type, DWORD *sid)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       sid        DWORD *   -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Through rnd_bytes: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
 *
 * Change history:
 *
@@ -304,7 +309,7 @@ static int new_job_sid(DWORD *sid)
     mem_fill(r, 0, sizeof r);
     dsc_view(&r_d, r, sizeof r);
     dsc64_view(&r64, r, sizeof r);
-    if (!plat_random(&r_d) || !InitializeSid((PSID) sid, &auth, 4)) return 0;
+    if (!rnd_bytes(&r_d) || !InitializeSid((PSID) sid, &auth, 4)) return 0;
     /* the four sub-authorities: random numbers, each put together from its
      * bytes; the system hands out the place of each (GetSidSubAuthority) */
     for (i = 0; i < 4; i++) *GetSidSubAuthority((PSID) sid, i) = rd_le32(&r64, 4u * i);
@@ -667,6 +672,11 @@ static void rs_add(const struct dsc$descriptor_a *rs, DWORD *n, PSID sid)
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *               Changes security settings of objects (SetTokenInformation).
+*               Through build_acl, grant_jobdir, new_job_sid: changes g_evsrc,
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and g_rnd_wait; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -1400,8 +1410,9 @@ void sandbox_prepare_desktop(const config *c)
 *               (AssignProcessToJobObject, CreateProcessAsUserW, ResumeThread,
 *               TerminateJobObject, TerminateProcess).
 *               Through env_add, make_job, plat_mkdir, sandbox_open,
-*               sandbox_started: changes dsc_nul, g_evsrc, g_logdate and
-*               g_logfile; writes files, pipes or devices; creates, moves or
+*               sandbox_started: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 1 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; changes
 *               security settings of objects; writes the Event Log.
 *

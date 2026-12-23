@@ -45,10 +45,12 @@ static const unsigned char *twf_bytes(wfrd *r, size_t n)
 }
 #include "tile.h"
 #include "font.h"
+#include "webfont.h"
 #include "app.h"
 #include "uitext.h"
 #include "plat.h"
 #include "session.h"
+#include "rnd.h"
 #include "version.h"
 #include "oneauthor.h"
 
@@ -804,6 +806,72 @@ static void t_policy(void)
             if (policy_log_dir(&v)) { ok = 0; printf("       not refused: %s\n", bad[k]); }
         }
         CHECK(ok, "LogDirectory: roots, relative paths, dot names and device paths refused");
+    }
+    {
+        /* the entropy daemon's settings, as the installation takes them */
+        static const char *const hosts[] = { "ntp.metas.ch", "10.1.2.3", "2001:db8::1", "time-a.example", "A" };
+        static const char *const no_hosts[] = { "", "-ntp.example", "ntp example", "ntp\"x", "ntp;x", "ntp/x",
+                                                "ntp\\x", "ntp_x", "n\tp", "ntp.example --feed-kernel" };
+        static const char *const pipes[] = { "entropyd", "entropyd-2", "rng_1.test", "E" };
+        static const char *const no_pipes[] = { "", "-pipe", "a b", "a\\b", "\\\\.\\pipe\\entropyd", "a:b", "a\"b",
+                                                "a/b" };
+        char long_[300];
+        struct dsc$descriptor lv;
+        unsigned k;
+        int ok = 1;
+        for (k = 0; k < sizeof hosts / sizeof hosts[0]; k++) {
+            struct dsc$descriptor v = tv(hosts[k]);
+            if (!policy_entd_host(&v)) { ok = 0; printf("       not accepted: %s\n", hosts[k]); }
+        }
+        for (k = 0; k < sizeof no_hosts / sizeof no_hosts[0]; k++) {
+            struct dsc$descriptor v = tv(no_hosts[k]);
+            if (policy_entd_host(&v)) { ok = 0; printf("       not refused: %s\n", no_hosts[k]); }
+        }
+        CHECK(ok, "the entropy daemon's NTP server: a name or an address of letters, digits, full stops, hyphens "
+                  "and colons; nothing with a blank, a quotation mark, a slash or a hyphen first");
+        ok = 1;
+        for (k = 0; k < sizeof pipes / sizeof pipes[0]; k++) {
+            struct dsc$descriptor v = tv(pipes[k]);
+            if (!policy_entd_pipe(&v)) { ok = 0; printf("       not accepted: %s\n", pipes[k]); }
+        }
+        for (k = 0; k < sizeof no_pipes / sizeof no_pipes[0]; k++) {
+            struct dsc$descriptor v = tv(no_pipes[k]);
+            if (policy_entd_pipe(&v)) { ok = 0; printf("       not refused: %s\n", no_pipes[k]); }
+        }
+        CHECK(ok, "the entropy daemon's pipe: a name of letters, digits, full stops, hyphens and underscores; no "
+                  "backslash, no blank, no colon");
+        mem_fill(long_, 'a', sizeof long_);
+        dsc_view(&lv, long_, 255);
+        ok = policy_entd_host(&lv);
+        dsc_view(&lv, long_, 256);
+        ok = ok && !policy_entd_host(&lv);
+        dsc_view(&lv, long_, 100);
+        ok = ok && policy_entd_pipe(&lv);
+        dsc_view(&lv, long_, 101);
+        CHECK(ok && !policy_entd_pipe(&lv), "... a server of 255 characters and a pipe of 100, and none longer");
+        {
+            static const char *const lists[] = { "ntp.metas.ch", "ntp.metas.ch;10.1.2.3", "a;b;c", "a;b;2001:db8::1;d" };
+            static const char *const no_lists[] = { "", "a;b;c;d;e", "a;;b", ";a", "a;", "a; b", "a,b", "a;-b",
+                                                    "a;b c" };
+            ok = 1;
+            for (k = 0; k < sizeof lists / sizeof lists[0]; k++) {
+                struct dsc$descriptor v = tv(lists[k]);
+                if (!policy_entd_hosts(&v)) { ok = 0; printf("       not accepted: %s\n", lists[k]); }
+            }
+            for (k = 0; k < sizeof no_lists / sizeof no_lists[0]; k++) {
+                struct dsc$descriptor v = tv(no_lists[k]);
+                if (policy_entd_hosts(&v)) { ok = 0; printf("       not refused: %s\n", no_lists[k]); }
+            }
+            dsc_view(&lv, long_, 255);
+            ok = ok && policy_entd_hosts(&lv);
+            long_[100] = ';';
+            long_[255] = ';';
+            dsc_view(&lv, long_, 257);
+            ok = ok && !policy_entd_hosts(&lv);
+            long_[100] = long_[255] = 'a';
+            CHECK(ok, "the entropy daemon's NTP servers: one to four hosts, separated by single semicolons, 255 "
+                      "characters in all; no fifth, no empty name, no blank");
+        }
     }
     {
         struct dsc$descriptor f = tv("Report.Final.DOCX");
@@ -1741,6 +1809,345 @@ static void t_wframe(void)
         CHECK(ok && !wf_page_next(T64("", 0), &at, &rc), "wf_page_next: anything else ends the list, for good");
     }
     lib$delete_vm_zone(&zone);
+}
+
+/* ---- web fonts (src/common/webfont.c) ---------------------------------------
+ * A font file made here, table by table, so that the test says what is in
+ * it - and in which order: fontTools (test/webfont_check.py) writes a
+ * directory sorted, and the writer has to cope with one that is not. */
+static void tf_be(uint8_t *p, uint32_t v, unsigned n)
+{
+    unsigned i;
+    for (i = 0; i < n; i++) p[i] = (uint8_t) (v >> (8u * (n - 1u - i)));
+}
+
+/* the font: n tables with the tags and lengths given, in that order; every
+ * table's bytes are its number, then what the tests read is written in.
+ * fs_type and select go into OS/2, family is the name table's name 1. */
+static size_t tf_font(uint8_t *out, const char *const *tags, const unsigned *lens, unsigned n, unsigned fs_type,
+                      unsigned select, const char *family)
+{
+    size_t at = 12u + 16u * n, flen = strlen(family);
+    unsigned i, k;
+    tf_be(out, 0x00010000u, 4);
+    tf_be(out + 4, n, 2);
+    mem_fill(out + 6, 0, 6);
+    for (i = 0; i < n; i++) {
+        uint8_t *rec = out + 12u + 16u * i, *tab = out + at;
+        memcpy(rec, tags[i], 4);
+        tf_be(rec + 4, 0, 4);
+        tf_be(rec + 8, (uint32_t) at, 4);
+        tf_be(rec + 12, lens[i], 4);
+        mem_fill(tab, (int) (0x40u + i), lens[i]);
+        if (!memcmp(tags[i], "head", 4)) {
+            tf_be(tab + 16, 0x0003u, 2);                    /* flags */
+            tf_be(tab + 44, 0, 2);                          /* macStyle */
+        } else if (!memcmp(tags[i], "OS/2", 4)) {
+            tf_be(tab + 4, 400, 2);
+            tf_be(tab + 8, fs_type, 2);
+            tf_be(tab + 62, select, 2);
+        } else if (!memcmp(tags[i], "cmap", 4)) {
+            tf_be(tab, 0, 2);
+            tf_be(tab + 2, 1, 2);
+            tf_be(tab + 4, 3, 2);                           /* Windows, Unicode */
+            tf_be(tab + 6, 1, 2);
+            tf_be(tab + 8, 12, 4);
+        } else if (!memcmp(tags[i], "name", 4)) {
+            tf_be(tab, 0, 2);
+            tf_be(tab + 2, 1, 2);
+            tf_be(tab + 4, 18, 2);
+            tf_be(tab + 6, 3, 2);                           /* Windows, Unicode, English (US) */
+            tf_be(tab + 8, 1, 2);
+            tf_be(tab + 10, 0x0409, 2);
+            tf_be(tab + 12, 1, 2);                          /* name 1 */
+            tf_be(tab + 14, (uint32_t) (2u * flen), 2);
+            tf_be(tab + 16, 0, 2);
+            for (k = 0; k < flen; k++) tf_be(tab + 18 + 2u * k, (uint8_t) family[k], 2);
+        } else if (!memcmp(tags[i], "fvar", 4)) {
+            /* a variable font's axes, two records of 20 bytes from byte 16
+             * on: weights 300 to 700, widths 75.5 to 100 per cent - each
+             * value 16 bits before the point and 16 after it */
+            tf_be(tab, 0x00010000u, 4);
+            tf_be(tab + 4, 16, 2);
+            tf_be(tab + 6, 2, 2);
+            tf_be(tab + 8, 2, 2);
+            tf_be(tab + 10, 20, 2);
+            tf_be(tab + 12, 0, 4);
+            memcpy(tab + 16, "wght", 4);
+            tf_be(tab + 20, 300u << 16, 4);
+            tf_be(tab + 24, 400u << 16, 4);
+            tf_be(tab + 28, 700u << 16, 4);
+            tf_be(tab + 32, 0, 4);
+            memcpy(tab + 36, "wdth", 4);
+            tf_be(tab + 40, (75u << 16) | 0x8000u, 4);
+            tf_be(tab + 44, 100u << 16, 4);
+            tf_be(tab + 48, 100u << 16, 4);
+            tf_be(tab + 52, 0, 4);
+        }
+        at += lens[i];
+    }
+    return at;
+}
+
+/* the next k bits (at most 24) of w from bit *bit on, the lowest first: 1 and
+ * the bits in *v, or 0 where w ends before them */
+static int tf_bits(const uint8_t *w, size_t len, size_t *bit, unsigned k, unsigned *v)
+{
+    unsigned i;
+    *v = 0;
+    for (i = 0; i < k; i++, (*bit)++) {
+        if (*bit / 8u >= len) return 0;
+        *v |= (unsigned) ((w[*bit / 8u] >> (*bit % 8u)) & 1u) << i;
+    }
+    return 1;
+}
+
+/* A WOFF2 file as webfont_woff2 writes it, read with a reader of this test:
+ * the tags of its directory into tags (4 characters each, at most max), and
+ * its stream - stored meta-blocks of Brotli - unpacked into data. The number
+ * of tables, or -1 if anything is not as the format has it. */
+static int tf_woff2(const uint8_t *w, size_t len, char *tags, unsigned max, uint8_t *data, size_t *dlen)
+{
+    static const char *const known[14] = { "cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ",
+                                           "fpgm", "glyf", "loca", "prep", "CFF " };
+    size_t at = 48, bit, sum = 0, got = 0, stream, packed;
+    unsigned n, i, v, last = 0;
+    if (len < 48 || memcmp(w, "wOF2", 4) || (len & 3u)) return -1;
+    if ((((size_t) w[8] << 24) | ((size_t) w[9] << 16) | ((size_t) w[10] << 8) | w[11]) != len) return -1;
+    packed = ((size_t) w[20] << 24) | ((size_t) w[21] << 16) | ((size_t) w[22] << 8) | w[23];
+    n = ((unsigned) w[12] << 8) | w[13];
+    if (n > max) return -1;
+    for (i = 0; i < n; i++) {
+        unsigned flag;
+        if (at >= len) return -1;
+        flag = w[at++];
+        if ((flag & 63u) == 63u) {
+            if (at + 4 > len) return -1;
+            memcpy(tags + 4u * i, w + at, 4);
+            at += 4;
+        } else if ((flag & 63u) < 14u) {
+            memcpy(tags + 4u * i, known[flag & 63u], 4);
+        } else {
+            return -1;
+        }
+        /* not transformed: 3 for glyf and loca, 0 for the others */
+        if ((flag >> 6) != ((!memcmp(tags + 4u * i, "glyf", 4) || !memcmp(tags + 4u * i, "loca", 4)) ? 3u : 0u))
+            return -1;
+        v = 0;
+        do {
+            if (at >= len) return -1;
+            v = (v << 7) | (w[at] & 0x7Fu);
+        } while (w[at++] & 0x80u);
+        sum += v;
+    }
+    stream = at;
+    if (packed > len - stream) return -1;
+    /* the window's bit (0), then meta-blocks: last? - then "empty" (1) and
+     * the end; if not, how many half bytes the length takes (2 bits), the
+     * length less one, stored? (1), zeros to the next byte, the bytes */
+    bit = stream * 8u;
+    if (!tf_bits(w, len, &bit, 1, &v) || v) return -1;
+    while (!last) {
+        unsigned half, mlen;
+        if (!tf_bits(w, len, &bit, 1, &last)) return -1;
+        if (last) {
+            if (!tf_bits(w, len, &bit, 1, &v) || !v) return -1;
+        } else {
+            if (!tf_bits(w, len, &bit, 2, &half) || half > 2u) return -1;
+            half += 4u;
+            if (!tf_bits(w, len, &bit, half * 4u, &mlen)) return -1;
+            if (half > 4u && !(mlen >> (4u * (half - 1u)))) return -1;     /* a longer form than needed */
+            mlen++;
+            if (!tf_bits(w, len, &bit, 1, &v) || !v) return -1;
+            while (bit % 8u)
+                if (!tf_bits(w, len, &bit, 1, &v) || v) return -1;
+            if (bit / 8u + mlen > len || got + mlen > *dlen) return -1;
+            memcpy(data + got, w + bit / 8u, mlen);
+            got += mlen;
+            bit += 8u * (size_t) mlen;
+        }
+    }
+    at = (bit + 7u) / 8u;
+    if (at - stream != packed || ((at + 3u) & ~(size_t) 3u) != len || got != sum) return -1;
+    *dlen = got;
+    return (int) n;
+}
+
+static void t_webfont(void)
+{
+    static const char *const tags[] = { "loca", "OS/2", "DSIG", "cmap", "glyf", "head", "maxp", "name" };
+    static const unsigned lens[] = { 6, 78, 20, 24, 10, 54, 6, 60 };
+    /* a variable font: the same, and the table of its axes last */
+    static const char *const var[] = { "loca", "OS/2", "cmap", "glyf", "head", "maxp", "name", "fvar" };
+    static const unsigned var_lens[] = { 6, 78, 24, 10, 54, 6, 60, 56 };
+    size_t fvar;
+    static const char *const cff[] = { "CFF ", "OS/2", "cmap", "head", "maxp", "name" };
+    static const unsigned cff_lens[] = { 40, 78, 24, 54, 6, 60 };
+    static uint8_t font[4096], data[4096], big[70000];
+    char got[4 * 16];
+    $DESCRIPTOR_D(family);
+    $DESCRIPTOR_D(full);
+    $DESCRIPTOR_D(ps);
+    size_t len, dlen = sizeof data;
+    uint32_t look;
+    buf out;
+    int n;
+    printf("== web fonts: a font file read and written as WOFF2\n");
+    CHECK(webfont_family_fits(T32("Arial", 5)) && webfont_family_fits(T32("LM Sans Quot 8", 14)) &&
+          webfont_family_fits(T32("A_b-c 1", 7)) && webfont_family_fits(T32("SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", 31)),
+          "a family's name: letters, digits, spaces, hyphens, underscores, up to 31");
+    CHECK(!webfont_family_fits(T32("", 0)) && !webfont_family_fits(T32("SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", 32)) &&
+          !webfont_family_fits(T32(" Arial", 6)) && !webfont_family_fits(T32("Arial ", 6)) &&
+          !webfont_family_fits(T32("A&B", 3)) && !webfont_family_fits(T32("A.B", 3)) &&
+          !webfont_family_fits(T32("A\"B", 3)) && !webfont_family_fits(T32("A;B", 3)) &&
+          !webfont_family_fits(T32("A\\B", 3)) && !webfont_family_fits(T32("Sch\xC3\xB6n", 6)) &&
+          !webfont_family_fits(T32("A\nB", 3)) && !webfont_family_fits(T32("A\0B", 3)),
+          "... and nothing else: empty, 32, a space at an end, a character a stylesheet reads as its own");
+    /* the names an installed font may have, from its family's: the three
+     * ways a font's words are written (webfont.h) */
+    {
+        static const char *const fam[] = { "Arial", "Adelboden-Black", "Linotype Univers 320 CnLight", "Segoe UI",
+                                           "A - B" };
+        static const char *const want[] = {
+            "Arial\nArial Regular\n",
+            "Adelboden-Black\nAdelboden-Black Regular\nAdelboden Black\nAdelbodenBlack\n",
+            "Linotype Univers 320 CnLight\nLinotype Univers 320 CnLight Regular\nLinotype-Univers320CnLight\n"
+            "LinotypeUnivers-320CnLight\nLinotypeUnivers320-CnLight\nLinotypeUnivers320CnLight\n",
+            "Segoe UI\nSegoe UI Regular\nSegoe-UI\nSegoeUI\n",
+            "A - B\nA - B Regular\nA B\nA-B\nAB\n" };
+        size_t k;
+        int same = 1;
+        for (k = 0; k < sizeof fam / sizeof fam[0]; k++) {
+            buf_init(&out, 0, 0);
+            same = same && webfont_spellings(T32(fam[k], strlen(fam[k])), &out) &&
+                   out.d.dsc64$q_length == strlen(want[k]) && dsc64_eq(&out.d, T64(want[k], strlen(want[k])));
+            buf_free(&out);
+        }
+        CHECK(same, "the names an installed font may have, guessed from its family's name: the name, with "
+                    "\"Regular\", its words apart by blanks (a full name), together with a hyphen before each "
+                    "word in turn and together (a PostScript name) - each once, and none for a name of one word");
+    }
+    CHECK(webfont_sum(T64("", 0)) == 0xCBF29CE484222325ull && webfont_sum(T64("a", 1)) == 0xAF63DC4C8601EC8Cull &&
+          webfont_sum(T64("foobar", 6)) == 0x85944171F73967E8ull && webfont_sum(T64("foobas", 6)) != 0x85944171F73967E8ull,
+          "the sum of a copy is FNV-1a in 64 bits (its published test values)");
+    len = tf_font(font, tags, lens, 8, 8, 0x40, "Unit Font");
+    look = webfont_face(T64(font, len), 0, &family, &full, &ps);
+    CHECK(webfont_count(T64(font, len)) == 1 && (look & WEBFONT_IS) && WEBFONT_WEIGHT(look) == 400 &&
+          !(look & (WEBFONT_ITALIC | WEBFONT_SYMBOL)) && (look & WEBFONT_EMBED) == WEBFONT_EMBED_EDIT &&
+          str$compare_eql(&family, T32("Unit Font", 9)) == 0 && full.dsc$w_length == 0 && ps.dsc$w_length == 0 &&
+          !webfont_face(T64(font, len), 1, &family, &full, &ps) && family.dsc$w_length == 0,
+          "a font file: one font, its family, weight and style, what its maker allows; there is no second font");
+    buf_init(&out, 0, 0);
+    n = webfont_woff2(T64(font, len), 0, &out) ? tf_woff2((const uint8_t *) out.d.dsc64$pq_pointer,
+                                                         (size_t) out.d.dsc64$q_length, got, 16, data, &dlen) : -2;
+    CHECK(n == 7 && !memcmp(got, "OS/2cmapglyflocaheadmaxpname", 28),
+          "its WOFF2 file reads back: the tables in the font's order, loca after glyf wherever it stood, the "
+          "digital signature left out");
+    /* the stream: the tables one after the other, as they are - but bit 11 of the head table's flags */
+    {
+        size_t at = 0, i, k, head = 0;
+        int same = dlen == 78u + 24u + 10u + 6u + 54u + 6u + 60u;
+        static const unsigned order[] = { 1, 3, 4, 0, 5, 6, 7 };
+        for (i = 0; same && i < 7; i++) {
+            size_t off = 12u + 16u * 8u;
+            for (k = 0; k < order[i]; k++) off += lens[k];
+            if (order[i] == 5) head = at;
+            for (k = 0; same && k < lens[order[i]]; k++)
+                same = data[at + k] == (order[i] == 5 && k == 16 ? (font[off + k] | 0x08) : font[off + k]);
+            at += lens[order[i]];
+        }
+        CHECK(same && data[head + 16] == 0x08 && data[head + 17] == 0x03,
+              "... and every table is the font's, byte for byte, but for the bit by which a copy says that it is one");
+    }
+    buf_free(&out);
+    /* what its maker allows */
+    len = tf_font(font, tags, lens, 8, 2, 0x40, "Unit Font");
+    CHECK((webfont_face(T64(font, len), 0, &family, &full, &ps) & (WEBFONT_IS | WEBFONT_EMBED)) ==
+              (WEBFONT_IS | WEBFONT_EMBED_NO), "a restricted font is a font, and not one to give away");
+    len = tf_font(font, tags, lens, 8, 4, 0x21, "Unit Font");
+    look = webfont_face(T64(font, len), 0, &family, &full, &ps);
+    CHECK((look & WEBFONT_EMBED) == WEBFONT_EMBED_VIEW && (look & WEBFONT_ITALIC) && WEBFONT_WEIGHT(look) == 400,
+          "preview and print is for showing; italic by the OS/2 table's bit");
+    /* a font of many weights and widths says from where to where */
+    len = tf_font(font, var, var_lens, 8, 0, 0x40, "Unit Variable");
+    fvar = len - 56u;
+    CHECK(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT) == (WEBFONT_AXIS_IS | (300u << 12) | 700u) &&
+          WEBFONT_AXIS_LOW(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT)) == 300u &&
+          WEBFONT_AXIS_HIGH(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT)) == 700u &&
+          webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WIDTH) == (WEBFONT_AXIS_IS | (75u << 12) | 100u) &&
+          webfont_axis(T64(font, len), 0, 0x6F70737Au) == 0 && webfont_axis(T64(font, len), 1, WEBFONT_AXIS_WEIGHT) == 0,
+          "a variable font's axes: its weights and its widths from the least to the greatest, in whole numbers "
+          "that leave nothing out (75.5 per cent is from 75); no range for an axis it has not, nor for no font");
+    tf_be(font + fvar + 28, (700u << 16) | 1u, 4);
+    CHECK(WEBFONT_AXIS_HIGH(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT)) == 701u,
+          "... the greatest value rounded up");
+    tf_be(font + fvar + 28, 300u << 16, 4);
+    tf_be(font + fvar + 40, 0xFFFF0000u, 4);
+    CHECK(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT) == 0 && webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WIDTH) == 0,
+          "an axis of one value is no range, and neither is one that begins below zero");
+    tf_be(font + fvar + 20, 0, 4);
+    tf_be(font + fvar + 28, 1001u << 16, 4);
+    tf_be(font + fvar + 40, 50u << 16, 4);
+    tf_be(font + fvar + 48, 200u << 16, 4);
+    CHECK(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT) == 0 &&
+          webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WIDTH) == (WEBFONT_AXIS_IS | (50u << 12) | 200u),
+          "a weight of 0 or over 1000 is none a stylesheet can say: no range; a width of 50 to 200 per cent is one");
+    /* the table says more axes than it holds: only those inside it count */
+    tf_be(font + fvar + 8, 9, 2);
+    tf_be(font + 12u + 16u * 7u + 12u, 36, 4);
+    CHECK(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WIDTH) == 0 && webfont_count(T64(font, len)) == 1,
+          "a table of axes that ends after the first: the second is not read");
+    len = tf_font(font, tags, lens, 8, 8, 0x40, "Unit Font");
+    CHECK(webfont_axis(T64(font, len), 0, WEBFONT_AXIS_WEIGHT) == 0 && webfont_axis(T64("", 0), 0, WEBFONT_AXIS_WEIGHT) == 0,
+          "a font of one weight has no range");
+    /* names no page can carry, and a file that is no font */
+    len = tf_font(font, tags, lens, 8, 0, 0x40, "A\";}x{");
+    CHECK(!webfont_face(T64(font, len), 0, &family, &full, &ps) && family.dsc$w_length == 0,
+          "a family whose name would end a stylesheet's string is no font of the pages");
+    len = tf_font(font, tags, lens, 8, 0, 0x40, "Unit Font");
+    CHECK(webfont_count(T64(font, len - 1)) == 0 && webfont_count(T64(font, 11)) == 0 && webfont_count(T64("", 0)) == 0 &&
+          !webfont_face(T64(font, len - 1), 0, &family, &full, &ps),
+          "a font file cut short is no font: a table of it would end outside the file");
+    buf_init(&out, 0, 0);
+    CHECK(!webfont_woff2(T64(font, len - 1), 0, &out) && !webfont_woff2(T64(font, len), 1, &out) &&
+          out.d.dsc64$q_length == 0, "... and nothing is written of it, nor of a font the file does not have");
+    /* two tables on the same bytes: the copy would be larger than the file */
+    tf_be(font + 12 + 16 * 7 + 8, 12u + 16u * 8u, 4);
+    tf_be(font + 12 + 16 * 7 + 12, (uint32_t) (len - (12u + 16u * 8u)), 4);
+    CHECK(webfont_count(T64(font, len)) == 1 && !webfont_woff2(T64(font, len), 0, &out),
+          "tables that lie over one another: no copy, which would be longer than the font");
+    memcpy(font + 12 + 16, "loca", 4);
+    CHECK(webfont_count(T64(font, len)) == 0, "a table named twice: no font");
+    buf_free(&out);
+    /* outlines as CFF, and a table longer than one stored block's short form */
+    len = tf_font(font, cff, cff_lens, 6, 0, 0x40, "Unit CFF");
+    font[0] = 'O'; font[1] = 'T'; font[2] = 'T'; font[3] = 'O';
+    look = webfont_face(T64(font, len), 0, &family, &full, &ps);
+    buf_init(&out, 0, 0);
+    dlen = sizeof data;
+    n = webfont_woff2(T64(font, len), 0, &out) ? tf_woff2((const uint8_t *) out.d.dsc64$pq_pointer,
+                                                         (size_t) out.d.dsc64$q_length, got, 16, data, &dlen) : -2;
+    CHECK((look & WEBFONT_IS) && n == 6 && !memcmp(got, "CFF OS/2cmapheadmaxpname", 24) &&
+          !memcmp(out.d.dsc64$pq_pointer + 4, "OTTO", 4),
+          "a font with CFF outlines: taken, and its file says 'OTTO'");
+    buf_free(&out);
+    {
+        static const char *const one[] = { "OS/2", "cmap", "glyf", "head", "loca", "maxp", "name" };
+        static const unsigned one_lens[] = { 78, 24, 66000, 54, 6, 6, 60 };
+        static uint8_t back[70000];
+        size_t blen = sizeof back;
+        len = tf_font(big, one, one_lens, 7, 0, 0x40, "Unit Big");
+        buf_init(&out, 0, 0);
+        n = webfont_woff2(T64(big, len), 0, &out) ? tf_woff2((const uint8_t *) out.d.dsc64$pq_pointer,
+                                                            (size_t) out.d.dsc64$q_length, got, 16, back, &blen) : -2;
+        CHECK(n == 7 && blen == 78u + 24u + 66000u + 6u + 54u + 6u + 60u && back[78 + 24] == 0x42 &&
+              back[78 + 24 + 65999] == 0x42 && back[78 + 24 + 66000] == 0x44,
+              "a table of more than 65536 bytes: its block's length takes five half bytes, and reads back");
+        buf_free(&out);
+    }
+    str$free1_dx(&family);
+    str$free1_dx(&full);
+    str$free1_dx(&ps);
 }
 
 static void t_font(void)
@@ -3332,6 +3739,93 @@ static void t_authors(void)
     CHECK(seen == (1u << ONE_AUTHOR_COLOURS) - 1u, "sixty-four names use every colour");
 }
 
+/* test platform (posix_plat.c): a played entropy daemon - 1 gives bytes,
+ * all 0xA5; 2 gives none; 3 answers one request and then no more; 0 none.
+ * How often it has been asked. */
+int plat_test_entropyd(int play);
+
+/* 1 if every one of the n bytes at p is 0xA5: the played daemon's */
+static int from_daemon(const unsigned char *p, size_t n)
+{
+    size_t i, same = 0;
+    for (i = 0; i < n; i++) same += p[i] == 0xA5;
+    return same == n;
+}
+
+/* 1 if none of the stretches of 16 bytes at p is the played daemon's: a
+ * block of the operating system's generator has no 16 bytes of 0xA5 */
+static int from_system(const unsigned char *p, size_t n)
+{
+    size_t i;
+    int ok = 1;
+    for (i = 0; i + 16 <= n; i += 16) ok = ok && !from_daemon(p + i, 16);
+    return ok;
+}
+
+static void t_rnd(void)
+{
+    static unsigned char a[5000];
+    struct dsc$descriptor small, large;
+    dsc_view(&small, a, 32);
+    dsc_view(&large, a, sizeof a);
+    printf("rnd: the entropy daemon first, the operating system's generator behind it\n");
+    (void) plat_test_entropyd(1);
+    mem_fill(a, 0, sizeof a);
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && plat_test_entropyd(1) == 0,
+          "before the start: the operating system's generator, and the daemon is not asked");
+    rnd_start();
+    CHECK(plat_test_entropyd(1) == 1, "the start asks the daemon for the first bytes (the log says who gives them)");
+    mem_fill(a, 0, sizeof a);
+    CHECK(rnd_bytes(&small) && from_daemon(a, 32) && a[32] == 0 && plat_test_entropyd(1) == 2,
+          "32 bytes: the daemon's, and no byte behind the block");
+    CHECK(rnd_bytes(&large) && from_daemon(a, sizeof a) && plat_test_entropyd(1) == 4,
+          "5000 bytes: the daemon's, in two requests - one gives 4096 at most");
+    (void) plat_test_entropyd(3);
+    CHECK(rnd_bytes(&large) && from_system(a, sizeof a) && plat_test_entropyd(2) == 6,
+          "a daemon that gives the first part and not the second: the whole block from the operating system's "
+          "generator, none of it part one and part the other");
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && rnd_bytes(&small) && plat_test_entropyd(2) == 6,
+          "a daemon that gave none is not asked by the next requests: they do not wait for it");
+    plat_test_skew(0, RND_RETRY_FIRST_MS - 1000);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 6, "nor four seconds later");
+    plat_test_skew(0, 1001);
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && plat_test_entropyd(2) == 7 && rnd_bytes(&small) &&
+          plat_test_entropyd(2) == 7,
+          "five seconds after it gave none it is asked again - by one request, not by each");
+    plat_test_skew(0, RND_RETRY_FIRST_MS + 1);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 7, "it gave none again: five more seconds are not enough now");
+    plat_test_skew(0, RND_RETRY_FIRST_MS);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 8, "ten are");
+    plat_test_skew(0, 4 * RND_RETRY_FIRST_MS + 1);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 9, "then twenty");
+    plat_test_skew(0, 8 * RND_RETRY_FIRST_MS + 1);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 10, "forty");
+    plat_test_skew(0, RND_RETRY_MS - 1000);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 10, "and from then on a minute, no longer: not after 59 seconds");
+    plat_test_skew(0, 1001);
+    CHECK(rnd_bytes(&small) && plat_test_entropyd(2) == 11, "... after 60");
+    plat_test_skew(0, RND_RETRY_MS + 1);
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && plat_test_entropyd(1) == 12,
+          "... and after 60 again, not 120");
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && plat_test_entropyd(1) == 12,
+          "a daemon that is back is not noticed before its time is over");
+    plat_test_skew(0, RND_RETRY_MS + 1);
+    CHECK(rnd_bytes(&small) && from_daemon(a, 32) && plat_test_entropyd(1) == 13,
+          "then it is asked, gives, and its bytes are used");
+    CHECK(rnd_bytes(&small) && from_daemon(a, 32) && rnd_bytes(&small) && plat_test_entropyd(1) == 15,
+          "and it is asked by every request again");
+    (void) plat_test_entropyd(2);
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && plat_test_entropyd(1) == 16,
+          "it gives none once more");
+    plat_test_skew(0, RND_RETRY_FIRST_MS + 1);
+    CHECK(rnd_bytes(&small) && from_daemon(a, 32) && plat_test_entropyd(1) == 17,
+          "and is asked five seconds later, not a minute: the wait begins anew with every outage");
+    rnd_stop();
+    CHECK(rnd_bytes(&small) && from_system(a, 32) && plat_test_entropyd(0) == 17,
+          "after the stop: the operating system's generator");
+    mem_fill(a, 0, sizeof a);
+}
+
 int main(void)
 {
     /* The runtime checks the trailer of every block of a zone, but by
@@ -3362,6 +3856,7 @@ int main(void)
     t_wframe();
     t_editor();
     t_font();
+    t_webfont();
     t_version();
     t_http_get();
     t_token();
@@ -3369,6 +3864,7 @@ int main(void)
     t_diag();
     t_uitext();
     t_authors();
+    t_rnd();
     /* Each test above frees what it allocated. What a zone still holds
      * now, the code under test has lost: this is the leak check of the
      * product code, which LeakSanitizer cannot do (tdsc.h). */

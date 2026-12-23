@@ -22,6 +22,7 @@
  * session.c - view sessions (see session.h)
  */
 #include "session.h"
+#include "rnd.h"
 #include "text.h"
 #include "dscacc.h"   /* the table of sessions: an array descriptor (rule 21) */
 
@@ -232,7 +233,8 @@ void sess_stop(void)
 *              token has passed (wall, the system time), or it has been idle
 *              for longer than the idle limit, or it is anonymous and was not
 *              used within ANON_FIRST_USE_MS of its creation (mono, a monotonic
-*              clock); else 0.
+*              clock); else 0. A reading of the clock that is older than the
+*              session's last use is no idle time.
 *
 * Parameters:
 *
@@ -249,6 +251,7 @@ void sess_stop(void)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-23  Bruli       Claude       A clock reading older than the last use is no idle time (requests together)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -256,8 +259,17 @@ void sess_stop(void)
 static int expired(const session *s, uint64_t wall, uint64_t mono)
 {
     BLK_IN(s, session);
-    if (wall >= s->expires_ms || mono - s->last >= g_idle_ms) return 1;
-    return s->anon && !s->used && mono - s->created >= ANON_FIRST_USE_MS;
+    /* A caller reads the clock before it has the table for itself, so mono
+     * can be a moment EARLIER than the time another thread has just
+     * written into the session: that is no idle time at all, and must not
+     * be subtracted - the difference of two unsigned numbers would be an
+     * enormous one, and the session "expired" for this one request (until
+     * 1.0.1780 it was: of requests that came together, one in a hundred
+     * was answered "not found"). */
+    uint64_t idle = mono > s->last ? mono - s->last : 0u;
+    uint64_t age = mono > s->created ? mono - s->created : 0u;
+    if (wall >= s->expires_ms || idle >= g_idle_ms) return 1;
+    return s->anon && !s->used && age >= ANON_FIRST_USE_MS;
 }
 
 /*
@@ -357,8 +369,11 @@ static session *anon_victim(unsigned *slot)
 *       anon       int       -               IN
 *
 * Side effects: Changes g_evicted and g_slots.
-*               Through free_session, sess_sweep: changes w_nul; creates, moves
-*               or deletes files and directories.
+*               Through free_session, rnd_bytes, sess_sweep: changes g_evsrc,
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in, g_rnd_wait and 1 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -383,7 +398,7 @@ session *sess_new(int anon)
     sess_sweep();
     mem_fill(rnd, 0, sizeof rnd);   /* (as in wopi_corr_new) */
     dsc_view(&rnd_d, rnd, sizeof rnd);
-    if (!plat_random(&rnd_d)) return NULL;
+    if (!rnd_bytes(&rnd_d)) return NULL;
     if (!$VMS_STATUS_SUCCESS(b64_append(&id, &rnd_d, 1)) || id.dsc$w_length != SID_LEN) {
         str$free1_dx(&id);
         return NULL;
@@ -507,6 +522,7 @@ static int sid_chars(const struct dsc$descriptor *id)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       The last use never goes back; one request in a hundred was 'not found'
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -531,7 +547,9 @@ session *sess_get(const struct dsc$descriptor *id)
     if (hit && expired(hit, wall, mono)) hit = NULL;
     if (hit) {
         hit->refs++;
-        hit->last = mono;
+        /* never back: the thread that read the clock first is not always
+         * the first here (see expired()) */
+        if (mono > hit->last) hit->last = mono;
         /* the first request that names the session is the one for its
          * document: it is in use from now on (see expired()) */
         hit->used = 1;

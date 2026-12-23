@@ -82,6 +82,26 @@
     <Property Id="REG_SIDS">
       <RegistrySearch Id="rs_SIDS" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="SandboxRestrictedSids" Type="raw" Win64="yes" />
     </Property>
+    <!-- The entropy daemon's switches are not the server's: they are values
+         of the daemon's own service key, which the daemon reads at every
+         start (setup.c, entd_settings). While there is no such service -
+         after an uninstallation that kept the configuration, and on a
+         computer that had 1.0.1800 to 1.0.1820 - the installation keeps
+         them under the server's key, under Entropyd and the name: that is
+         the second property of each (..._KEPT), used where the daemon's
+         key has no such value. -->
+    <Property Id="REG_ENTROPYDRDSEED">
+      <RegistrySearch Id="rs_ENTROPYDRDSEED" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\entropyd\Parameters" Name="Rdseed" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_ENTROPYDRDSEED_KEPT">
+      <RegistrySearch Id="rs_ENTROPYDRDSEED_KEPT" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EntropydRdseed" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_ENTROPYDLOGREQUESTS">
+      <RegistrySearch Id="rs_ENTROPYDLOGREQUESTS" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\entropyd\Parameters" Name="LogRequests" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="REG_ENTROPYDLOGREQUESTS_KEPT">
+      <RegistrySearch Id="rs_ENTROPYDLOGREQUESTS_KEPT" Root="HKLM" Key="SOFTWARE\Systime\Open Office Online Server" Name="EntropydLogRequests" Type="raw" Win64="yes" />
+    </Property>
     <!-- each box starts ticked: as the command line, else the registry, else
          the default of wopisvc install (header) -->
     <SetProperty Id="CB_VIEWERHTTP" Value="1" After="AppSearch" Sequence="ui">VIEWERHTTP="1" OR (VIEWERHTTP="" AND REG_VIEWERHTTP="#1")</SetProperty>
@@ -92,6 +112,8 @@
     <SetProperty Id="CB_LOWIL" Value="1" After="AppSearch" Sequence="ui">LOWIL="1" OR (LOWIL="" AND REG_LOWIL&lt;&gt;"#0")</SetProperty>
     <SetProperty Id="CB_MITIGATIONS" Value="1" After="AppSearch" Sequence="ui">MITIGATIONS="1" OR (MITIGATIONS="" AND REG_MITIGATIONS&lt;&gt;"#0")</SetProperty>
     <SetProperty Id="CB_SIDS" Value="1" After="AppSearch" Sequence="ui">SIDS="1" OR (SIDS="" AND REG_SIDS&lt;&gt;"#0")</SetProperty>
+    <SetProperty Id="CB_ENTROPYDRDSEED" Value="1" After="AppSearch" Sequence="ui">ENTROPYDRDSEED="1" OR (ENTROPYDRDSEED="" AND REG_ENTROPYDRDSEED&lt;&gt;"#0" AND NOT (REG_ENTROPYDRDSEED="" AND REG_ENTROPYDRDSEED_KEPT="#0"))</SetProperty>
+    <SetProperty Id="CB_ENTROPYDLOGREQUESTS" Value="1" After="AppSearch" Sequence="ui">ENTROPYDLOGREQUESTS="1" OR (ENTROPYDLOGREQUESTS="" AND (REG_ENTROPYDLOGREQUESTS="#1" OR (REG_ENTROPYDLOGREQUESTS="" AND REG_ENTROPYDLOGREQUESTS_KEPT="#1")))</SetProperty>
 
     <UI Id="WopiUI">
       <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
@@ -115,7 +137,7 @@
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg">Installed AND PATCH</Publish>
       <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg">1</Publish>
       <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="OptAddressesDlg">LicenseAccepted = "1"</Publish>
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="OptStartDlg" Order="1">NOT Installed</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="OptEntropyNetDlg" Order="1">NOT Installed</Publish>
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2">Installed AND NOT PATCH</Publish>
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">Installed AND PATCH</Publish>
       <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
@@ -398,10 +420,72 @@
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="1">1</Publish>
+          <Publish Event="NewDialog" Value="OptEntropyDlg" Order="1">1</Publish>
         </Control>
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
           <Publish Event="NewDialog" Value="OptSandboxDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <!-- The entropy daemon (entropyd.exe, base\entropyd): the random number
+           source the package installs as a service of its own (setup.c,
+           entropyd_install). Its settings on Windows, all of them - on two
+           pages: the generator's on the first, its time servers (a list)
+           and its pipe on the second. They go into
+           the daemon's own service key, where it reads them at every start
+           (README, "The random number service"). -->
+      <Dialog Id="OptEntropyDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="ENTROPYDCREDITLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="Entropy credited per jitter sample, in quarter bits:" />
+        <Control Id="ENTROPYDCREDIT" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="ENTROPYDCREDIT" Text="{1024}" />
+        <Control Id="ENTROPYDCREDITHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="What the entropy daemon credits each sample of the processor's timing jitter with, in quarter bits (1 to 30). At its start it measures this computer and does not start if it finds less. Default: 4, one bit." />
+        <Control Id="ENTROPYDRDSEED" Type="CheckBox" X="20" Y="109" Width="330" Height="12" Property="CB_ENTROPYDRDSEED" CheckBoxValue="1" Text="Mix in the processor's RDSEED" />
+        <Control Id="ENTROPYDRDSEEDHelp" Type="Text" X="33" Y="122" Width="317" Height="17" NoPrefix="yes" Text="The processor's own random number generator is mixed in where it has one. It only adds: the jitter alone carries the full strength. Off: not used." />
+        <Control Id="ENTROPYDRESEEDLabel" Type="Text" X="20" Y="143" Width="330" Height="10" NoPrefix="yes" Text="Requests between two reseeds:" />
+        <Control Id="ENTROPYDRESEED" Type="Edit" X="20" Y="154" Width="330" Height="15" Property="ENTROPYDRESEED" Text="{1024}" />
+        <Control Id="ENTROPYDRESEEDHelp" Type="Text" X="20" Y="171" Width="330" Height="25" NoPrefix="yes" Text="The daemon's generator is seeded anew from fresh jitter after so many requests (1 to 65536). 1: before every request, which is prediction resistance. Default: 1." />
+        <Control Id="ENTROPYDLOGREQUESTS" Type="CheckBox" X="20" Y="200" Width="330" Height="12" Property="CB_ENTROPYDLOGREQUESTS" CheckBoxValue="1" Text="Log every request to the daemon" />
+        <Control Id="ENTROPYDLOGREQUESTSHelp" Type="Text" X="33" Y="213" Width="317" Height="17" NoPrefix="yes" Text="Each request becomes an event of the Application log, with the asking program's process id. Off: the first request and an hourly count." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Random numbers (entropyd)" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Property="ENTROPYDRDSEED" Value="1" Order="1">CB_ENTROPYDRDSEED</Publish>
+          <Publish Property="ENTROPYDRDSEED" Value="0" Order="2">NOT CB_ENTROPYDRDSEED</Publish>
+          <Publish Property="ENTROPYDLOGREQUESTS" Value="1" Order="3">CB_ENTROPYDLOGREQUESTS</Publish>
+          <Publish Property="ENTROPYDLOGREQUESTS" Value="0" Order="4">NOT CB_ENTROPYDLOGREQUESTS</Publish>
+          <Publish Event="NewDialog" Value="OptEntropyNetDlg" Order="5">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptStartDlg">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+        </Control>
+      </Dialog>
+
+      <Dialog Id="OptEntropyNetDlg" Width="370" Height="270" Title="!(loc.WelcomeDlg_Title)">
+        <Control Id="ENTROPYDNTPLabel" Type="Text" X="20" Y="52" Width="330" Height="10" NoPrefix="yes" Text="NTP servers (optional, up to four):" />
+        <Control Id="ENTROPYDNTP" Type="Edit" X="20" Y="63" Width="330" Height="15" Property="ENTROPYDNTP" Text="{1024}" />
+        <Control Id="ENTROPYDNTPHelp" Type="Text" X="20" Y="80" Width="330" Height="25" NoPrefix="yes" Text="Up to four time servers, best stratum-1 clocks, asked every 64 seconds: their differences to this clock and to each other are mixed in, never credited. none removes them." />
+        <Control Id="ENTROPYDPIPELabel" Type="Text" X="20" Y="109" Width="330" Height="10" NoPrefix="yes" Text="Pipe name:" />
+        <Control Id="ENTROPYDPIPE" Type="Edit" X="20" Y="120" Width="330" Height="15" Property="ENTROPYDPIPE" Text="{1024}" />
+        <Control Id="ENTROPYDPIPEHelp" Type="Text" X="20" Y="137" Width="330" Height="25" NoPrefix="yes" Text="The name of the pipe programs ask the daemon at, below \\.\pipe\ - letters, digits, full stops, hyphens and underscores. A program has to be told another name. Default: entropyd." />
+        <Control Id="ListNote" Type="Text" X="20" Y="166" Width="330" Height="33" NoPrefix="yes" Text="Lists: entries are separated by semicolons (;). Not by blanks: a blank can be part of an entry (the font name Times New Roman). Not by colons: a colon is part of an address (https://, a port as in :8443, an IPv6 address)." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Empty: keep what is set; on a first installation, the default." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Random numbers: clock and pipe" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="1">1</Publish>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="OptEntropyDlg">1</Publish>
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
           <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>

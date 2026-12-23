@@ -254,7 +254,9 @@ void app_tick(void);
  * The test also has the worker of its first document say which fonts
  * there are in it, and writes that down as <data>/logs/fonts.txt. fonts
  * (class D) is the line for the log about it - how many, and where the
- * names are - or empty if that worker did not answer.
+ * names are - or empty if that worker did not answer. The first list a
+ * process finds it also keeps, for the font box of the OneNote page (GET
+ * onefonts); app_stop() gives it back.
  */
 int  app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$descriptor *fonts);
 /* How long that takes at most: the test conversions (ConversionTimeoutSec
@@ -276,6 +278,21 @@ int  app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$des
  * nothing app_start() sets up; the service calls it before each
  * self-test. report: class D. */
 void app_fonts(const config *c, struct dsc$descriptor *report);
+
+/*
+ * The copies of the server's fonts that the pages of OneNote views are
+ * given (app.c, "web fonts"): made once in the life of the process, at
+ * the start of the service, in "webfonts" below the data directory -
+ * where the server shows OneNote and is not told to keep its fonts
+ * (EnableOneNote, OneNoteWebFonts). installed: the paths of the font
+ * files the system has installed for every program, a line feed after
+ * each (the service: the files it has just loaded into its session);
+ * the server's own font directory and LibreOffice's fonts are found
+ * here. report (class D): a line for the log, empty where nothing was to
+ * do. Needs nothing app_start() sets up; app_stop() frees the table and
+ * removes the directory.
+ */
+void app_webfonts(const config *c, const struct dsc64$descriptor *installed, struct dsc$descriptor *report);
 /* that directory (dir: class D); 0 if it cannot be named */
 int  app_fonts_dir(const config *c, struct dsc$descriptor *dir);
 /* FontAliases as the workers get it, as one line for the log: which font

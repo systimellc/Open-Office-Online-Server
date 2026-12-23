@@ -60,14 +60,24 @@
 #define POOL_FAILURES 2u
 #define POOL_SAMPLES  3u
 
+/* What the start check saw: pool_new leaves it in seen, an array of
+ * POOL_SEEN longwords of the caller - also, and above all, when it refuses
+ * the rate: "less than claimed" does not tell the administrator what this
+ * machine does deliver, and the pool that measured it is gone by then. */
+#define POOL_SEEN_MOST    0u   /* how often the most common of the 256 values came */
+#define POOL_SEEN_SAMPLES 1u   /* in this many samples (0: the check was not reached) */
+#define POOL_SEEN_HQ      2u   /* the highest rate, in quarter bits, the check passes on that count (0: none) */
+#define POOL_SEEN         3u
+
 /* A new pool crediting hq quarter bits per jitter sample (1 .. 32), using
  * RDSEED when rdseed is 1 and the processor has it, reseeding every every
  * requests (1 .. 65536), perso the DRBG's personalization string (any
- * length; the host and the process), into ctx (empty). SS$_NORMAL;
- * ENT$_LOWENT when the start check measures less than hq; CR$_NOISEFAIL;
- * or the zone's failure - with ctx left empty in every failure. */
+ * length; the host and the process), into ctx (empty); what the start
+ * check saw into seen (above). SS$_NORMAL; ENT$_LOWENT when the start
+ * check measures less than hq; CR$_NOISEFAIL; or the zone's failure - with
+ * ctx left empty in every failure. */
 unsigned int pool_new(struct dsc$descriptor_a *ctx, unsigned int hq, unsigned int rdseed, unsigned int every,
-                      const struct dsc64$descriptor *perso);
+                      const struct dsc64$descriptor *perso, const struct dsc$descriptor_a *seen);
 
 /* out's length of random bytes (1 .. 65536) with the additional input
  * addin: SS$_NORMAL, or CR$_NOISEFAIL with out zeroed (fail closed). */

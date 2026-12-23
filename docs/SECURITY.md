@@ -52,8 +52,9 @@ surface; this is how each is handled.
   a value that was not checked where it came in - a program error, and
   the process stops with its stack. The hosts this server serves send
   JSON Web Tokens (base64url and dots), which the rule takes.
-- The browser holds only a **session id**: 256 random bits (BCryptGenRandom),
-  compared in constant time, in the URL path (cookies would be third-party
+- The browser holds only a **session id**: 256 random bits (from the
+  entropy daemon, and from BCryptGenRandom when the daemon gives none:
+  "The random number service", below), compared in constant time, in the URL path (cookies would be third-party
   in the host's iframe).
 - **No web application firewall on the sessions.** Behind nginx with
   libmodsecurity, ModSecurity has to be off for `/oo/s/` (README, "Network
@@ -68,7 +69,9 @@ surface; this is how each is handled.
   `default-src 'none'`, styles from our origin only, frames from our origin
   only, `frame-ancestors` limited to the allowed hosts, `form-action
   'none'`, `base-uri 'none'`. Every response: `nosniff`, `Referrer-Policy:
-  no-referrer`, `Cache-Control: no-store` (documents), HSTS. Three pages
+  no-referrer`, `Cache-Control: no-store`, HSTS. Nothing is kept by a
+  browser but the static files of a build under that build's address
+  and, asked about every time, the discovery document. Three pages
   have a script - the start page, and the editor and broadcast frames
   where those are enabled; each loads one file from our origin, and no
   page has inline script.
@@ -775,6 +778,209 @@ everything above, and:
   (`lokworker.c`, `g_thumb`); the reports of changed areas that view and
   the load-time view are sent are not taken - they are moved from slide
   to slide for the painting. One of more than 256 slides is not edited.
+
+## The random number service (entropyd, from 1.0.1800)
+
+The package installs the entropy daemon of the base library as a second
+service (README, "The random number service"; the daemon's design and
+its own Zero Trust rules are in `base/entropyd/README.md`). What the
+installation adds to that:
+
+- **No rights.** The service runs as `NT AUTHORITY\LocalService` with the
+  one privilege every program has (`SeChangeNotifyPrivilege`), not as
+  SYSTEM: it makes a pipe, reads a timer and counters, and may send NTP
+  questions.
+- **Its settings are where only administrators write** (from 1.0.1830):
+  the values of the service's own key,
+  `HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters`. The
+  daemon reads them at every start and, as LocalService, cannot change
+  them; its service has no command line. (Until 1.0.1820 the settings
+  were words in the service's command line, written by the installation
+  from values of the server's key.) What it reads is data from outside to
+  it, as its command line is: a number is digits within its bounds, a
+  name is printable ASCII within its room, a list of time servers is one
+  to four names without a blank - and a value that is not is **never
+  replaced by a default**: the daemon does not start and says which value
+  it was. A random number generator that runs on a setting nobody chose
+  is worse than one that does not run, because nobody looks.
+- **What the installation writes there is checked first**, and more
+  narrowly than the daemon checks: a time server is letters, digits, full
+  stops, hyphens and colons; the pipe's name is letters, digits, full
+  stops, hyphens and underscores; neither begins with a hyphen
+  (`policy_entd_hosts`, `policy_entd_pipe`, tested in `unit`). A value
+  that is not stops the installation, with its name.
+- **Nobody else's service is touched.** A service `entropyd` that this
+  installation did not make is neither changed nor removed, and neither
+  are its settings (`EntropydService` in the configuration, which only
+  administrators can write, says whose it is).
+- **It cannot stop the server's installation**, and a daemon that does
+  not start is a warning in `install.log` - from 1.0.1830 with the
+  reason, which the daemon's service ends with as an error number of its
+  own. A server that is installed without its random number service is a
+  state an administrator has to be able to see: the installation's log
+  says it, the service is not running, and the server's own log says
+  that its random numbers come from Windows.
+- **The daemon is a program by itself**, under its own licence (GNU GPL
+  3, installed beside it); the server's programs do not link it. From
+  1.0.1830 the server asks it, through its pipe, with a client of its own
+  (`winrnd.c`: the protocol is four bytes there and a status byte and the
+  bytes back).
+
+### The server's random numbers (from 1.0.1830)
+
+Every random byte the server uses - session ids, the key of the lock
+ids, the names of the job directories, the workers' SIDs, the ids of its
+requests to a host - is asked for in one place (`rnd.c`), which asks the
+daemon and takes Windows' generator (`BCryptGenRandom`) when the daemon
+gives none. `check_projects.py` fails on a source that calls either
+generator itself.
+
+- **Why both.** The daemon's bytes rest on a noise source this product
+  measures, health-tests and conditions itself, as NIST SP 800-90B asks;
+  Windows' generator is a good one that the product cannot look into.
+  The server must not stop because a second service is down, and it must
+  not use anything weaker than Windows' generator: so that is the one
+  that stands in, and nothing else ever does. A block of random bytes is
+  the daemon's or Windows', never part one and part the other.
+- **It is never silent about which.** The log has a line at every start
+  and at every change, as a warning when the daemon gives none - once for
+  an outage, with the reason. A server that runs on Windows' generator
+  for weeks because a service did not start is visible in its log from
+  the first minute.
+- **Whose pipe it is.** A named pipe belongs to whoever makes it first.
+  While the daemon runs, that is the daemon: it makes the first instance
+  of its pipe, and only one, so no other program can have a pipe of that
+  name. While it does not run, any local program can - and would be
+  asked for the random numbers behind the server's session ids and keys.
+  The server therefore asks a pipe only if its owner is LocalService
+  (the daemon's account), SYSTEM or the administrators. Windows lets a
+  program give an object only an owner the program itself is (or one it
+  holds the right to restore files for), so an unprivileged program
+  cannot make such a pipe. What remains: another service that runs as
+  LocalService could take the name while the daemon is down. Such a
+  service is not an unprivileged program, and it gets no more than the
+  chance to hand the server bytes; the server gives it no rights (next
+  point).
+- **The pipe's server cannot act as the service.** By default the server
+  of a pipe may impersonate its client. The server opens the pipe as an
+  anonymous client (`SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS`), and
+  from 1.0.1830 so does the daemon's own client (`entropyd --get`).
+- **The pipe's name is checked before it is part of a path.** It comes
+  from the daemon's setting `Pipe`; the server takes it only if it is a
+  pipe's name (letters, digits, full stops, hyphens, underscores): a
+  value with a backslash would be a path to another device.
+- **A daemon that hangs costs seconds, once.** Every read and write on
+  the pipe has two seconds; a daemon that gave nothing is not asked again
+  for five seconds, then ten, twenty, forty and a minute, and then by one
+  request, not by all that arrive. The requests in between do not wait.
+- **What the daemon's log shows of it.** The first request the daemon
+  serves, and - where its setting `LogRequests` is on - every one, with
+  the client's process id. That switch is off by default: any local user
+  may ask the daemon, and with it each of them could write events at
+  will.
+
+### Time servers
+
+The daemon may be given up to four NTP servers. Their answers - each
+one's difference to the machine's clock and, from 1.0.1830, the servers'
+differences to each other - go into the generator's additional input and
+are **never credited as entropy**: NTP without NTS is not authenticated
+and crosses the network in the clear, so whoever is on the path can read
+an answer and delay it. The generator's strength is what the jitter
+source was measured to deliver on the machine, checked at every start;
+the time servers can add to its unpredictability and cannot be used to
+claim more. An answer is checked as untrusted data (48 bytes, a server's
+answer to the timestamp the daemon sent, whose low bits are random so
+that an off-path attacker cannot forge one), and the differences are
+subtracted unsigned: a hostile server's timestamps cannot make the
+arithmetic overflow.
+
+## Fonts given to browsers (OneNote, from 1.0.1760)
+
+The pages of a OneNote view are drawn by the browser, and the server
+gives them its fonts (README, "Fonts for the pages of OneNote"). A server
+that hands out files invites three things: being made to hand out a file
+it was not meant to, handing out a file somebody else put where it looks,
+and reading a hostile file with the service's rights. What is done about
+each:
+
+- **No path of the system is reachable.** The service reads the font
+  files - the Windows font directory, LibreOffice's, `FontsDir` - at its
+  start and serves none of them. A request names a font by a number of
+  one to four digits; the file read for it is `<number>.woff2` in the
+  service's own directory `webfonts` below the data directory. No part of
+  a request and no part of a font's path is ever part of a path that is
+  opened. A number is looked up in a table the service holds in memory;
+  one that was never given out is 404 before any file is touched.
+- **What is served is what this run of the service wrote.** The directory
+  is removed and created at every start - a link in its place is removed,
+  not followed - and removed at the stop; no copy is taken over from an
+  earlier run, and there is no cache to go wrong. It is created closed,
+  in one call: SYSTEM, the Administrators and the service's account;
+  protected against inheritance from above; inherited below. A worker is
+  not let in. The service writes into no file that exists there, keeps
+  the length and a sum of every copy in memory, opens a copy only as a
+  plain file with one name (no link, no second hard link), and sends it
+  only if length and sum are those it wrote. The sum (FNV-1a, 64 bits)
+  tells a changed file from an unchanged one; it is not a signature, and
+  does not have to be: who can write into that directory is the service
+  itself or an administrator.
+- **A font file is data from outside.** It is read by code that compares
+  every offset and length in it with the file before anything is read
+  there (`src/common/webfont.c`), through the accessors that stop the
+  process on a read outside a descriptor (coding standard 21) - so a
+  mistake of that code is a stop, not a read of other memory. The reader
+  is run on damaged font files under the sanitizers (`make
+  check-webfont`). Only the directory, the names, three numbers of the
+  `OS/2` and `head` tables, the list of character maps and the ranges of
+  a variable font's axes are read; no outline is interpreted - that is the browser's, in its own sandbox. The
+  copy holds the font's tables as they are; a font whose tables lie over
+  one another is not copied, so a copy is never larger than its font.
+  The files read are an administrator's: the fonts installed in Windows
+  for all users, LibreOffice's, and `FontsDir`.
+- **Only to a session.** The stylesheet and the fonts are answered below
+  `/oo/s/<session>/` of a OneNote view and are 404 for everything else.
+  `Access-Control-Allow-Origin: *` on a font is needed by the sandboxed
+  page of a view that reads, which has no origin, and gives nothing to
+  anyone without the session's address.
+- **Only what a font's maker allows.** A font whose embedding permission
+  is *restricted*, or of which *only bitmaps* may be embedded, is not
+  copied - wherever its file lies, the server's own font directory
+  included, and whatever is configured (from 1.0.1790; 1.0.1780 copied
+  every font of the own directory). A font that allows embedding is
+  copied: *installable*, *editable*, *preview and print*. The log line of
+  every start counts the last kind, and `logs\webfonts.txt` marks each.
+- **A copy never takes the place of a font.** A rule declares a font
+  under a name of its own (the family's name and ` @face`), and a page
+  names the family first. The server's stylesheet cannot change how a
+  font the reader has is drawn (1.0.1760 could, and did: it declared the
+  copies under the families' names).
+- **A font that may not be given is named, not sent** (from 1.0.1810). So
+  that a browser finds a font the reader has installed - the browsers on
+  Windows often do not know it by the family's name OneNote uses -, every
+  rule begins with the font's full name and its PostScript name
+  (`local()`), and a font the server keeps back has a rule with these
+  names alone. A session's stylesheet thereby tells which fonts the
+  server has that it may not give: their families, weights and styles
+  and those two names, read from the font files and let through only as
+  letters, digits, spaces, hyphens, underscores and full stops - no file
+  name, no path, no outline. A page in such a font says the family
+  anyway. A font the server does not have at all is declared by the
+  page, from its name; the name comes from the notebook, is one a style
+  attribute may carry (the same characters, without the full stop, at
+  most 31), and the server checks that again where it writes the rule.
+  `local()` fetches nothing: the page's policy (`font-src 'self'`) is
+  unchanged, and the page of a server that gives no fonts has no
+  `font-src` at all and finds the reader's own font all the same (tried
+  in Chromium, also in the sandbox of a view that reads).
+
+- **Not kept by browsers.** The stylesheet and the copies are answered
+  with `Cache-Control: no-store` (from 1.0.1790): the number of a copy
+  means another font after the next start of the service.
+
+`OneNoteWebFonts` 0 turns all of it off. Residual: the copies take the
+disk space of the fonts while the service runs (limits: 2048 fonts, 1024
+MB, 64 MB a font file); the scan reads every font file at every start.
 
 ## The service
 

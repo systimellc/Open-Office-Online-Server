@@ -126,7 +126,8 @@ extern const struct dsc$descriptor rv_external_url, rv_internal_url, rv_allowed_
     rv_allow_loopback, rv_lo_dir, rv_data_dir, rv_cert_thumbprint, rv_cert_host, rv_cert_host_int,
     rv_proof_current, rv_start_urls, rv_editing, rv_edit_timeout, rv_fonts_dir, rv_font_aliases,
     rv_cluster_dir, rv_broadcast, rv_cert_self, rv_edit_mem, rv_reading, rv_lo_book_dir,
-    rv_log_keep_days, rv_log_dir, rv_onenote, rv_onenote_edit, rv_warm, rv_warm_pct;
+    rv_log_keep_days, rv_log_dir, rv_onenote, rv_onenote_edit, rv_warm, rv_warm_pct, rv_one_webfonts,
+    rv_entd_credit, rv_entd_rdseed, rv_entd_every, rv_entd_ntp, rv_entd_pipe, rv_entd_logreq, rv_entd_service;
 
 /* removes the '\' or '/' at the end of a directory, all of them (class D,
  * in place): paths are put together with a separator of their own
@@ -256,7 +257,7 @@ int      setup_fw_check(const struct dsc$descriptor *worker_path, struct dsc$des
  * session of the caller - for the service, whose session has only those
  * that were installed when Windows started. report (class D): one line
  * for the log. Callable from the service, any number of times. */
-void     setup_fonts_session(struct dsc$descriptor *report);
+void     setup_fonts_session(struct dsc$descriptor *report, buf *paths);
 
 /* console output (UTF-8 descriptor)                                      */
 void     out_dsc(const struct dsc$descriptor *s);

@@ -788,8 +788,8 @@ static unsigned int cfg_votes(const farm_cfg *c, farm_set s)
 *              EXPECTED_VOTES and their votes, + 2) / 2, rounded down - VMS's
 *              (VOTES + 2) / 2 of the running cluster, never below its estimate
 *              (EXPECTED_VOTES + 2) / 2 at the start (vrt_farm.h): c's
-*              EXPECTED_VOTES changes only with a node that joins or leaves,
-*              so a node that is lost lowers it for nobody.
+*              EXPECTED_VOTES changes only with a node that joins or leaves, so
+*              a node that is lost lowers it for nobody.
 *
 * Parameters:
 *

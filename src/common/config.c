@@ -136,6 +136,7 @@ void config_init(config *c)
     c->broadcast = 0;
     c->onenote = 0;
     c->onenote_edit = 0;
+    c->one_webfonts = 1;
     /* sixteen LibreOffices of some 200 MB each, at most: what a server
      * that edits has to spare, and the PDF view for whoever comes after */
     c->reading_docs = 16;
@@ -1095,6 +1096,157 @@ int policy_log_dir(const struct dsc$descriptor *dir)
         names++;
     }
     return names >= need;
+}
+
+/*
+* Function: entd_word
+*
+* Description: Is text a word the entropy daemon's command line can carry as it
+*              is: 1 to max characters, each a letter, a digit or one of marks,
+*              and not a hyphen first - that would read as an option? Such a
+*              word needs no quoting, and nothing in it ends an argument or
+*              begins another.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       text       dsc$descriptor *  const           IN
+*       max        size_t            -               IN
+*       marks      dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if text or
+*               marks are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the entropy daemon's options from the installation)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int entd_word(const struct dsc$descriptor *text, size_t max, const struct dsc$descriptor *marks)
+{
+    DSC_IN(text);
+    DSC_IN(marks);
+    size_t n = text->dsc$w_length, i, k;
+    unsigned int c;
+    int ok = n >= 1 && n <= max && ch_at(text, 0) != '-';
+    for (i = 0; ok && i < n; i++) {
+        c = ch_at(text, i);
+        ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        for (k = 0; !ok && k < marks->dsc$w_length; k++) ok = c == ch_at(marks, k);
+    }
+    return ok;
+}
+
+/*
+* Function: policy_entd_host
+*
+* Description: policy_entd_host() - config.h: a name of a host or an address,
+*              as written: letters, digits, full stops, hyphens and colons (an
+*              IPv6 address has those), 255 at most - what the daemon takes for
+*              its NTP server.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       host       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if host is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the entropy daemon's options from the installation)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int policy_entd_host(const struct dsc$descriptor *host)
+{
+    DSC_IN(host);
+    static const $DESCRIPTOR(k_marks, ".-:");
+    return entd_word(host, 255, &k_marks);
+}
+
+/*
+* Function: policy_entd_hosts
+*
+* Description: policy_entd_hosts() - config.h: the daemon's NTP servers, as
+*              written - one to POLICY_ENTD_NTP_MAX hosts (policy_entd_host),
+*              separated by single semicolons, 255 characters in all: what the
+*              daemon takes for its setting NtpServer (base/entropyd,
+*              entropyd.c, ntp_list_ok - which refuses the same lists, and a
+*              blank). A list that ends with a semicolon, or has two in a row,
+*              has an empty name in it and is refused.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       list       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (up to four NTP servers)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int policy_entd_hosts(const struct dsc$descriptor *list)
+{
+    DSC_IN(list);
+    struct dsc$descriptor host;
+    size_t n = list->dsc$w_length, i, start = 0;
+    unsigned int hosts = 0;
+    int ok = n >= 1 && n <= 255;
+    /* one position past the end stands for the semicolon behind the last
+     * host: every host is checked where its end is found */
+    for (i = 0; ok && i <= n; i++) {
+        if (i == n || ch_at(list, i) == ';') {
+            dsc_part(&host, list, start, i - start);
+            ok = policy_entd_host(&host);
+            hosts++;
+            start = i + 1;
+        }
+    }
+    return ok && hosts <= POLICY_ENTD_NTP_MAX;
+}
+
+/*
+* Function: policy_entd_pipe
+*
+* Description: policy_entd_pipe() - config.h: the name of a pipe below
+*              \\.\pipe\: letters, digits, full stops, hyphens and underscores,
+*              100 at most - no backslash, which a pipe's name cannot have, and
+*              what the daemon takes for its endpoint.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (the entropy daemon's options from the installation)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int policy_entd_pipe(const struct dsc$descriptor *name)
+{
+    DSC_IN(name);
+    static const $DESCRIPTOR(k_marks, "._-");
+    return entd_word(name, 100, &k_marks);
 }
 
 /*

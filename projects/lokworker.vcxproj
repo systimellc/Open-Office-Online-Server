@@ -68,6 +68,7 @@
     <ClInclude Include="..\src\worker\loop_call.h" />
     <ClInclude Include="..\src\common\wframe.h" />
     <ClInclude Include="..\src\common\oneauthor.h" />
+    <ClInclude Include="..\src\common\onefont.h" />
     <ClInclude Include="..\src\one\onestore.h" />
     <ClInclude Include="..\src\one\onepkg.h" />
     <ClInclude Include="..\src\one\fsshttp.h" />

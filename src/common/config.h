@@ -112,6 +112,18 @@ typedef struct config {
                                      changes the notebook. Registry value
                                      "EnableOneNoteEditing", set by
                                      "wopisvc install --onenote-editing=1". */
+    int      one_webfonts;        /* the pages of a OneNote view are given
+                                     the server's fonts (app.c, "web
+                                     fonts"): copies the server writes at
+                                     its start into "webfonts" below the
+                                     data directory, declared in a
+                                     stylesheet of the view. Only with
+                                     EnableOneNote. On by default: without
+                                     it a page shows a font the reader's
+                                     machine lacks in another one. Only
+                                     fonts whose makers allow embedding
+                                     are given, whatever this says.
+                                     Registry value "OneNoteWebFonts".     */
     unsigned reading_docs;        /* the reading view (app.c): how many texts
                                      may be open in it at once, each with a
                                      LibreOffice of its own for as long as
@@ -236,6 +248,31 @@ int  policy_viewer_host(const config *c, const struct dsc$descriptor *host, int 
  * alone.
  */
 int  policy_log_dir(const struct dsc$descriptor *dir);
+
+/* The settings of the entropy daemon (base/entropyd: entropyd.exe, the
+ * random number source the package installs as a service beside the
+ * server), as the installation takes them and writes them into the
+ * registry, where the daemon reads them at every start (src/win/setup.c,
+ * entd_settings). The daemon checks what it reads itself - printable
+ * ASCII, and within its room; these are checked before they get there,
+ * and are narrower: a name the daemon would take and no resolver or pipe
+ * would is refused at the installation, with the option's name, and not
+ * at the service's start.
+ *
+ * policy_entd_host: 1 for a host's name or address the daemon may be given
+ * as an NTP server. policy_entd_hosts: 1 for its list of them, one to four,
+ * separated by semicolons. policy_entd_pipe: 1 for a name of its pipe (what
+ * follows \\.\pipe\). The limits of its two numbers - the credit of a
+ * jitter sample in quarter bits, the requests between two reseeds -
+ * below. (Until 1.0.1830 there was policy_entd_args too: the settings were
+ * the service's command line, and that put it together.) */
+#define POLICY_ENTD_CREDIT_MIN 1u
+#define POLICY_ENTD_CREDIT_MAX 30u       /* the daemon's start check cannot confirm more */
+#define POLICY_ENTD_EVERY_MAX  65536u
+#define POLICY_ENTD_NTP_MAX    4u        /* NTP servers at most (entropyd.c, NTPMAX) */
+int  policy_entd_host(const struct dsc$descriptor *host);
+int  policy_entd_hosts(const struct dsc$descriptor *list);
+int  policy_entd_pipe(const struct dsc$descriptor *name);
 
 /* May the server connect to this address? family 4: addr holds 4 bytes,
  * family 6: 16 bytes (fewer is a program error). Refused: unspecified, loopback (unless

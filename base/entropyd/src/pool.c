@@ -192,13 +192,17 @@ static void ps(const struct dsc$descriptor_a *ctx, unsigned int v, uint64_t x)
 *              with p the share of the most common, its 99% upper bound p +
 *              2.576 sqrt(p (1 - p) / (n - 1)) must not exceed 2^(-hq/4) -
 *              tested squared, without a square root: 2.576^2 p (1 - p) / (n -
-*              1) <= (2^(-hq/4) - p)^2 with p below the bound. SS$_NORMAL or
-*              ENT$_LOWENT.
+*              1) <= (2^(-hq/4) - p)^2 with p below the bound. What it saw goes
+*              into seen (pool.h): the count of the most common value, the
+*              samples, and the highest rate that same test passes on them -
+*              the bound falls as the rate rises, so the rates that pass are
+*              the ones up to it. SS$_NORMAL or ENT$_LOWENT.
 *
 * Parameters:
 *
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       ctx        dsc$descriptor_a *  const           IN
+*       seen       dsc$descriptor_a *  const           IN
 *
 * Side effects: None.
 *
@@ -206,15 +210,16 @@ static void ps(const struct dsc$descriptor_a *ctx, unsigned int v, uint64_t x)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: entropy daemon
+*   2026-12-23  Bruli       Claude       What it saw is left for the caller (the log said only "less")
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned int start_check(const struct dsc$descriptor_a *ctx)
+static unsigned int start_check(const struct dsc$descriptor_a *ctx, const struct dsc$descriptor_a *seen)
 {
     const struct dsc$descriptor_a *cnt = fld(ctx, PF_CNT), *raw = fld(ctx, PF_RAW);
     struct dsc64$descriptor v;
-    uint32_t i, k, max = 0;
+    uint32_t i, k, max = 0, holds = 0;
     double p, t, z;
     cr_wipe(cnt);
     cr_view64(&v, raw, 0, CHUNK);
@@ -228,6 +233,12 @@ static unsigned int start_check(const struct dsc$descriptor_a *ctx)
     p = (double) max / CHECKN;
     t = k_pmax[pv(ctx, PV_HQ) - 1];
     z = 2.576 * 2.576 * p * (1.0 - p) / (CHECKN - 1.0);
+    for (i = 0; i < 32; i++) {
+        if (p < k_pmax[i] && z <= (k_pmax[i] - p) * (k_pmax[i] - p)) holds = i + 1u;
+    }
+    cr_ls(seen, POOL_SEEN_MOST, max);
+    cr_ls(seen, POOL_SEEN_SAMPLES, CHECKN);
+    cr_ls(seen, POOL_SEEN_HQ, holds);
     cr_wipe(raw);
     return p < t && z <= (t - p) * (t - p) ? SS$_NORMAL : ENT$_LOWENT;
 }
@@ -311,8 +322,10 @@ void pool_free(struct dsc$descriptor_a *ctx)
 *              input the first conditioned block (and RDSEED's bytes), nonce
 *              the first 32 bytes of a second block, the personalization string
 *              perso. hq outside 1 .. 32 and every outside 1 .. 65536 are
-*              program errors. SS$_NORMAL, ENT$_LOWENT, CR$_NOISEFAIL, or the
-*              zone's failure; ctx is left empty on any failure.
+*              program errors. seen (pool.h) is zeroed first and filled by the
+*              start check, whatever it finds. SS$_NORMAL, ENT$_LOWENT,
+*              CR$_NOISEFAIL, or the zone's failure; ctx is left empty on any
+*              failure.
 *
 * Parameters:
 *
@@ -322,6 +335,7 @@ void pool_free(struct dsc$descriptor_a *ctx)
 *       rdseed     unsigned int        -               IN
 *       every      unsigned int        -               IN
 *       perso      dsc64$descriptor *  const           IN
+*       seen       dsc$descriptor_a *  const           IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if perso is not
 *               a valid descriptor.
@@ -330,25 +344,27 @@ void pool_free(struct dsc$descriptor_a *ctx)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: entropy daemon
+*   2026-12-23  Bruli       Claude       What the start check saw is handed out (seen)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 unsigned int pool_new(struct dsc$descriptor_a *ctx, unsigned int hq, unsigned int rdseed, unsigned int every,
-                      const struct dsc64$descriptor *perso)
+                      const struct dsc64$descriptor *perso, const struct dsc$descriptor_a *seen)
 {
     DSC64_IN(perso);
     struct dsc64$descriptor e, nonce;
-    unsigned int st;
+    unsigned int st, i;
     PROGRAM_ERROR_IF(hq < 1 || hq > 32, "entropy pool credit outside 1 .. 32 quarter bits");
     PROGRAM_ERROR_IF(every < 1 || every > 65536, "entropy pool reseed interval outside 1 .. 65536");
+    for (i = 0; i < POOL_SEEN; i++) cr_ls(seen, i, 0);
     st = cr_ctx_new(ctx, BLK$K_ENT_POOL, &k_layout_d);
     if (st == SS$_NORMAL) {
         ps(ctx, PV_HQ, hq);
         ps(ctx, PV_RDSEED, rdseed == 1 && noise_has_rdseed());
         ps(ctx, PV_EVERY, every);
         st = noise_new(sub(ctx, KS_NOISE), hq);
-        if (st == SS$_NORMAL) st = start_check(ctx);
+        if (st == SS$_NORMAL) st = start_check(ctx, seen);
         if (st == SS$_NORMAL) st = entropy_input(ctx, &e);
         if (st == SS$_NORMAL) {
             cr_view64(&nonce, fld(ctx, PF_RAW), 0, NOISE_BLOCK);

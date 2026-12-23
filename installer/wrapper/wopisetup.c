@@ -103,6 +103,17 @@
  * read from to pre-fill the fields (wincfg.c uses the same path) */
 #define CFG_KEY L"SOFTWARE\\Systime\\Open Office Online Server"
 
+/* The entropy daemon's settings are not the server's: they are the values
+ * of the daemon's own service key, which the daemon reads at every start
+ * (base\entropyd; setup.c, entd_settings), and the fields of its page are
+ * pre-filled from there. While there is no such service - after an
+ * uninstallation that kept the configuration, and on a computer that had
+ * 1.0.1800 to 1.0.1820 - the installation keeps them under the server's
+ * key, each under "Entropyd" and its name: a field whose value the
+ * daemon's key does not have is filled from there. */
+#define ENTD_KEY L"SYSTEM\\CurrentControlSet\\Services\\entropyd\\Parameters"
+#define ENTD_PAGE 8
+
 /* the window: a brand band down the left, a white body to its right, a
  * button bar along the bottom. Its width is fixed; its height is at least
  * WIN_H, more where the fonts need it (layout) */
@@ -120,10 +131,12 @@ enum { F_TEXT, F_LIST, F_NUM, F_BOOL };
 
 typedef struct {
     const wchar_t *prop;   /* the MSI property / wopisvc option, upper-case */
-    const wchar_t *reg;    /* the registry value to pre-fill from           */
+    const wchar_t *reg;    /* the registry value to pre-fill from: of the
+                              server's key, or - on the entropy daemon's
+                              page - of the daemon's (ENTD_KEY)             */
     const wchar_t *label;  /* shown with the control                        */
     int kind;              /* F_TEXT, F_LIST, F_NUM (digits only), F_BOOL   */
-    int page;              /* which wizard page it belongs to (1..7)        */
+    int page;              /* which wizard page it belongs to (1..8)        */
     int dflt;              /* F_BOOL only: checked (1) or not (0) while the
                               registry holds no value, i.e. on a first
                               installation - see below                      */
@@ -132,9 +145,12 @@ typedef struct {
                               package's settings pages (Options.wxs)        */
 } field;
 
-/* The settings, in display order. Pages 1..7 collect them; page 0 is the
- * welcome, page 8 the summary, page 9 the progress/finish. A handful of
- * rows per page so none scrolls.
+/* The settings, in display order. Pages 1..8 collect them; page 0 is the
+ * welcome, page 9 the summary, page 10 the progress/finish. A handful of
+ * rows per page so none scrolls. Page 8 is not the server's: it holds the
+ * options of the entropy daemon (entropyd.exe, base\entropyd), which the
+ * package installs as a service of its own - every option the daemon has
+ * on Windows (its option to feed the kernel's pool has no Windows).
  *
  * The last column, for the checkboxes. A text or number field can be left
  * empty, and empty means "keep what is set, or take the default" - wopisvc
@@ -221,16 +237,36 @@ static const field g_fields[] = {
     { L"STARTURLS", L"StartPageUrls", L"Start-page reservations (recorded by the installation)", F_LIST, 7, 0,
       L"The start-page addresses the installation reserved with HTTP.sys, recorded so that it can "
       L"release them again. Leave it empty." },
+    { L"ENTROPYDCREDIT", L"Credit", L"Entropy credited per jitter sample (quarter bits)", F_NUM, 8, 0,
+      L"What the entropy daemon credits each sample of the processor's timing jitter with, in "
+      L"quarter bits (1 to 30). At its start it measures this computer and does not start if it "
+      L"finds less. Default: 4, one bit." },
+    { L"ENTROPYDRDSEED", L"Rdseed", L"Mix in the processor's RDSEED", F_BOOL, 8, 1,
+      L"The processor's own random number generator is mixed in where it has one. It only adds: the "
+      L"jitter alone carries the full strength. Off: not used." },
+    { L"ENTROPYDRESEED", L"ReseedEvery", L"Requests between two reseeds", F_NUM, 8, 0,
+      L"The daemon's generator is seeded anew from fresh jitter after so many requests (1 to 65536). "
+      L"1: before every request, which is prediction resistance. Default: 1." },
+    { L"ENTROPYDLOGREQUESTS", L"LogRequests", L"Log every request to the daemon", F_BOOL, 8, 0,
+      L"Each request becomes an event of the Application log, with the asking program's process id. "
+      L"Off: the first request and an hourly count." },
+    { L"ENTROPYDNTP", L"NtpServer", L"NTP servers (optional, up to four, semicolon-separated)", F_LIST, 8, 0,
+      L"Up to four time servers, best stratum-1 clocks, asked every 64 seconds: their differences to "
+      L"this clock and to each other are mixed in, never credited. none removes them." },
+    { L"ENTROPYDPIPE", L"Pipe", L"Pipe name (empty: entropyd)", F_TEXT, 8, 0,
+      L"The name of the pipe programs ask the daemon at, below \\\\.\\pipe\\ - letters, digits, full "
+      L"stops, hyphens and underscores. A program has to be told another name. Default: entropyd." },
 };
 #define NFIELDS ((int) (sizeof g_fields / sizeof g_fields[0]))
 #define FIRST_PAGE 0
-#define READY_PAGE 8
-#define PROGRESS_PAGE 9
-#define NPAGES 10
+#define READY_PAGE 9
+#define PROGRESS_PAGE 10
+#define NPAGES 11
 
 static const wchar_t *const g_titles[NPAGES] = {
     L"Open Office Online Server", L"Server addresses", L"WOPI hosts", L"Certificate", L"Features",
-    L"LibreOffice and fonts", L"Limits and logging", L"Sandbox and start page", L"Ready to install", L"Installing",
+    L"LibreOffice and fonts", L"Limits and logging", L"Sandbox and start page", L"Random numbers",
+    L"Ready to install", L"Installing",
 };
 static const wchar_t *const g_subtitles[NPAGES] = {
     L"A WOPI server for SharePoint, Exchange and Skype for Business.",
@@ -241,6 +277,7 @@ static const wchar_t *const g_subtitles[NPAGES] = {
     L"Where LibreOffice and extra fonts are.",
     L"Resource limits and the log files. A field left empty keeps the current value.",
     L"How tightly the document worker is confined, and the start-page reservations.",
+    L"The entropy daemon (entropyd), installed as a service of its own. A field left empty keeps the current value.",
     L"Review and install. The Windows Installer package applies the settings.",
     L"Please wait while the package installs.",
 };
@@ -493,16 +530,17 @@ static void vm_put(void *p, size_t n)
 /*
 * Function: reg_read
 *
-* Description: one config value as text; empty if absent. A REG_DWORD is shown
-*              as its decimal digits so a number field reads "443" (the counts
-*              and switches are stored as DWORDs). Returns 1 if the value
-*              exists, 0 if it does not (or is of another type, or longer than
-*              the buffer: out is empty then, too) - the checkboxes need to
-*              tell "not set" from "set to 0".
+* Description: one value of the key key as text; empty if absent. A REG_DWORD
+*              is shown as its decimal digits so a number field reads "443"
+*              (the counts and switches are stored as DWORDs). Returns 1 if the
+*              value exists, 0 if it does not (or is of another type, or longer
+*              than the buffer: out is empty then, too) - the checkboxes need
+*              to tell "not set" from "set to 0".
 *
 * Parameters:
 *
 *       Parameter  Datatype   const/volatile  Input/Output/Both
+*       key        wchar_t *  const           IN
 *       name       wchar_t *  const           IN
 *       out        wchar_t *  -               OUT
 *       cch        DWORD      -               IN
@@ -513,19 +551,20 @@ static void vm_put(void *p, size_t n)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       Any key: the server's, and the entropy daemon's service key
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int reg_read(const wchar_t *name, wchar_t *out, DWORD cch)
+static int reg_read(const wchar_t *key, const wchar_t *name, wchar_t *out, DWORD cch)
 {
     DWORD sz = cch * (DWORD) sizeof(wchar_t), dw = 0;
     out[0] = 0;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, CFG_KEY, name, RRF_RT_REG_SZ, NULL, out, &sz) == ERROR_SUCCESS)
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ, NULL, out, &sz) == ERROR_SUCCESS)
         return 1;
     out[0] = 0;                 /* a failed call leaves the buffer undefined */
     sz = sizeof dw;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, CFG_KEY, name, RRF_RT_REG_DWORD, NULL, &dw, &sz) == ERROR_SUCCESS) {
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_DWORD, NULL, &dw, &sz) == ERROR_SUCCESS) {
         /* ten digits at most; the buffers passed here hold 1024 characters */
         return fmt_w(out, cch, L"%lu", (unsigned long) dw);
     }
@@ -537,7 +576,9 @@ static int reg_read(const wchar_t *name, wchar_t *out, DWORD cch)
 *
 * Description: Fills the wizard's fields with the settings of an existing
 *              installation, as the registry has them; a check box without a
-*              setting gets the server's default.
+*              setting gets the server's default. The entropy daemon's fields
+*              are filled from the daemon's key, and from what the server's key
+*              keeps for it where that has no such value (ENTD_KEY).
 *
 * Parameters:
 *
@@ -550,6 +591,7 @@ static int reg_read(const wchar_t *name, wchar_t *out, DWORD cch)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       The entropy daemon's fields from its own key (its settings moved there)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -558,8 +600,10 @@ static void prefill(void)
 {
     int i;
     for (i = 0; i < NFIELDS; i++) {
-        wchar_t buf[1024];
-        int set = reg_read(g_fields[i].reg, buf, 1024);
+        wchar_t buf[1024], kept[64];
+        int daemon = g_fields[i].page == ENTD_PAGE;
+        int set = reg_read(daemon ? ENTD_KEY : CFG_KEY, g_fields[i].reg, buf, 1024);
+        if (daemon && !set && fmt_w(kept, 64, L"Entropyd%ls", g_fields[i].reg)) set = reg_read(CFG_KEY, kept, buf, 1024);
         if (g_fields[i].kind == F_BOOL) {
             /* what is set, else the server's default (g_fields, last column) */
             int on = set ? buf[0] == L'1' : g_fields[i].dflt;
@@ -884,8 +928,8 @@ static void paint_frame(HDC dc)
     DrawTextW(dc, L"Open Office\nOnline Server", -1, &t, DT_WORDBREAK);
     /* the steps */
     SelectObject(dc, g_font);
-    for (i = 1; i <= 8; i++) {
-        int here = (i == g_page) || (i == 8 && g_page >= READY_PAGE);
+    for (i = 1; i <= READY_PAGE; i++) {
+        int here = (i == g_page) || (i == READY_PAGE && g_page >= READY_PAGE);
         t.left = 24; t.top = 150 + (i - 1) * 28; t.right = BAND_W - 10; t.bottom = t.top + 24;
         SetTextColor(dc, here ? RGB(255, 255, 255) : STEP_DIM_RGB);
         DrawTextW(dc, g_titles[i], -1, &t, DT_SINGLELINE | DT_END_ELLIPSIS);

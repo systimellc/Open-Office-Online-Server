@@ -30,6 +30,7 @@
 #define _GNU_SOURCE
 #include "tdsc.h"
 #include "plat.h"
+#include "rnd.h"
 #include "text.h"
 #include "font.h"
 #include "wframe.h"
@@ -51,6 +52,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -102,6 +104,100 @@ int plat_random(struct dsc$descriptor *out)
 {
     size_t n = out->dsc$w_length;
     return getrandom(out->dsc$a_pointer, n, 0) == (ssize_t) n;
+}
+
+/* ---- the entropy daemon ---------------------------------------------------
+ * The test platform has none (plat.h: plat_entropyd_open 0, and rnd.c then
+ * never asks and logs nothing), unless a test brings one:
+ *
+ * - WOPI_TEST_ENTROPYD, the path of the socket of an entropyd (the Linux
+ *   build of base/entropyd) that the end-to-end test has started: the test
+ *   server asks it as the service asks the daemon's pipe on Windows - one
+ *   request a connection, the same four bytes there, the status byte and
+ *   the bytes back (base/entropyd/src/proto.h). What Windows adds - whose
+ *   pipe it is - has no counterpart here: src/win/winrnd.c is not tested
+ *   by this.
+ * - plat_test_entropyd, with which the unit test plays a daemon: one that
+ *   gives bytes (all 0xA5, so that the test sees where a block came from),
+ *   one that gives none, and one that answers one request and then no
+ *   more. It returns how often the played daemon has been asked. */
+static char g_entd_sock[100];
+static int g_entd_play;          /* 0 no played daemon, 1 it gives, 2 it gives none, 3 it gives once more */
+static int g_entd_asked;
+
+int plat_test_entropyd(int play)
+{
+    g_entd_play = play;
+    return g_entd_asked;
+}
+
+int plat_entropyd_open(struct dsc$descriptor *where)
+{
+    const char *sock = getenv("WOPI_TEST_ENTROPYD");
+    g_entd_sock[0] = 0;
+    if (sock && strlen(sock) < sizeof g_entd_sock) strcpy(g_entd_sock, sock);
+    tset(where, g_entd_play ? "the unit test's daemon" : g_entd_sock);
+    return g_entd_play != 0 || g_entd_sock[0] != 0;
+}
+
+void plat_entropyd_close(void)
+{
+    g_entd_sock[0] = 0;
+}
+
+/* all of the n bytes at p from the socket fd, each read within two seconds:
+ * 1, or 0 with errno (0: the daemon closed the connection; ETIMEDOUT) */
+static int entd_read(int fd, unsigned char *p, size_t n)
+{
+    struct pollfd pf = { fd, POLLIN, 0 };
+    size_t done = 0;
+    ssize_t k = 1;
+    while (k > 0 && done < n) {
+        k = poll(&pf, 1, 2000);
+        if (k == 0) errno = ETIMEDOUT;
+        if (k > 0) k = read(fd, p + done, n - done);
+        if (k == 0) errno = 0;
+        if (k > 0) done += (size_t) k;
+    }
+    return done == n;
+}
+
+int plat_entropyd(struct dsc$descriptor *out, struct dsc$descriptor *why)
+{
+    size_t n = out->dsc$w_length;
+    unsigned char req[4] = { 'E', 1, (unsigned char) (n >> 8), (unsigned char) n }, status = 0xFF;
+    struct sockaddr_un sa;
+    char text[160];
+    int fd, ok = 0;
+    if (g_entd_play) {
+        ok = g_entd_play != 2;
+        g_entd_asked++;
+        if (ok) mem_fill(out->dsc$a_pointer, 0xA5, n);
+        else tset(why, "the unit test's daemon gives none");
+        if (g_entd_play == 3) g_entd_play = 2;
+        return ok;
+    }
+    mem_fill(&sa, 0, sizeof sa);
+    sa.sun_family = AF_UNIX;
+    strcpy(sa.sun_path, g_entd_sock);
+    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || connect(fd, (struct sockaddr *) &sa, sizeof sa) != 0) {
+        snprintf(text, sizeof text, "its socket %s cannot be reached: connect (errno %d)", g_entd_sock, errno);
+    } else if (write(fd, req, sizeof req) != (ssize_t) sizeof req) {
+        snprintf(text, sizeof text, "the request could not be written to its socket: write (errno %d)", errno);
+    } else if (!entd_read(fd, &status, 1)) {
+        snprintf(text, sizeof text, "its answer could not be read: read (errno %d)", errno);
+    } else if (status != 0) {
+        snprintf(text, sizeof text, status == 1 ? "it serves nothing now: its noise source failed a health test"
+                                                : "it refused the request (status %d)", status);
+    } else if (!entd_read(fd, (unsigned char *) out->dsc$a_pointer, n)) {
+        snprintf(text, sizeof text, "its answer could not be read: read (errno %d)", errno);
+    } else {
+        ok = 1;
+    }
+    if (fd >= 0) close(fd);
+    if (!ok) tset(why, text);
+    return ok;
 }
 
 /* ---- HMAC-SHA-256 -------------------------------------------------------
@@ -243,6 +339,15 @@ int plat_mkdir(const struct dsc$descriptor *path)
     return ok;
 }
 
+/* plat.h: the owner alone, and only if this call made it */
+int plat_mkdir_closed(const struct dsc$descriptor *path)
+{
+    char *f = z(path);
+    int ok = mkdir(f, 0700) == 0;
+    free(f);
+    return ok;
+}
+
 int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
 {
     unsigned char r[12];
@@ -251,7 +356,7 @@ int plat_mkdir_job(const config *c, struct dsc$descriptor *path)
     int ok;
     mem_fill(r, 0, sizeof r);
     dsc_view(&r_d, r, sizeof r);
-    if (!plat_random(&r_d)) return 0;
+    if (!rnd_bytes(&r_d)) return 0;
     (void) TSET_DX(&jobs, &c->data_dir);
     tadd(&jobs, "/jobs");
     plat_mkdir(&jobs);
@@ -282,16 +387,21 @@ int plat_write_file(const struct dsc$descriptor *path, const struct dsc64$descri
  * link, and no second name (hard link) - as on Windows, where every such
  * file goes through open_plain_file (winplat.c), so that a worker cannot
  * point the service at a file it may not read itself. -1 otherwise. */
-static int open_plain(const struct dsc$descriptor *path, struct stat *st)
+static int open_for_read(const struct dsc$descriptor *path, struct stat *st, int one_name)
 {
     char *f = z(path);
     int fd = open(f, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     free(f);
-    if (fd >= 0 && (fstat(fd, st) != 0 || !S_ISREG(st->st_mode) || st->st_nlink != 1)) {
+    if (fd >= 0 && (fstat(fd, st) != 0 || !S_ISREG(st->st_mode) || (one_name && st->st_nlink != 1))) {
         close(fd);
         fd = -1;
     }
     return fd;
+}
+
+static int open_plain(const struct dsc$descriptor *path, struct stat *st)
+{
+    return open_for_read(path, st, 1);
 }
 
 int64_t plat_file_size(const struct dsc$descriptor *path)
@@ -303,13 +413,13 @@ int64_t plat_file_size(const struct dsc$descriptor *path)
     return (int64_t) st.st_size;
 }
 
-int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
+/* the open file fd to its end into into, at most max bytes, and closed */
+static int read_whole(int fd, buf *into, uint64_t max)
 {
     unsigned char part[8192];
     struct dsc64$descriptor v;
-    struct stat st;
     uint64_t got = 0;
-    int fd = open_plain(path, &st), ok = 1;
+    int ok = 1;
     if (fd < 0) return 0;
     for (;;) {
         ssize_t k = read(fd, part, sizeof part);
@@ -321,6 +431,19 @@ int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
     }
     close(fd);
     return ok && !into->failed;
+}
+
+int plat_read_file(const struct dsc$descriptor *path, buf *into, uint64_t max)
+{
+    struct stat st;
+    return read_whole(open_plain(path, &st), into, max);
+}
+
+/* plat.h: a font file may have a second name, as the fonts of Windows have */
+int plat_read_font(const struct dsc$descriptor *path, buf *into, uint64_t max)
+{
+    struct stat st;
+    return read_whole(open_for_read(path, &st, 0), into, max);
 }
 
 /* plat.h. The tests have no DLLs: tools/mk_lang.py --blobs writes the
@@ -353,10 +476,14 @@ int plat_read_head(const struct dsc$descriptor *path, struct dsc$descriptor *hea
     return ok;
 }
 
-/* plat.h. The order of a directory is whatever readdir gives; the tests
- * that depend on which files a limit leaves out use one file. */
-int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descriptor *to, unsigned max_files,
-                    uint64_t max_bytes, fonts_found *found)
+/* The walk of plat_fonts_copy and plat_fonts_list (plat.h): with paths the
+ * full path of each font file is appended to it, a line feed after it, and
+ * nothing is copied - a name with a control character in it would not be
+ * a line, and is passed over. The order of a directory is whatever readdir
+ * gives; the tests that depend on which files a limit leaves out use one
+ * file. */
+static int fonts_walk(const struct dsc$descriptor *from, const struct dsc$descriptor *to, buf *paths,
+                      unsigned max_files, uint64_t max_bytes, fonts_found *found)
 {
     char *dir = z(from), *todir = to ? z(to) : NULL;
     DIR *d = opendir(dir);
@@ -393,7 +520,13 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
             close(in);
             continue;
         }
-        if (todir) {
+        if (paths) {
+            struct dsc$descriptor line;
+            const char *c;
+            for (c = e->d_name; ok && *c; c++) ok = (unsigned char) *c >= 0x20;
+            ok = ok && $VMS_STATUS_SUCCESS(dsc_view(&line, src, strlen(src))) && buf_append(paths, &line) &&
+                 $VMS_STATUS_SUCCESS(dsc_view(&line, "\n", 1)) && buf_append(paths, &line);
+        } else if (todir) {
             ok = snprintf(dst, sizeof dst, "%s/%s", todir, e->d_name) < (int) sizeof dst &&
                  (out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) >= 0 &&
                  write(out, head, sizeof head) == (ssize_t) sizeof head;
@@ -411,6 +544,18 @@ int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descript
     free(dir);
     free(todir);
     return d != NULL;
+}
+
+int plat_fonts_copy(const struct dsc$descriptor *from, const struct dsc$descriptor *to, unsigned max_files,
+                    uint64_t max_bytes, fonts_found *found)
+{
+    return fonts_walk(from, to, NULL, max_files, max_bytes, found);
+}
+
+int plat_fonts_list(const struct dsc$descriptor *dir, buf *paths, unsigned max_files)
+{
+    fonts_found found;
+    return fonts_walk(dir, NULL, paths, max_files, UINT64_MAX, &found) && !paths->failed;
 }
 
 static int rm_one(const char *p, const struct stat *s, int flag, struct FTW *f)

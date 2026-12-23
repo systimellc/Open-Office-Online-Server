@@ -103,10 +103,32 @@ const DESCRIPTOR_W(rv_onenote, L"EnableOneNote");
 /* the OneNote view's edit action edits text (app.c, h_onenote_save); 0 unless
  * the installer is told otherwise (install --onenote-editing=1, setup.c) */
 const DESCRIPTOR_W(rv_onenote_edit, L"EnableOneNoteEditing");
+/* the pages of a OneNote view are given the server's fonts (app.c, "web
+ * fonts"); 1 unless the value says otherwise */
+const DESCRIPTOR_W(rv_one_webfonts, L"OneNoteWebFonts");
 const DESCRIPTOR_W(rv_reading, L"ReadingViewDocuments");
 const DESCRIPTOR_W(rv_warm, L"WarmWorkers");
 const DESCRIPTOR_W(rv_warm_pct, L"WarmWorkersPercent");
 const DESCRIPTOR_W(rv_lo_book_dir, L"WorkbookLibreOfficeProgramDir");
+/* The entropy daemon (base/entropyd), which the package installs as a
+ * service of its own beside the server. Neither service reads any of
+ * these. The daemon's settings are the values of its own service's key
+ * (HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters), which it
+ * reads at every start; the six names here are where the installation
+ * keeps those settings while there is no service to hold them - what
+ * "wopisvc uninstall" saves before it removes the service, and what 1.0.1800
+ * to 1.0.1820 wrote, when the settings were the service's command line.
+ * "wopisvc install" takes them over into the service's key and removes
+ * them here (setup.c, entd_settings, entd_keep). EntropydService: 1 where
+ * this installation made the service, and may therefore change and remove
+ * it. */
+const DESCRIPTOR_W(rv_entd_credit, L"EntropydCredit");
+const DESCRIPTOR_W(rv_entd_rdseed, L"EntropydRdseed");
+const DESCRIPTOR_W(rv_entd_every, L"EntropydReseedEvery");
+const DESCRIPTOR_W(rv_entd_ntp, L"EntropydNtpServer");
+const DESCRIPTOR_W(rv_entd_pipe, L"EntropydPipe");
+const DESCRIPTOR_W(rv_entd_logreq, L"EntropydLogRequests");
+const DESCRIPTOR_W(rv_entd_service, L"EntropydService");
 
 /*
 * Function: reg_get_str
@@ -279,6 +301,9 @@ void strip_slash(struct dsc$descriptor *d)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
 *   2026-12-21  Bruli       Claude       A path that could not be put together is none, not its first part
+*   2026-12-23  Bruli       Claude       OneNoteWebFonts (the pages of OneNote views get the server's fonts)
+*   2026-12-23  Bruli       Claude       OneNoteWebFonts is a number: 0, 1, or 2 (own fonts by their makers too)
+*   2026-12-23  Bruli       Claude       OneNoteWebFonts is a switch again: one rule for every font
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -322,6 +347,7 @@ int win_load_config(config *c, struct dsc$descriptor *err)
     reg_flag(k, &rv_broadcast, &c->broadcast);
     reg_flag(k, &rv_onenote, &c->onenote);
     reg_flag(k, &rv_onenote_edit, &c->onenote_edit);
+    reg_flag(k, &rv_one_webfonts, &c->one_webfonts);   /* absent keeps the config_init default (1) */
     reg_dw(k, &rv_reading, &c->reading_docs);
     reg_dw(k, &rv_warm, &c->warm_min);
     reg_dw(k, &rv_warm_pct, &c->warm_pct);

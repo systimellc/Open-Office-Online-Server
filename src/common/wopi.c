@@ -27,6 +27,7 @@
 #include "text.h"
 #include "proof.h"
 #include "plat.h"
+#include "rnd.h"
 #include "version.h"
 
 #define CFI_MAX_BODY (1024u * 1024u)    /* CheckFileInfo is a few KiB at most */
@@ -359,6 +360,11 @@ void wopi_answer_append(struct dsc$descriptor *line, const wopi_trace *t)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
 *               valid descriptor.
+*               Through rnd_bytes: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
 *
 * Change history:
 *
@@ -386,7 +392,7 @@ int wopi_corr_new(struct dsc$descriptor *out)
     mem_fill(r_, 0, sizeof r_);
     dsc_view(&all, r_, sizeof r_);
     dsc64_view(&r, r_, sizeof r_);
-    if (!plat_random(&all)) return 0;
+    if (!rnd_bytes(&all)) return 0;
     /* RFC 4122, 4.4: version 4 in the high nibble of byte 6, the variant
      * bits 10 in byte 8 - a host that parses the value as a GUID gets one */
     wr_u8(&r, 6, (rd_u8(&r, 6) & 0x0Fu) | 0x40u);
@@ -779,8 +785,11 @@ static int add_want(http_get *g, const struct dsc$descriptor *name, struct dsc$d
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t, body is not a valid buf
 *               or t is not a valid wopi_trace.
-*               Through plat_http_get: writes files, pipes or devices; opens or
-*               creates files; sends on the network.
+*               Through plat_http_get, wopi_corr_new: changes g_evsrc,
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and g_rnd_wait; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; sends on the network; writes the Event Log.
 *
 * Change history:
 *
@@ -987,8 +996,11 @@ done:
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through call: writes files, pipes or devices; opens or creates
-*               files; sends on the network.
+*               Through call: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1061,8 +1073,11 @@ static int lock_op(const config *c, const url_t *src, const struct dsc$descripto
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through lock_op: writes files, pipes or devices; opens or
-*               creates files; sends on the network.
+*               Through lock_op: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1114,8 +1129,11 @@ int wopi_lock(const config *c, const url_t *src, const struct dsc$descriptor *to
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through lock_op: writes files, pipes or devices; opens or
-*               creates files; sends on the network.
+*               Through lock_op: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1167,8 +1185,11 @@ int wopi_refresh_lock(const config *c, const url_t *src, const struct dsc$descri
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through lock_op: writes files, pipes or devices; opens or
-*               creates files; sends on the network.
+*               Through lock_op: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1219,8 +1240,11 @@ int wopi_unlock(const config *c, const url_t *src, const struct dsc$descriptor *
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through lock_op: writes files, pipes or devices; opens or
-*               creates files; sends on the network.
+*               Through lock_op: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1271,8 +1295,11 @@ int wopi_unlock_and_relock(const config *c, const url_t *src, const struct dsc$d
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through lock_op: writes files, pipes or devices; opens or
-*               creates files; sends on the network.
+*               Through lock_op: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1322,8 +1349,11 @@ int wopi_get_lock(const config *c, const url_t *src, const struct dsc$descriptor
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through call: writes files, pipes or devices; opens or creates
-*               files; sends on the network.
+*               Through call: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -1635,9 +1665,12 @@ int wopi_cobalt_body(buf *out, const url_t *src, const struct dsc64$descriptor *
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through call, plat_remove_tree, plat_write_file: changes w_nul;
+*               Through call, plat_remove_tree, plat_write_file, wopi_corr_new:
+*               changes g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in, g_rnd_wait and 1 more;
 *               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network.
+*               and directories; opens or creates files; sends on the network;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -1940,8 +1973,11 @@ static int cfi_member(void *ctx, const struct dsc$descriptor *key, const json_va
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t, f is not a valid cfi or
 *               t is not a valid wopi_trace.
-*               Through call: writes files, pipes or devices; opens or creates
-*               files; sends on the network.
+*               Through call: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2014,8 +2050,11 @@ done:
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through call: writes files, pipes or devices; opens or creates
-*               files; sends on the network.
+*               Through call: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2110,8 +2149,11 @@ static int folder_member(void *ctx, const struct dsc$descriptor *key, const json
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
 *               Can give the memory of name back (it is empty then).
-*               Through call: writes files, pipes or devices; opens or creates
-*               files; sends on the network.
+*               Through call: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2385,8 +2427,11 @@ static int utf7_encode(const struct dsc$descriptor *in, struct dsc$descriptor *o
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config, src is not a valid url_t or t is not a valid
 *               wopi_trace.
-*               Through call: writes files, pipes or devices; opens or creates
-*               files; sends on the network.
+*               Through call: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *

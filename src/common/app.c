@@ -60,6 +60,12 @@
  *   GET  view.html, s<n>.html     the notebook, a section's pages
  *   POST onesave                  where the view edits: changed text of a
  *                                 section, saved into it (h_onenote_save)
+ *   GET  onefonts                 where the view edits: the fonts a worker
+ *                                 of this server has (h_onenote_fonts)
+ *   GET  onefonts.css             the server's fonts, declared for the pages
+ *                                 of the view (h_webfonts_css; "web fonts")
+ *   GET  f<n>.woff2               one of them, by its number: the copy the
+ *                                 server wrote at its start (h_webfont)
  *
  *   GET  /oo/static/<version>/... viewer.css, start.js, editor.css,
  *                                 editor.js, slides.js, onenote.js,
@@ -82,6 +88,7 @@
 #include "wopiblk.h"   /* the server's control block ids */
 #include "dscacc.h"    /* every byte and element through its descriptor (rule 21) */
 #include "plat.h"
+#include "rnd.h"       /* every random byte (the entropy daemon, else the system's generator) */
 #include "text.h"
 #include "url.h"
 #include "session.h"
@@ -115,6 +122,8 @@ static const $DESCRIPTOR64_A(a_logo_png, systime_logo_png);
 static const $DESCRIPTOR64_A(a_favicon_ico, favicon_ico);
 #include "lo_profile.h"
 #include "oneauthor.h" /* who wrote a paragraph of OneNote, as OneNote shows it */
+#include "webfont.h"   /* the server's fonts as the pages of a OneNote view get them */
+#include "onefont.h"   /* ... and the second name a page has for a font, which a rule declares */
 #include "font.h"
 #include "viewer.h"
 #include "version.h"
@@ -552,7 +561,11 @@ int rq_lang(rq *r)
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       r          rq *      -               IN/OUT
 *
-* Side effects: None.
+* Side effects: Through wopi_corr_new: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
 *
 * Change history:
 *
@@ -784,7 +797,9 @@ unsigned int app_new_zone(const struct dsc$descriptor *name)
 *              nosniff, Referrer-Policy no-referrer and, behind https,
 *              Strict-Transport-Security. A response whose texts were chosen by
 *              the browser's languages (rq_lang was asked) says so with Vary:
-*              Accept-Language.
+*              Accept-Language. And every response says whether it may be kept:
+*              one whose handler did not is not to be (Cache-Control:
+*              no-store).
 *
 * Parameters:
 *
@@ -797,6 +812,7 @@ unsigned int app_new_zone(const struct dsc$descriptor *name)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-23  Bruli       Claude       An answer whose handler said nothing of keeping is not kept (no-store)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -811,6 +827,17 @@ static void common_headers(rq *r)
     static const $DESCRIPTOR(hv_hsts, "max-age=31536000");
     static const $DESCRIPTOR(hn_vary, "Vary");
     static const $DESCRIPTOR(hv_vary_lang, "Accept-Language");
+    int i, said = 0;
+    /* Nothing this server answers is kept by a browser by default: what an
+     * address gives can be something else the next time - another state of
+     * a document, another start of the service. A handler that knows
+     * better says so itself, and only two do: the static files under the
+     * address of this build, which that address can never give differently
+     * (asset_cache), and the discovery document, which is asked about
+     * every time (h_discovery). An answer of which no handler said
+     * anything is one nobody has thought about, and is not kept either. */
+    for (i = 0; i < r->nh; i++) said |= str$case_blind_compare(rq_hname(r, i), &hn_cache) == 0;
+    if (!said) rq_hdr(r, &hn_cache, &hv_no_store);
     rq_hdr(r, &hn_nosniff, &hv_nosniff);
     rq_hdr(r, &hn_referrer, &hv_referrer);
     if (g_cfg->ext.https) rq_hdr(r, &hn_hsts, &hv_hsts);
@@ -1403,9 +1430,11 @@ static void log_ref_corr(int level, const struct dsc$descriptor *what, const str
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if what or
 *               detail are not a valid descriptor.
-*               Through plat_log: changes g_evsrc, g_logdate and g_logfile;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; writes the Event Log.
+*               Through plat_log, rq_ref: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and g_rnd_wait; writes files, pipes or devices; creates, moves
+*               or deletes files and directories; opens or creates files;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -2232,10 +2261,10 @@ static void token_why(struct dsc$descriptor *why, const struct dsc$descriptor *t
 *       r          rq *      -               IN/OUT
 *       mode       int       -               IN
 *
-* Side effects: Through log_ref, log_wopi, sess_new, sess_put, show_join,
-*               wopi_check_file_info and 1 more: changes g_evicted, g_evsrc,
-*               g_logdate, g_logfile, g_shows_mtx, g_shows_ready, g_slots and
-*               w_nul; writes files, pipes or devices; creates, moves or
+* Side effects: Through log_ref, log_wopi, rq_ref, sess_new, sess_put,
+*               show_join and 2 more: changes g_evicted, g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 5 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; sends on
 *               the network; writes the Event Log.
 *
@@ -2599,10 +2628,10 @@ done:
 *       r          rq *      -               IN/OUT
 *
 * Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
-*               g_logfile, g_shows_mtx, g_shows_ready, g_slots and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 5 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2626,10 +2655,10 @@ static void h_view(rq *r) { launch(r, LM_VIEW); }
 *       r          rq *      -               IN/OUT
 *
 * Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
-*               g_logfile, g_shows_mtx, g_shows_ready, g_slots and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 5 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2652,10 +2681,10 @@ static void h_edit(rq *r) { launch(r, LM_EDIT); }
 *       r          rq *      -               IN/OUT
 *
 * Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
-*               g_logfile, g_shows_mtx, g_shows_ready, g_slots and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 5 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2678,10 +2707,10 @@ static void h_present(rq *r) { launch(r, LM_PRESENT); }
 *       r          rq *      -               IN/OUT
 *
 * Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
-*               g_logfile, g_shows_mtx, g_shows_ready, g_slots and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 5 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -2709,10 +2738,10 @@ static void h_attend(rq *r) { launch(r, LM_ATTEND); }
 *       r          rq *      -               IN/OUT
 *
 * Side effects: Through launch: changes g_evicted, g_evsrc, g_logdate,
-*               g_logfile, g_shows_mtx, g_shows_ready, g_slots and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 5 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -3101,9 +3130,10 @@ done:
 *       embed      int       -               IN
 *
 * Side effects: Through log_ref, sess_new, sess_put: changes g_evicted,
-*               g_evsrc, g_logdate, g_logfile, g_slots and w_nul; writes files,
-*               pipes or devices; creates, moves or deletes files and
-*               directories; opens or creates files; writes the Event Log.
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 3 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -3375,11 +3405,12 @@ done:
 *               are not a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through fetch_url, log_ref, log_wopi, plat_unc_read,
-*               wopi_get_file: changes g_evsrc, g_logdate and g_logfile; writes
-*               files, pipes or devices; creates, moves or deletes files and
-*               directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               Through fetch_url, log_ref, log_wopi, plat_unc_read, rq_ref,
+*               wopi_get_file: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -3904,6 +3935,1256 @@ void app_fonts(const config *c, struct dsc$descriptor *report)
     str$free1_dx(&dir);
 }
 
+/* ---- web fonts: the server's fonts for the pages of a OneNote view -------------
+ *
+ * A OneNote page's text is drawn by the browser, with the fonts of the
+ * reader's machine: a text in a font that machine lacks is shown in
+ * another one. So the pages are given the server's fonts the way a web
+ * page gives its own - a stylesheet (GET onefonts.css) declares each with
+ * @font-face, and the browser fetches the ones a page uses and its machine
+ * does not have.
+ *
+ * A font the reader has is never replaced. A rule declares a font under a
+ * name of its own - the family's name and ONE_FONT_FACE (onefont.h) -,
+ * and a page names the family first and that name after it: the browser
+ * draws with the reader's own font where it knows one of that family,
+ * exactly as if the server gave none, and looks at the rule only where it
+ * does not. From 1.0.1780. In 1.0.1760 a copy was declared under the
+ * family's own name, with the installed font first in its rule (local()).
+ * But such a rule does not add to an installed family, it takes its place:
+ * the family was then what the server had declared of it and nothing else
+ * - one face where the server gave one of four, one weight of a font that
+ * has many - and readers who had the font complete saw it drawn wrongly.
+ *
+ * A font the reader has is found, also where the browser does not know it
+ * by its family's name. That is common on Windows: OneNote names a font by
+ * the family Windows' older text interface lists it in, and the browsers
+ * there sort the installed fonts into other families (onefont.h has the
+ * whole of it) - the font is installed, OneNote draws with it, and a
+ * browser asked for the family finds nothing. What a browser does find an
+ * installed font by is the font's own full name and its PostScript name,
+ * in the source of a rule: local(). So every rule begins with the two
+ * names of its font, as the font's file has them, and the reader's own
+ * font is drawn with where there is one; the server's copy comes after
+ * them and is fetched where there is none. From 1.0.1810.
+ *
+ * And a font the server has, and may not or cannot give, is declared all
+ * the same - "named": a rule with the two names and no copy. No byte of
+ * the font leaves the server; the reader who has it sees it. Until
+ * 1.0.1800 such a font had no rule at all, and a page named a rule that
+ * did not exist. A font the server does not have is declared by the page
+ * that uses it, with a guess from its name (one_place).
+ *
+ * A font that can be drawn in many weights or widths (a variable font:
+ * Bahnschrift, Segoe UI Variable) is declared with its ranges, so that its
+ * bold is the font's own and not a thickened regular.
+ *
+ * How it is done is a matter of security:
+ *
+ * - Nothing of the system is served. At the start of the service
+ *   (app_webfonts) every font file the workers have - the server's own
+ *   font directory, the ones LibreOffice brings along, the fonts Windows
+ *   has installed for all users - is read once, and each font in it that
+ *   may be given away is written anew, as a WOFF2 file of its tables
+ *   (webfont.h), into "webfonts" below the data directory. A request
+ *   names a font by a number (GET f<n>.woff2); the file that is read for
+ *   it is <number>.woff2 in that one directory - a name this program
+ *   made, with no part of the request and no part of the font's own path
+ *   in it.
+ * - Nothing is kept from one run of the service to the next. The
+ *   directory is removed with all that is in it and made again at every
+ *   start, every copy is written again, and the directory is removed
+ *   when the server stops (app_stop). No copy is ever found "still good":
+ *   a cache is a source of errors, and this one would serve files that
+ *   lay in a directory while nobody watched it.
+ * - The directory is the server's alone: made new and closed
+ *   (plat_mkdir_closed), or no font is given. And it is not taken on
+ *   trust afterwards: no file that exists there is written into
+ *   (plat_write_file), and a copy is sent only if it is a plain file
+ *   with one name (plat_read_file) that still has the length and the sum
+ *   it was written with (webfont_sum), which the server keeps in memory.
+ * - The stylesheet and the fonts are answered to a OneNote session and to
+ *   nobody else, and a browser is told to keep neither (no-store): what a
+ *   number means is decided anew at every start of the service, and a
+ *   stylesheet or a font that a browser kept from an earlier one would be
+ *   another font's.
+ * - What a rule tells of a font that is not given is its family, its
+ *   weight and style and its two names - what a page that uses the font
+ *   says of it anyway, and nothing of the server's files or paths. The
+ *   names are of letters, digits, spaces, hyphens, underscores and full
+ *   stops (webfont_face), so they stand in a rule as they are.
+ *
+ * Which fonts are given. Those whose makers allow it, and no others: every
+ * font says what may be done with it (the embedding permission, OS/2
+ * fsType), and a font that does not allow embedding - "restricted", or one
+ * of which only bitmaps may be embedded - stays on the server, wherever it
+ * is from. That holds for the server's own font directory too: 1.0.1780
+ * gave those fonts whatever their makers said, and that is not this
+ * server's to decide. A font that allows embedding is given: "installable",
+ * "editable" and "preview and print" (1.0.1760 kept the last kind back;
+ * bought fonts are often of it, and were then missing in the pages). The
+ * family must have a name a run of a page can carry (webfont_family_fits).
+ * A family's weight and style are given once: the first font found, in the
+ * order above - which is also the order of what readers' machines lack, so
+ * that a limit (WEBFONTS_MAX, WEBFONTS_BYTES_MAX) leaves out what they
+ * have anyway.
+ *
+ * Which fonts are named. Those that are fonts for a page and are not
+ * given - no embedding allowed, over a limit, a copy that could not be
+ * written -, where the font has one of the two names, once for a family's
+ * weight and style, and no more of them than WEBFONTS_MAX.
+ *
+ * What became of each font is a line of a file an administrator can read
+ * (<data>/logs/webfonts.txt): the number of its copy, or why it has none
+ * and whether it is named.
+ *
+ * What the requests read is written once: the scan takes the writing for
+ * itself with one atomic compare and exchange, and says that the table is
+ * there only when it is complete (g_wf_state, as g_one_fonts above).
+ * Until then, and on a server that is told not to (OneNoteWebFonts 0),
+ * the stylesheet is empty and no font is answered - and every font of a
+ * page is the page's to declare (one_place). Fonts installed later are
+ * given from the next start of the service on.
+ */
+#define WEBFONTS_FILES_MAX 4096u    /* font files that are read                       */
+#define WEBFONTS_MAX       2048u    /* fonts that are written                         */
+#define WEBFONTS_BYTES_MAX ((uint64_t) 1024u * 1024u * 1024u)   /* ... and their sizes
+                                     * together: what the directory may take          */
+#define WEBFONTS_NONE    0
+#define WEBFONTS_WRITING 1
+#define WEBFONTS_THERE   2
+static struct dsc$descriptor g_wf_dir = { 0, DSC$K_DTYPE_T, DSC$K_CLASS_D, NULL };   /* <data>/webfonts */
+static buf g_wf_css;        /* the stylesheet: an @font-face rule for each font          */
+static buf g_wf_names;      /* the families that are given, as the members of a JSON
+                             * list ("A","B")                                             */
+static buf g_wf_decl;       /* the families the stylesheet has a rule for - given or
+                             * named -, a line each (wf_key): a page brings no guess for
+                             * them (one_place)                                           */
+static buf g_wf_files;      /* for each number 16 bytes: the length of its file and its
+                             * sum (webfont_sum), big-endian; 0 and 0: no such file       */
+static unsigned g_wf_n;     /* the numbers given out: 0 to g_wf_n - 1                    */
+static int g_wf_state = WEBFONTS_NONE;
+
+/* what a scan counts, for its line in the log (the array of app_webfonts) */
+enum { WF_FILES = 0,    /* font files read                                               */
+       WF_NEXT,         /* the next font's number                                        */
+       WF_GIVEN,        /* fonts written                                                 */
+       WF_BYTES,        /* ... and their sizes together                                  */
+       WF_PREVIEW,      /* ... of them fonts that are for preview and print only         */
+       WF_NAMED,        /* fonts that are not given and have a rule of their names       */
+       WF_PERMIT,       /* fonts whose makers allow no embedding, and not given          */
+       WF_NOFONT,       /* damaged, without outlines, or with a name no page can carry   */
+       WF_TWICE,        /* a family's weight and style that was there already            */
+       WF_FAILED,       /* not read or not written                                       */
+       WF_MORE,         /* left out by a limit                                           */
+       WF_COUNTS };
+
+
+/*
+* Function: wf_count
+*
+* Description: Adds by to the count number which of a scan's counts.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       counts     dsc$descriptor_a *  const           IN
+*       which      size_t              -               IN
+*       by         uint64_t            -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void wf_count(const struct dsc$descriptor_a *counts, size_t which, uint64_t by)
+{
+    ARR_IN(counts);
+    arr_set_u64(counts, which, arr_u64(counts, which) + by);
+}
+
+/*
+* Function: wf_copy_path
+*
+* Description: The path of the copy number n: "<n>.woff2" in the directory dir.
+*              All of the name is this program's. 1, or 0 without memory.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dir        dsc$descriptor *  const           IN
+*       n          unsigned int      -               IN
+*       path       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir or path
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_copy_path(const struct dsc$descriptor *dir, unsigned int n, struct dsc$descriptor *path)
+{
+    DSC_IN(dir);
+    DSC_IN(path);
+    static const $DESCRIPTOR(k_ext, ".woff2");
+    return $VMS_STATUS_SUCCESS(str$concat(path, dir, &k_path_sep, DSC_END)) &&
+           $VMS_STATUS_SUCCESS(dsc_append_u64(path, n)) && $VMS_STATUS_SUCCESS(str$append(path, &k_ext));
+}
+
+/*
+* Function: wf_put64
+*
+* Description: Appends v to b as eight bytes, the highest first - a number of
+*              the table of copies (g_wf_files). 1, or 0 if b did not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       b          buf *     -               IN/OUT
+*       v          uint64_t  -               IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if b is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_put64(buf *b, uint64_t v)
+{
+    BLK_IN(b, buf);
+    uint8_t raw_[8];
+    $BYTES64(raw, raw_);
+    wr_be64(&raw, 0, v);
+    return buf_append64(b, &raw);
+}
+
+/*
+* Function: wf_key
+*
+* Description: The line a font has in a scan's notes (wf_once, wf_has), into
+*              line: the family's name in small letters - a family is the same
+*              in any case of its letters, as a browser takes it -, the weight,
+*              whether it is italic, and with byname that the note is of a rule
+*              of the font's names alone, not of a copy; a line feed before and
+*              after it, so that a whole line is found and no part of a longer
+*              one. With weight 0 the line is the family's alone. 1, or 0
+*              without memory.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       line       dsc$descriptor *  -               IN/OUT
+*       family     dsc$descriptor *  const           IN
+*       weight     unsigned int      -               IN
+*       italic     int               -               IN
+*       byname     int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if line or
+*               family are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New, out of wf_once: a note is also asked for without making it (wf_has)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_key(struct dsc$descriptor *line, const struct dsc$descriptor *family, unsigned int weight, int italic,
+                  int byname)
+{
+    DSC_IN(line);
+    DSC_IN(family);
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(k_slash, "/");
+    static const $DESCRIPTOR(k_italic, "i");
+    static const $DESCRIPTOR(k_byname, "n");
+    static const $DESCRIPTOR(k_none, "");
+    size_t i;
+    int ok = $VMS_STATUS_SUCCESS(str$concat(line, &k_nl, family, &k_slash, DSC_END)) &&
+             $VMS_STATUS_SUCCESS(dsc_append_u64(line, weight)) &&
+             $VMS_STATUS_SUCCESS(str$concat(line, line, italic ? &k_italic : &k_slash, byname ? &k_byname : &k_none,
+                                            &k_nl, DSC_END));
+    for (i = 0; ok && i < line->dsc$w_length; i++) {
+        unsigned int c = ch_at(line, i);
+        if (c >= 'A' && c <= 'Z') ch_put(line, i, c + ('a' - 'A'));
+    }
+    return ok;
+}
+
+/*
+* Function: wf_has
+*
+* Description: 1 if seen has the note of a family's font of that weight and
+*              style (wf_key; with weight 0 of the family alone), 0 if not -
+*              and nothing is noted.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       seen       buf *             const           IN
+*       family     dsc$descriptor *  const           IN
+*       weight     unsigned int      -               IN
+*       italic     int               -               IN
+*       byname     int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if family is
+*               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if seen is not
+*               a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (which families the stylesheet has a rule for: one_place asks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_has(const buf *seen, const struct dsc$descriptor *family, unsigned int weight, int italic, int byname)
+{
+    BLK_IN(seen, buf);
+    DSC_IN(family);
+    $DESCRIPTOR_D(line);
+    int has = wf_key(&line, family, weight, italic, byname) && dsc64_find(&seen->d, 0, &line) != DSC64_NONE;
+    str$free1_dx(&line);
+    return has;
+}
+
+/*
+* Function: wf_once
+*
+* Description: 1 if a family's font of that weight and style is the first of
+*              its kind in this scan, and notes it in seen; 0 if seen has it
+*              already (or the note could not be made). With weight 0 the
+*              question is for the family alone - its name in the list of the
+*              families that are given, or among those the stylesheet has a
+*              rule for. With byname the note is of a rule of the font's names
+*              alone and not of a copy: the two are told apart (wf_key).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       seen       buf *             -               IN/OUT
+*       family     dsc$descriptor *  const           IN
+*       weight     unsigned int      -               IN
+*       italic     int               -               IN
+*       byname     int               -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if family is
+*               not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if seen is not
+*               a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       The line through wf_key; a rule of names alone has a note of its own
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_once(buf *seen, const struct dsc$descriptor *family, unsigned int weight, int italic, int byname)
+{
+    BLK_IN(seen, buf);
+    DSC_IN(family);
+    $DESCRIPTOR_D(line);
+    int first = wf_key(&line, family, weight, italic, byname) && dsc64_find(&seen->d, 0, &line) == DSC64_NONE &&
+                buf_append(seen, &line);
+    str$free1_dx(&line);
+    return first;
+}
+
+/*
+* Function: wf_range
+*
+* Description: Appends to css the value of a rule's descriptor for a font: the
+*              one number at where range says that the font has no such axis,
+*              the axis' two ends where it has - "300 700" -, each followed by
+*              unit ("%" for a width, nothing for a weight). 1, or 0 if css did
+*              not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       css        buf *             -               IN/OUT
+*       range      uint32_t          -               IN
+*       at         unsigned int      -               IN
+*       unit       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if unit is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if css is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a variable font is declared with its ranges)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_range(buf *css, uint32_t range, unsigned int at, const struct dsc$descriptor *unit)
+{
+    BLK_IN(css, buf);
+    DSC_IN(unit);
+    static const $DESCRIPTOR(k_space, " ");
+    int ok;
+    if (range & WEBFONT_AXIS_IS)
+        ok = buf_append_u64(css, WEBFONT_AXIS_LOW(range)) && buf_append(css, unit) && buf_append(css, &k_space) &&
+             buf_append_u64(css, WEBFONT_AXIS_HIGH(range)) && buf_append(css, unit);
+    else
+        ok = buf_append_u64(css, at) && buf_append(css, unit);
+    return ok;
+}
+
+/*
+* Function: wf_local
+*
+* Description: Appends to css a source of a rule that names an installed font:
+*              local("name"), after a comma where the rule has a source before
+*              it (after). A browser takes such a source where the reader's
+*              machine has a font whose full name or PostScript name is name.
+*              The name is of letters, digits, spaces, hyphens, underscores and
+*              full stops (webfont_face; a family's name: webfont_family_fits),
+*              so it stands between the quotation marks as it is. 1, or 0 if
+*              css did not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       css        buf *             -               IN/OUT
+*       after      int               -               IN
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if css is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a font the reader has installed is found by its names)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_local(buf *css, int after, const struct dsc$descriptor *name)
+{
+    BLK_IN(css, buf);
+    DSC_IN(name);
+    static const $DESCRIPTOR(k_comma, ",");
+    static const $DESCRIPTOR(k_local, "local(\"");
+    static const $DESCRIPTOR(k_end, "\")");
+    return (!after || buf_append(css, &k_comma)) && buf_append(css, &k_local) && buf_append(css, name) &&
+           buf_append(css, &k_end);
+}
+
+/*
+* Function: wf_rule
+*
+* Description: Appends to css the rule that declares a font: under the name
+*              pages ask for a rule by - the family's name and ONE_FONT_FACE,
+*              never the family's own name, which would replace the font of a
+*              reader who has it (onefont.h) -, its weight and style, and where
+*              a browser finds it. First on the reader's own machine, by the
+*              font's full name and by its PostScript name where that is
+*              another one (full, ps; either may be empty): a font that is
+*              installed is drawn with, also where the browser does not know it
+*              by its family. Then, with copy, the server's copy number n
+*              (f<n>.woff2, beside the stylesheet), which is fetched where the
+*              machine has no such font. Without copy the rule has the names
+*              alone - a font the server may not or cannot give. A font that
+*              can be drawn in many weights is declared with all of them
+*              (weights), one of many widths with those as well (widths): the
+*              browser then draws a bold text with the font's own bold. Text is
+*              shown in another font until a copy has come (font-display:
+*              swap). The family's name is of letters, digits, spaces, hyphens
+*              and underscores only (webfont.h), so it stands in the rule as it
+*              is. A rule that would have no source is not written. 1, or 0 if
+*              css did not take it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       css        buf *             -               IN/OUT
+*       family     dsc$descriptor *  const           IN
+*       look       uint32_t          -               IN
+*       weights    uint32_t          -               IN
+*       widths     uint32_t          -               IN
+*       full       dsc$descriptor *  const           IN
+*       ps         dsc$descriptor *  const           IN
+*       copy       int               -               IN
+*       n          unsigned int      -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if family, full
+*               or ps are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if css is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       A name of its own, no installed font; a variable font's ranges
+*   2026-12-23  Bruli       Claude       The reader's own font first, by its two names; a rule without a copy
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_rule(buf *css, const struct dsc$descriptor *family, uint32_t look, uint32_t weights, uint32_t widths,
+                   const struct dsc$descriptor *full, const struct dsc$descriptor *ps, int copy, unsigned int n)
+{
+    BLK_IN(css, buf);
+    DSC_IN(family);
+    DSC_IN(full);
+    DSC_IN(ps);
+    static const $DESCRIPTOR(c_family, "@font-face{font-family:\"");
+    static const $DESCRIPTOR(c_weight, ONE_FONT_FACE "\";font-weight:");
+    static const $DESCRIPTOR(c_stretch, ";font-stretch:");
+    static const $DESCRIPTOR(c_normal, ";font-style:normal;font-display:swap;src:");
+    static const $DESCRIPTOR(c_italic, ";font-style:italic;font-display:swap;src:");
+    static const $DESCRIPTOR(c_comma, ",");
+    static const $DESCRIPTOR(c_url, "url(f");
+    static const $DESCRIPTOR(c_url_end, ".woff2) format(\"woff2\")");
+    static const $DESCRIPTOR(c_end, "}\n");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(k_percent, "%");
+    /* the PostScript name is a source of its own where it is not the full
+     * name once more (a browser compares either without regard to case) */
+    int first = full->dsc$w_length != 0;
+    int second = ps->dsc$w_length != 0 && (!first || str$case_blind_compare(full, ps) != 0);
+    int ok = 1;
+    if (first || second || copy) {
+        ok = buf_append(css, &c_family) && buf_append(css, family) && buf_append(css, &c_weight) &&
+             wf_range(css, weights, WEBFONT_WEIGHT(look), &k_none) &&
+             (!(widths & WEBFONT_AXIS_IS) || (buf_append(css, &c_stretch) && wf_range(css, widths, 100u, &k_percent))) &&
+             buf_append(css, (look & WEBFONT_ITALIC) ? &c_italic : &c_normal);
+        if (ok && first) ok = wf_local(css, 0, full);
+        if (ok && second) ok = wf_local(css, first, ps);
+        if (ok && copy)
+            ok = (!(first || second) || buf_append(css, &c_comma)) && buf_append(css, &c_url) &&
+                 buf_append_u64(css, n) && buf_append(css, &c_url_end);
+        ok = ok && buf_append(css, &c_end);
+    }
+    return ok;
+}
+
+/*
+* Function: wf_line
+*
+* Description: Appends to list the line of one font for the file an
+*              administrator reads (logs/webfonts.txt): what became of it - "f"
+*              and the number n of its copy where given is set, otherwise the
+*              text what alone, and after it, with byname, that the font is
+*              named to the browser all the same; after a number, what in
+*              brackets where it is not empty -, the family's name, the weight
+*              and "italic", and the font's file with the font's place in it
+*              where the file holds several ("#2"). A font that has no family
+*              here has "-" for it and no weight.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       list       buf *             -               IN/OUT
+*       given      int               -               IN
+*       n          unsigned int      -               IN
+*       what       dsc$descriptor *  const           IN
+*       byname     int               -               IN
+*       family     dsc$descriptor *  const           IN
+*       look       uint32_t          -               IN
+*       path       dsc$descriptor *  const           IN
+*       i          unsigned int      -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if what, family
+*               or path are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if list is not
+*               a valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (what became of each font, for the administrator)
+*   2026-12-23  Bruli       Claude       A font that is not given and has a rule of its names says so (byname)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void wf_line(buf *list, int given, unsigned int n, const struct dsc$descriptor *what, int byname,
+                    const struct dsc$descriptor *family, uint32_t look, const struct dsc$descriptor *path,
+                    unsigned int i)
+{
+    BLK_IN(list, buf);
+    DSC_IN(what);
+    DSC_IN(family);
+    DSC_IN(path);
+    static const $DESCRIPTOR(k_f, "f");
+    static const $DESCRIPTOR(k_open, " (");
+    static const $DESCRIPTOR(k_close, ")");
+    static const $DESCRIPTOR(k_tab, "\t");
+    static const $DESCRIPTOR(k_dash, "-");
+    static const $DESCRIPTOR(k_italic, " italic");
+    static const $DESCRIPTOR(k_hash, "#");
+    static const $DESCRIPTOR(k_eol, "\r\n");
+    static const $DESCRIPTOR(k_byname, " - named: a reader who has it installed sees it");
+    if (given) {
+        buf_append(list, &k_f);
+        buf_append_u64(list, n);
+        if (what->dsc$w_length) {
+            buf_append(list, &k_open);
+            buf_append(list, what);
+            buf_append(list, &k_close);
+        }
+    } else {
+        buf_append(list, what);
+        if (byname) buf_append(list, &k_byname);
+    }
+    buf_append(list, &k_tab);
+    buf_append(list, family->dsc$w_length ? family : &k_dash);
+    buf_append(list, &k_tab);
+    if (look & WEBFONT_IS) {
+        buf_append_u64(list, WEBFONT_WEIGHT(look));
+        if (look & WEBFONT_ITALIC) buf_append(list, &k_italic);
+    } else {
+        buf_append(list, &k_dash);
+    }
+    buf_append(list, &k_tab);
+    buf_append(list, path);
+    if (i) {
+        buf_append(list, &k_hash);
+        buf_append_u64(list, i);
+    }
+    buf_append(list, &k_eol);
+}
+
+/*
+* Function: wf_face
+*
+* Description: One font of a font file, in a scan: counted as not given - no
+*              font the pages can have, not allowed by its maker, over a limit,
+*              or there already - or written as a WOFF2 file into dir under the
+*              next number, with its entry in the table of copies, its rule in
+*              the stylesheet and, for a new family, its name in the list. A
+*              font is given only where its maker allows embedding - to edit
+*              with, or to show and print -, wherever its file is from; one
+*              that is given for showing and printing only is counted, and its
+*              line says so. A copy that could not be made or written has its
+*              number and an entry of zeros: the number of a copy is its place
+*              in the table. A font for the pages that is not given - not
+*              allowed, over a limit, its copy not written - is named instead:
+*              a rule with its full name and its PostScript name and no copy,
+*              by which a browser draws with the font of a reader who has it
+*              installed (wf_rule). Once for a family's weight and style, not
+*              where a copy of that has its rule already, and no more of them
+*              than WEBFONTS_MAX. A family that has a rule, of either kind, is
+*              noted for the pages (g_wf_decl). What became of the font is a
+*              line of list.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       file       dsc64$descriptor *  const           IN
+*       i          unsigned int        -               IN
+*       path       dsc$descriptor *    const           IN
+*       dir        dsc$descriptor *    const           IN
+*       seen       buf *               -               IN/OUT
+*       counts     dsc$descriptor_a *  const           IN
+*       list       buf *               -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if file, path
+*               or dir are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if seen is not
+*               a valid buf or list is not a valid buf.
+*               Changes g_wf_css, g_wf_decl, g_wf_files and g_wf_names.
+*               Through plat_write_file: writes files, pipes or devices; opens
+*               or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       The server's own fonts whatever their makers allow; fonts of symbols
+*   2026-12-23  Bruli       Claude       A variable font's ranges; a line for each font (logs/webfonts.txt)
+*   2026-12-23  Bruli       Claude       One rule for every font: given where its maker allows embedding, else not
+*   2026-12-23  Bruli       Claude       A font that is not given is named (a rule of its names); families noted
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void wf_face(const struct dsc64$descriptor *file, unsigned int i, const struct dsc$descriptor *path,
+                    const struct dsc$descriptor *dir, buf *seen, const struct dsc$descriptor_a *counts, buf *list)
+{
+    DSC64_IN(file);
+    DSC_IN(path);
+    DSC_IN(dir);
+    BLK_IN(seen, buf);
+    BLK_IN(list, buf);
+    ARR_IN(counts);
+    BLK_IN(list, buf);
+    static const $DESCRIPTOR(k_comma, ",");
+    static const $DESCRIPTOR(k_quote, "\"");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(w_nofont, "not given: no font the pages can have (damaged, without outlines, or with a "
+                                       "family name that is not 1 to 31 letters, digits, spaces, hyphens and "
+                                       "underscores)");
+    static const $DESCRIPTOR(w_no, "not given: its maker allows no embedding (restricted, or bitmaps only)");
+    static const $DESCRIPTOR(w_view, "its maker allows embedding for preview and print");
+    static const $DESCRIPTOR(w_more, "not given: over the limit of fonts or of megabytes");
+    static const $DESCRIPTOR(w_twice, "not given: this family's weight and style is given from another file");
+    static const $DESCRIPTOR(w_failed, "not given: the copy could not be made or written");
+    $DESCRIPTOR_D(family);
+    $DESCRIPTOR_D(full);
+    $DESCRIPTOR_D(ps);
+    $DESCRIPTOR_D(copy);
+    buf out;
+    uint32_t look = webfont_face(file, i, &family, &full, &ps);
+    unsigned int n = (unsigned int) arr_u64(counts, WF_NEXT), weight = WEBFONT_WEIGHT(look);
+    /* what the font's maker allows: to edit with it, to show and print
+     * with it - or no embedding at all, and then it is not given */
+    int edit = (look & WEBFONT_EMBED) == WEBFONT_EMBED_EDIT, view = (look & WEBFONT_EMBED) == WEBFONT_EMBED_VIEW;
+    int italic = (look & WEBFONT_ITALIC) != 0;
+    /* A variable font is declared with its ranges - unless its family's
+     * name is that of one weight of them ("Montserrat Thin", as Windows
+     * lists each weight of such a font): a text in that family is that
+     * weight, and a rule that spans them all would draw it as the regular
+     * one. */
+    int ranges = (look & WEBFONT_IS) && !(look & WEBFONT_PART);
+    uint32_t weights = ranges ? webfont_axis(file, i, WEBFONT_AXIS_WEIGHT) : 0u;
+    uint32_t widths = ranges ? webfont_axis(file, i, WEBFONT_AXIS_WIDTH) : 0u;
+    /* why the font has no copy (it has one: given); kept: it is a font for
+     * the pages all the same, and no copy of its family's weight and style
+     * has the rule - that one begins with the same names; byname: it has
+     * the rule of its names alone */
+    const struct dsc$descriptor *why = &k_none;
+    int given = 0, kept = 0, byname = 0;
+    if (!(look & WEBFONT_IS)) {
+        wf_count(counts, WF_NOFONT, 1);
+        why = &w_nofont;
+    } else if (!edit && !view) {
+        wf_count(counts, WF_PERMIT, 1);
+        why = &w_no;
+        kept = !wf_has(seen, &family, weight, italic, 0);
+    } else if (n >= WEBFONTS_MAX || file->dsc64$q_length > WEBFONTS_BYTES_MAX - arr_u64(counts, WF_BYTES)) {
+        wf_count(counts, WF_MORE, 1);
+        why = &w_more;
+        kept = !wf_has(seen, &family, weight, italic, 0);
+    } else if (!wf_once(seen, &family, weight, italic, 0)) {
+        wf_count(counts, WF_TWICE, 1);
+        why = &w_twice;
+    } else {
+        buf_init(&out, 0, 0);
+        given = webfont_woff2(file, i, &out) && wf_copy_path(dir, n, &copy) && plat_write_file(&copy, &out.d);
+        wf_put64(&g_wf_files, given ? out.d.dsc64$q_length : 0u);
+        wf_put64(&g_wf_files, given ? webfont_sum(&out.d) : 0u);
+        wf_count(counts, WF_NEXT, 1);
+        if (given) {
+            wf_rule(&g_wf_css, &family, look, weights, widths, &full, &ps, 1, n);
+            if (wf_once(seen, &family, 0, 0, 0)) {
+                if (g_wf_names.d.dsc64$q_length) buf_append(&g_wf_names, &k_comma);
+                buf_append(&g_wf_names, &k_quote);
+                buf_append(&g_wf_names, &family);
+                buf_append(&g_wf_names, &k_quote);
+            }
+            wf_count(counts, WF_GIVEN, 1);
+            wf_count(counts, WF_BYTES, out.d.dsc64$q_length);
+            if (view) wf_count(counts, WF_PREVIEW, 1);
+        } else {
+            wf_count(counts, WF_FAILED, 1);
+            why = &w_failed;
+            kept = 1;
+        }
+        buf_free(&out);
+    }
+    /* Not given, and named: the rule tells the browser the two names the
+     * font has on a machine, and the reader who has it installed sees it.
+     * Once for a family's weight and style. */
+    if (kept && (full.dsc$w_length || ps.dsc$w_length) && arr_u64(counts, WF_NAMED) < WEBFONTS_MAX &&
+        wf_once(seen, &family, weight, italic, 1)) {
+        byname = wf_rule(&g_wf_css, &family, look, weights, widths, &full, &ps, 0, 0);
+        wf_count(counts, WF_NAMED, 1);
+    }
+    /* a family the stylesheet has a rule for: no page brings a guess of
+     * its own for it (one_place) */
+    if (given || byname) wf_once(&g_wf_decl, &family, 0, 0, 0);
+    wf_line(list, given, n, given ? (view ? &w_view : &k_none) : why, byname, &family, look, path, i);
+    str$free1_dx(&family);
+    str$free1_dx(&full);
+    str$free1_dx(&ps);
+    str$free1_dx(&copy);
+}
+
+/*
+* Function: wf_files
+*
+* Description: The font files of a list of paths (a line feed after each), in a
+*              scan: each is read whole - a file longer than WEBFONT_FILE_MAX
+*              is not - and every font in it goes through wf_face. With named
+*              only the files that are named like font files are read: the list
+*              of the fonts Windows has installed names other kinds as well,
+*              which this cannot read. A file that could not be read, or holds
+*              no font, has a line of list for it. Ends when the server is
+*              stopping or WEBFONTS_FILES_MAX files have been read.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       paths      dsc64$descriptor *  const           IN
+*       named      int                 -               IN
+*       dir        dsc$descriptor *    const           IN
+*       seen       buf *               -               IN/OUT
+*       counts     dsc$descriptor_a *  const           IN
+*       list       buf *               -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if paths or dir
+*               are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if seen is not
+*               a valid buf or list is not a valid buf.
+*               Through plat_read_font, wf_face: changes g_wf_css, g_wf_decl,
+*               g_wf_files and g_wf_names; writes files, pipes or devices;
+*               opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       Where the files are from (how); a line for each font and file
+*   2026-12-23  Bruli       Claude       No kinds of source any more: the same rule for all of them (named)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void wf_files(const struct dsc64$descriptor *paths, int named, const struct dsc$descriptor *dir, buf *seen,
+                     const struct dsc$descriptor_a *counts, buf *list)
+{
+    DSC64_IN(paths);
+    DSC_IN(dir);
+    BLK_IN(seen, buf);
+    BLK_IN(list, buf);
+    ARR_IN(counts);
+    BLK_IN(list, buf);
+    static const $DESCRIPTOR(k_nl, "\n");
+    static const $DESCRIPTOR(k_none, "");
+    static const $DESCRIPTOR(w_unread, "not given: the file could not be read (not allowed, a link, or longer than "
+                                       "64 MB)");
+    static const $DESCRIPTOR(w_nofont, "not given: no font file (damaged, or of a kind that is not read)");
+    struct dsc$descriptor path;
+    uint64_t from = 0, end = dsc64_find(paths, 0, &k_nl);
+    unsigned int n, i;
+    buf file;
+    while (end != DSC64_NONE && !plat_stopping() && arr_u64(counts, WF_FILES) < WEBFONTS_FILES_MAX) {
+        if ($VMS_STATUS_SUCCESS(dsc64_text(&path, paths, from, end - from)) && path.dsc$w_length &&
+            (!named || font_file_name(&path))) {
+            buf_init(&file, 0, WEBFONT_FILE_MAX);
+            if (plat_read_font(&path, &file, WEBFONT_FILE_MAX)) {
+                /* a file that begins like a font and is none - cut short,
+                 * say - is one damaged font */
+                n = webfont_count(&file.d);
+                wf_count(counts, WF_FILES, 1);
+                if (!n) {
+                    wf_count(counts, WF_NOFONT, 1);
+                    wf_line(list, 0, 0, &w_nofont, 0, &k_none, 0, &path, 0);
+                }
+                for (i = 0; i < n; i++) wf_face(&file.d, i, &path, dir, seen, counts, list);
+            } else {
+                wf_count(counts, WF_FAILED, 1);
+                wf_line(list, 0, 0, &w_unread, 0, &k_none, 0, &path, 0);
+            }
+            buf_free(&file);
+        }
+        from = end + 1u;
+        end = dsc64_find(paths, from, &k_nl);
+    }
+}
+
+/*
+* Function: wf_lo_fonts
+*
+* Description: Where a LibreOffice keeps the fonts it brings along, from its
+*              program directory: "share/fonts/truetype" beside "program". 1
+*              and the directory in dir, or 0 where the program directory is
+*              not set or has no directory above it.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       program    dsc$descriptor *  const           IN
+*       dir        dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if program or
+*               dir are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_lo_fonts(const struct dsc$descriptor *program, struct dsc$descriptor *dir)
+{
+    DSC_IN(program);
+    DSC_IN(dir);
+    static const $DESCRIPTOR(k_share, "share");
+    static const $DESCRIPTOR(k_fonts, "fonts");
+    static const $DESCRIPTOR(k_truetype, "truetype");
+    struct dsc$descriptor above;
+    int cut = dsc_rposition(program, ch_at(&k_path_sep, 0));
+    dsc_part(&above, program, 0, cut > 1 ? (size_t) cut - 1u : 0u);
+    return above.dsc$w_length != 0 &&
+           $VMS_STATUS_SUCCESS(str$concat(dir, &above, &k_path_sep, &k_share, &k_path_sep, &k_fonts, &k_path_sep,
+                                          &k_truetype, DSC_END));
+}
+
+/*
+* Function: wf_listed
+*
+* Description: Writes what became of each font of a scan (list: the lines of
+*              wf_line) into "webfonts.txt" in the logs directory, under a
+*              heading that says how to read it. The file of an earlier start
+*              is replaced. 1 and the file's path in path, or 0 if it could not
+*              be written (path is empty then).
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       c          config *          const           IN
+*       list       buf *             const           IN
+*       path       dsc$descriptor *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if path is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config or list is not a valid buf.
+*               Can give the memory of path back (it is empty then).
+*               Through plat_mkdir, plat_remove_tree, plat_write_file: changes
+*               w_nul; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (what became of each font, for the administrator)
+*   2026-12-23  Bruli       Claude       The heading says what "named" is
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int wf_listed(const config *c, const buf *list, struct dsc$descriptor *path)
+{
+    BLK_IN(c, config);
+    BLK_IN(list, buf);
+    DSC_IN(path);
+    static const $DESCRIPTOR(k_logs, "logs");
+    static const $DESCRIPTOR(k_file, "webfonts.txt");
+    static const $DESCRIPTOR(k_head,
+        WOPI_PRODUCT_NAME " " WOPI_VERSION_FULL ": the fonts the pages of OneNote views are given, as the service "
+        "found them at its start\r\n\r\n"
+        "A line for each font: the number of its copy (f<n>.woff2) or why it has none, the family, the weight, "
+        "and the font's file (\"#1\": the second font of a collection).\r\n"
+        "\"named\": the font is not given, and the pages are told its full name and its PostScript name - a "
+        "browser then draws with the font of a reader who has it installed, also where it does not know the font "
+        "by its family. Nothing of the font is sent.\r\n"
+        "In the order they were looked at: the server's own font folder, the fonts LibreOffice brings along, the "
+        "fonts Windows has installed. Where two files hold the same weight and style of a family, the first is "
+        "given.\r\n\r\n");
+    $DESCRIPTOR_D(dir);
+    buf text;
+    int ok;
+    str$free1_dx(path);
+    buf_init(&text, 0, 0);
+    ok = !list->failed && buf_append(&text, &k_head) && buf_append64(&text, &list->d) &&
+         $VMS_STATUS_SUCCESS(str$concat(&dir, &c->data_dir, &k_path_sep, &k_logs, DSC_END)) && plat_mkdir(&dir) &&
+         $VMS_STATUS_SUCCESS(str$concat(path, &dir, &k_path_sep, &k_file, DSC_END));
+    if (ok) {
+        /* plat_write_file never writes into a file that exists */
+        plat_remove_tree(path);
+        ok = plat_write_file(path, &text.d);
+    }
+    if (!ok) str$free1_dx(path);
+    buf_free(&text);
+    str$free1_dx(&dir);
+    return ok;
+}
+
+/*
+* Function: wf_report
+*
+* Description: The line of a scan for the log, in report: how many fonts of how
+*              many font files the pages are given, where the copies are and
+*              how large they are together; how many of them their makers allow
+*              for preview and print only; how many are not given, by the
+*              reason; and where the list of all of them is (listed: empty
+*              where it was not written).
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       counts     dsc$descriptor_a *  const           IN
+*       dir        dsc$descriptor *    const           IN
+*       listed     dsc$descriptor *    const           IN
+*       report     dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if dir, listed
+*               or report are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       The server's own fonts given anyway; where the list is
+*   2026-12-23  Bruli       Claude       Counts the fonts given for preview and print only
+*   2026-12-23  Bruli       Claude       How many fonts that are not given are named
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void wf_report(const struct dsc$descriptor_a *counts, const struct dsc$descriptor *dir,
+                      const struct dsc$descriptor *listed, struct dsc$descriptor *report)
+{
+    DSC_IN(dir);
+    DSC_IN(listed);
+    DSC_IN(report);
+    ARR_IN(counts);
+    DSC_IN(dir);
+    DSC_IN(listed);
+    DSC_IN(report);
+    static const $DESCRIPTOR(m_lead, "web fonts: ");
+    static const $DESCRIPTOR(m_of, " fonts of ");
+    static const $DESCRIPTOR(m_files, " font files are given to the pages of OneNote views, as copies in ");
+    static const $DESCRIPTOR(m_mb, " (");
+    static const $DESCRIPTOR(m_mb_end, " MB)");
+    static const $DESCRIPTOR(m_view, " of them fonts whose makers allow embedding for preview and print only");
+    static const $DESCRIPTOR(m_not, "; not given: ");
+    static const $DESCRIPTOR(m_permit, " whose makers allow no embedding (restricted, or bitmaps only)");
+    static const $DESCRIPTOR(m_nofont, " that are damaged, have no outlines or have a name a page cannot carry");
+    static const $DESCRIPTOR(m_twice, " that were there already");
+    static const $DESCRIPTOR(m_failed, " that could not be read (not allowed, or longer than 64 MB) or written");
+    static const $DESCRIPTOR(m_more, " over the limit of ");
+    static const $DESCRIPTOR(m_more_end, " fonts and 1024 MB");
+    static const $DESCRIPTOR(m_named, " of the fonts that are not given are named to the browsers, which draw with "
+                                      "the font of a reader who has it installed");
+    static const $DESCRIPTOR(m_semi, "; ");
+    static const $DESCRIPTOR(m_listed, "; what became of each font is in ");
+    static const $DESCRIPTOR(k_comma, ", ");
+    static const size_t which_[] = { WF_PERMIT, WF_NOFONT, WF_TWICE, WF_FAILED, WF_MORE };
+    static const $ARRAY(which, which_);
+    static const struct dsc$descriptor *const text_[] = { &m_permit, &m_nofont, &m_twice, &m_failed, &m_more };
+    static const $ARRAY(text, text_);
+    size_t k;
+    int any = 0;
+    str$copy_dx(report, &m_lead);
+    dsc_append_u64(report, arr_u64(counts, WF_GIVEN));
+    str$append(report, &m_of);
+    dsc_append_u64(report, arr_u64(counts, WF_FILES));
+    str$concat(report, report, &m_files, dir, &m_mb, DSC_END);
+    dsc_append_u64(report, (arr_u64(counts, WF_BYTES) + 1024u * 1024u - 1u) / (1024u * 1024u));
+    str$append(report, &m_mb_end);
+    if (arr_u64(counts, WF_PREVIEW)) {
+        str$append(report, &k_comma);
+        dsc_append_u64(report, arr_u64(counts, WF_PREVIEW));
+        str$append(report, &m_view);
+    }
+    for (k = 0; k < arr_count(&which); k++) {
+        if (arr_u64(counts, arr_sz(&which, k))) {
+            str$append(report, any ? &k_comma : &m_not);
+            dsc_append_u64(report, arr_u64(counts, arr_sz(&which, k)));
+            str$append(report, (const struct dsc$descriptor *) arr_ptr(&text, k));
+            any = 1;
+        }
+    }
+    if (arr_u64(counts, WF_MORE)) {
+        dsc_append_u64(report, WEBFONTS_MAX);
+        str$append(report, &m_more_end);
+    }
+    if (arr_u64(counts, WF_NAMED)) {
+        str$append(report, &m_semi);
+        dsc_append_u64(report, arr_u64(counts, WF_NAMED));
+        str$append(report, &m_named);
+    }
+    if (listed->dsc$w_length) str$concat(report, report, &m_listed, listed, DSC_END);
+}
+
+/*
+* Function: app_webfonts
+*
+* Description: Makes the copies of the server's fonts that the pages of OneNote
+*              views are given (see above), once in the life of the process:
+*              where the server shows OneNote and is not told to keep its fonts
+*              (EnableOneNote, OneNoteWebFonts), it empties "webfonts" below
+*              the data directory and writes into it every font that may be
+*              given - of the server's own font directory, of the LibreOffices'
+*              own fonts, and of the font files installed names (their paths, a
+*              line feed after each: the fonts Windows has installed for all
+*              users, which the service has just loaded into its session) -,
+*              and then says that the table is there. What became of each font
+*              goes to logs/webfonts.txt. report (class D) receives a line for
+*              the log, or stays empty where nothing was to do. Like
+*              app_selftest it needs nothing app_start() sets up; app_stop()
+*              frees the table and removes the directory.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       c          config *            const           IN
+*       installed  dsc64$descriptor *  const           IN
+*       report     dsc$descriptor *    -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if installed or
+*               report are not a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if c is not a
+*               valid config.
+*               Changes g_wf_css, g_wf_decl, g_wf_files, g_wf_n, g_wf_names and
+*               g_wf_state.
+*               Can give the memory of report back (it is empty then).
+*               Through plat_fonts_list, plat_mkdir_closed, plat_remove_tree,
+*               wf_files, wf_listed: changes w_nul; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       Own fonts first, then LibreOffice's, then Windows'; logs/webfonts.txt
+*   2026-12-23  Bruli       Claude       The own fonts are held to their makers' permission like all others
+*   2026-12-23  Bruli       Claude       The families the stylesheet has a rule for (g_wf_decl)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+void app_webfonts(const config *c, const struct dsc64$descriptor *installed, struct dsc$descriptor *report)
+{
+    BLK_IN(c, config);
+    DSC64_IN(installed);
+    DSC_IN(report);
+    static const $DESCRIPTOR(k_webfonts, "webfonts");
+    static const $DESCRIPTOR(m_nodir, "web fonts: the directory for the copies cannot be made, the pages of OneNote "
+                                      "views are given no fonts: ");
+    static const $DESCRIPTOR(m_nomem, "web fonts: not enough memory for the list of the fonts, the pages of OneNote "
+                                      "views are given none");
+    $DESCRIPTOR_D(dir);
+    $DESCRIPTOR_D(from);
+    $DESCRIPTOR_D(listed);
+    uint64_t counts_[WF_COUNTS];
+    struct dsc$descriptor_a counts;
+    buf seen, own, list;
+    size_t k;
+    int none = WEBFONTS_NONE, there = 0;
+    str$free1_dx(report);
+    ARR_OF(counts, counts_);
+    for (k = 0; k < arr_count(&counts); k++) arr_set_u64(&counts, k, 0);
+    if (c->onenote && c->one_webfonts &&
+        __atomic_compare_exchange_n(&g_wf_state, &none, WEBFONTS_WRITING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        buf_init(&g_wf_css, 0, 0);
+        buf_init(&g_wf_names, 0, 0);
+        buf_init(&g_wf_decl, 0, 0);
+        buf_init(&g_wf_files, 0, 0);
+        buf_init(&seen, 0, 0);
+        buf_init(&own, 0, 0);
+        buf_init(&list, 0, 0);
+        /* Whatever an earlier run of the server left there is not served,
+         * and no copy is taken over from one: the directory is removed
+         * with all that is in it - a link in its place is removed, not
+         * followed (plat_remove_tree) - and made anew, closed to everybody
+         * but the server (plat_mkdir_closed). Where it cannot be made new,
+         * no font is given. */
+        if ($VMS_STATUS_SUCCESS(str$concat(&dir, &c->data_dir, &k_path_sep, &k_webfonts, DSC_END))) {
+            plat_remove_tree(&dir);
+            there = plat_mkdir_closed(&dir);
+        }
+        if (there) {
+            /* The server's own font files first: where an administrator
+             * put a font there, it is the one he means, and no reader's
+             * machine has it. Then the fonts LibreOffice brings, which
+             * readers' machines lack as well; last what Windows has
+             * installed, which most of them have - if a limit leaves
+             * fonts out, it is those. */
+            if (app_fonts_dir(c, &from) && plat_fonts_list(&from, &own, WEBFONTS_FILES_MAX))
+                wf_files(&own.d, 0, &dir, &seen, &counts, &list);
+            buf_free(&own);
+            buf_init(&own, 0, 0);
+            if (wf_lo_fonts(&c->lo_program_dir, &from)) plat_fonts_list(&from, &own, WEBFONTS_FILES_MAX);
+            if (wf_lo_fonts(&c->lo_book_dir, &from)) plat_fonts_list(&from, &own, WEBFONTS_FILES_MAX);
+            wf_files(&own.d, 0, &dir, &seen, &counts, &list);
+            wf_files(installed, 1, &dir, &seen, &counts, &list);
+            there = !g_wf_css.failed && !g_wf_names.failed && !g_wf_decl.failed && !g_wf_files.failed && !seen.failed &&
+                    $VMS_STATUS_SUCCESS(str$copy_dx(&g_wf_dir, &dir));
+            if (there) {
+                wf_listed(c, &list, &listed);
+                wf_report(&counts, &dir, &listed, report);
+            } else {
+                str$copy_dx(report, &m_nomem);
+            }
+        } else {
+            str$concat(report, &m_nodir, &dir, DSC_END);
+        }
+        buf_free(&seen);
+        buf_free(&own);
+        buf_free(&list);
+        if (there) {
+            g_wf_n = (unsigned) arr_u64(&counts, WF_NEXT);
+            __atomic_store_n(&g_wf_state, WEBFONTS_THERE, __ATOMIC_RELEASE);
+        } else {
+            /* nothing is given: no table, and no copy left behind */
+            buf_free(&g_wf_css);
+            buf_free(&g_wf_names);
+            buf_free(&g_wf_decl);
+            buf_free(&g_wf_files);
+            if (dir.dsc$w_length) plat_remove_tree(&dir);
+            __atomic_store_n(&g_wf_state, WEBFONTS_NONE, __ATOMIC_RELEASE);
+        }
+    }
+    str$free1_dx(&dir);
+    str$free1_dx(&from);
+    str$free1_dx(&listed);
+}
+
+/*
+* Function: webfonts_on
+*
+* Description: 1 if this server gives the pages of OneNote views its fonts: it
+*              shows OneNote and is not told to keep them (EnableOneNote,
+*              OneNoteWebFonts). The pages then link the stylesheet and may
+*              load fonts from this server.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int webfonts_on(void)
+{
+    return g_cfg->onenote && g_cfg->one_webfonts;
+}
+
 /*
 * Function: app_font_aliases
 *
@@ -4370,7 +5651,8 @@ static const $ARRAY(selftest_docs, selftest_docs_);    /* each by its place */
 *               Can give the memory of why back (it is empty then).
 *               Through fontlist_read, fontlist_want, fonts_give, is_pdf,
 *               lo_profile_write, plat_mkdir_job and 4 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               changes security settings of objects; writes the Event Log; may
@@ -4547,10 +5829,11 @@ static void sb_names(struct dsc$descriptor *line, int set)
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *               Through selftest_run: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; changes security
-*               settings of objects; writes the Event Log; may end the process.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 2 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; changes security settings
+*               of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -4601,10 +5884,11 @@ static int selftest_try(const config *c, const selftest_doc *doc, int set, struc
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *               Through selftest_run: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; changes security
-*               settings of objects; writes the Event Log; may end the process.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 2 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; changes security settings
+*               of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -4650,6 +5934,68 @@ static void selftest_trial(const config *c, struct dsc$descriptor *report)
  * needing nothing that app_start() sets up.
  */
 static int g_selftest_failed;
+
+/*
+ * The fonts a worker of this server has, as the self-test found them
+ * (fontlists.lo: what LibreOffice has, by the names a document asks for
+ * them, a name a line) - kept for the font box of the OneNote page, which
+ * has no worker of its own to ask as the other editors do (h_edit_lists,
+ * h_onenote_fonts). Written once: the first self-test that has a list
+ * takes the writing for itself (g_one_fonts_set from ONE_FONTS_NONE to
+ * ONE_FONTS_WRITING, one atomic compare and exchange - a second self-test
+ * at the same moment finds it taken and leaves it), copies the list and
+ * only then says that it is there (ONE_FONTS_THERE). Request threads read
+ * the string only after that, and nobody writes it again: no lock, so that
+ * app_selftest() goes on needing nothing that app_start() sets up. A
+ * later self-test of the same process leaves the list as it is; the
+ * service runs one at each start. A copy that fails gives the writing
+ * back, for the next self-test to try. app_stop() frees the list: by then
+ * no request reads it, and the self-test has ended (service.c waits for
+ * its thread before it stops the program; test/testsrv.c runs the test
+ * before it listens).
+ */
+#define ONE_FONTS_NONE    0
+#define ONE_FONTS_WRITING 1
+#define ONE_FONTS_THERE   2
+static struct dsc$descriptor g_one_fonts = { 0, DSC$K_DTYPE_T, DSC$K_CLASS_D, NULL };
+static int g_one_fonts_set = ONE_FONTS_NONE;
+
+/*
+* Function: one_fonts_keep
+*
+* Description: Keeps the fonts the self-test's worker has (l->lo) for the font
+*              box of the OneNote page, if this list has a name and no list is
+*              kept or being kept yet (see g_one_fonts): takes the writing,
+*              copies the list and then says that it is there - or, if the copy
+*              fails, that there is none still.
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       l          fontlists *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if l is not a
+*               valid fontlists.
+*               Changes g_one_fonts_set.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the server's fonts in the OneNote page's font box)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void one_fonts_keep(const fontlists *l)
+{
+    BLK_IN(l, fontlists);
+    int none = ONE_FONTS_NONE;
+    if (l->lo_n && __atomic_compare_exchange_n(&g_one_fonts_set, &none, ONE_FONTS_WRITING, 0,
+                                               __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        int kept = $VMS_STATUS_SUCCESS(str$copy_dx(&g_one_fonts, &l->lo));
+        __atomic_store_n(&g_one_fonts_set, kept ? ONE_FONTS_THERE : ONE_FONTS_NONE, __ATOMIC_RELEASE);
+    }
+}
 
 /*
 * Function: selftest_passed
@@ -4797,12 +6143,14 @@ static void sb_result(struct dsc$descriptor *line, int set, int ok, const struct
 *               Stops the process with a stack dump (blk_fatal) if c is not a
 *               valid config.
 *               Changes g_selftest_failed.
-*               Through fontlist_keep, selftest_run, selftest_trial,
-*               selftest_try: changes dsc_nul, g_evsrc, g_logdate, g_logfile
-*               and w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; changes security settings
-*               of objects; writes the Event Log; may end the process.
+*               Through fontlist_keep, one_fonts_keep, selftest_run,
+*               selftest_trial, selftest_try: changes dsc_nul, g_evsrc,
+*               g_logdate, g_logfile, g_one_fonts_set, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx and 3 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
 *
 * Change history:
 *
@@ -4880,6 +6228,7 @@ int app_selftest(const config *c, struct dsc$descriptor *report, struct dsc$desc
     if (doc) done--;
     /* the fonts: there whether or not the rest passes */
     fontlist_keep(c, &lists, fonts);
+    one_fonts_keep(&lists);
     str$free1_dx(&lists.lo);
     str$free1_dx(&lists.os);
     if (!doc) {
@@ -5806,15 +7155,137 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 }
 
 /*
+* Function: one_mark_at
+*
+* Description: 1 if the bytes of src from at on begin with mark, 0 if not or if
+*              src ends before mark does. Only as many bytes as the mark has
+*              are looked at - a search from at would read on to the next mark
+*              of that kind, and a section's page is megabytes of pictures.
+*
+* Parameters:
+*
+*       Parameter  Datatype            const/volatile  Input/Output/Both
+*       src        dsc64$descriptor *  const           IN
+*       at         uint64_t            -               IN
+*       mark       dsc$descriptor *    const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if src or mark
+*               are not a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (one_place knows two marks)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int one_mark_at(const struct dsc64$descriptor *src, uint64_t at, const struct dsc$descriptor *mark)
+{
+    DSC64_IN(src);
+    DSC_IN(mark);
+    struct dsc64$descriptor here, want;
+    dsc64_of(&want, mark);
+    /* dsc64_part clamps: what is left of a shorter src is shorter than
+     * the mark, and not equal to it */
+    dsc64_part(&here, src, at, want.dsc64$q_length);
+    return dsc64_eq(&here, &want);
+}
+
+/*
+* Function: one_font_guess
+*
+* Description: Appends to dst the rule a page brings for a font the server's
+*              stylesheet does not declare (onefont.h): the family name and
+*              ONE_FONT_FACE - the second name every text of that font has in
+*              its style - declared as the font of the reader's machine that
+*              has one of the names such a font may have there
+*              (webfont_spellings: the family's words as a full name and as a
+*              PostScript name have them). A guess, from the one thing known of
+*              the font; it is for the regular font of a family, and that is
+*              the one declared: bold and italic text of the family is drawn
+*              from it, thickened and slanted, as Windows draws a family that
+*              has no bold or italic of its own. With such a rule a browser
+*              draws with an installed font it does not know by the family's
+*              name; without the font the rule finds nothing, and the text is
+*              drawn as if the rule were not there. Until 1.0.1810 the guess
+*              was the family's name as it is, and that and " Regular": no font
+*              was found whose family's name has a hyphen where its full name
+*              has a blank, or short forms that do not fit a full name. name is
+*              one webfont_family_fits has let through, so it and its spellings
+*              stand between the quotation marks as they are. 1, or 0 if dst
+*              has failed.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       dst        buf *             -               IN/OUT
+*       name       dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if name is not
+*               a valid descriptor.
+*               Stops the process with a stack dump (blk_fatal) if dst is not a
+*               valid buf.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (a font the reader has installed is found by its name)
+*   2026-12-23  Bruli       Claude       Every spelling a font's other names may have (webfont_spellings)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int one_font_guess(buf *dst, const struct dsc$descriptor *name)
+{
+    BLK_IN(dst, buf);
+    DSC_IN(name);
+    static const $DESCRIPTOR(c_family, "@font-face{font-family:\"");
+    static const $DESCRIPTOR(c_src, ONE_FONT_FACE "\";src:");
+    static const $DESCRIPTOR(c_end, "}\n");
+    static const $DESCRIPTOR(k_nl, "\n");
+    struct dsc$descriptor one;
+    buf names;
+    uint64_t from = 0, end;
+    int ok, sources = 0;
+    buf_init(&names, 0, 0);
+    ok = webfont_spellings(name, &names) && buf_append(dst, &c_family) && buf_append(dst, name) &&
+         buf_append(dst, &c_src);
+    /* a source for each line of the names */
+    while (ok && (end = dsc64_find(&names.d, from, &k_nl)) != DSC64_NONE) {
+        ok = $VMS_STATUS_SUCCESS(dsc64_text(&one, &names.d, from, end - from)) && wf_local(dst, sources, &one);
+        sources = 1;
+        from = end + 1u;
+    }
+    ok = ok && buf_append(dst, &c_end);
+    buf_free(&names);
+    return ok;
+}
+
+/*
 * Function: one_place
 *
-* Description: Appends the worker's page of section i (src) to dst with each
-*              {{@}} - the section's place, which the worker does not know -
-*              written as "s<i>": the pages of the section become s<i>-1,
-*              s<i>-2 ..., unique in the notebook, and the section's links and
-*              rules name them so. Text from the section cannot hold the marker
-*              (onehtml.c writes a brace of it as &#123;). 1, or 0 if dst has
-*              failed.
+* Description: Appends the worker's page of section i (src) to dst with what
+*              the worker does not know filled in, at the two marks it writes
+*              for that (onehtml.c). {{@}} is the section's place, written as
+*              "s<i>": the pages of the section become s<i>-1, s<i>-2 ...,
+*              unique in the notebook, and the section's links and rules name
+*              them so. ONE_FONT_MARK, a font's name, ONE_FONT_MARK_END is a
+*              font the section's texts name (onefont.h): in its place goes the
+*              rule by which a browser finds the font on the reader's machine
+*              (one_font_guess) - unless the stylesheet of the server's fonts
+*              has a rule for that family, which knows the font's names
+*              exactly; then nothing. Never both: a browser chooses among a
+*              family's rules by weight and style and does not try another when
+*              the one it chose finds no font, so a guess for the regular
+*              weight would hide the server's rule for a family whose font is
+*              of another. Before the server has read its fonts, and where it
+*              gives none, every font has its guess. Text from the section
+*              cannot hold a mark (onehtml.c writes a brace of it as &#123;);
+*              the worker's output is checked all the same - a font's name that
+*              is not one a page can carry (webfont_family_fits) has no rule,
+*              and "{{@" that begins neither mark is left as it is. 1, or 0 if
+*              dst has failed.
 *
 * Parameters:
 *
@@ -5833,6 +7304,7 @@ static int section_heading(buf *b, const struct dsc$descriptor *name)
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       New (the view as OneNote Online's)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-23  Bruli       Claude       The marks of a section's fonts: a rule for each the server does not declare
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -5841,17 +7313,41 @@ static int one_place(buf *dst, const struct dsc64$descriptor *src, unsigned i)
 {
     BLK_IN(dst, buf);
     DSC64_IN(src);
-    static const $DESCRIPTOR(k_mark, "{{@}}");
+    static const $DESCRIPTOR(k_mark, "{{@");
+    static const $DESCRIPTOR(k_place, "{{@}}");
+    static const $DESCRIPTOR(k_font, ONE_FONT_MARK);
+    static const $DESCRIPTOR(k_font_end, ONE_FONT_MARK_END);
     static const $DESCRIPTOR(k_s, "s");
-    struct dsc64$descriptor part;
-    uint64_t from = 0, at;
-    while ((at = dsc64_find(src, from, &k_mark)) != DSC64_NONE) {
+    struct dsc64$descriptor part, rest;
+    struct dsc$descriptor name;
+    uint64_t from = 0, at, end;
+    /* the stylesheet of the server's fonts is complete, or it has no rule */
+    int there = __atomic_load_n(&g_wf_state, __ATOMIC_ACQUIRE) == WEBFONTS_THERE;
+    int ok = 1;
+    while (ok && (at = dsc64_find(src, from, &k_mark)) != DSC64_NONE) {
         dsc64_part(&part, src, from, at - from);
-        if (!(buf_append64(dst, &part) && buf_append(dst, &k_s) && buf_append_u64(dst, i))) return 0;
-        from = at + k_mark.dsc$w_length;
+        ok = buf_append64(dst, &part);
+        /* the bytes a font's mark can have after its beginning: a name,
+         * and the mark's end */
+        dsc64_part(&rest, src, at + k_font.dsc$w_length, (uint64_t) ONE_FONT_MARK_NAME + k_font_end.dsc$w_length);
+        end = dsc64_find(&rest, 0, &k_font_end);
+        if (one_mark_at(src, at, &k_place)) {
+            ok = ok && buf_append(dst, &k_s) && buf_append_u64(dst, i);
+            from = at + k_place.dsc$w_length;
+        } else if (one_mark_at(src, at, &k_font) && end != DSC64_NONE) {
+            if ($VMS_STATUS_SUCCESS(dsc64_text(&name, &rest, 0, end)) && webfont_family_fits(&name) &&
+                !(there && wf_has(&g_wf_decl, &name, 0, 0, 0)))
+                ok = ok && one_font_guess(dst, &name);
+            from = at + k_font.dsc$w_length + end + k_font_end.dsc$w_length;
+        } else {
+            /* no mark of the worker's: the three bytes as they are */
+            dsc64_part(&part, src, at, k_mark.dsc$w_length);
+            ok = ok && buf_append64(dst, &part);
+            from = at + k_mark.dsc$w_length;
+        }
     }
     dsc64_part(&part, src, from, src->dsc64$q_length - from);
-    return buf_append64(dst, &part);
+    return ok && buf_append64(dst, &part);
 }
 
 /*
@@ -5961,7 +7457,8 @@ static unsigned nb_index_parse(const struct dsc64$descriptor *list, const struct
 *               valid nb_list or keep is not a valid buf.
 *               Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
 *               plat_run_worker, wopi_get_file and 2 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -6339,7 +7836,8 @@ static const struct dsc$descriptor *nb_ord_name(const nb_list *l, const struct d
 *               Stops the process with a stack dump (blk_fatal) if folder is
 *               not a valid url_t.
 *               Through log_ref, log_wopi, nb_index, wopi_children: changes
-*               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
+*               dsc_nul, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more; writes files,
 *               pipes or devices; creates, moves or deletes files and
 *               directories; opens or creates files; starts, ends or controls
 *               processes and jobs; sends on the network; changes security
@@ -6614,9 +8112,11 @@ done:
 *               valid notebook, csrc is not a valid url_t or tr is not a valid
 *               wopi_trace.
 *               Through log_ref, log_wopi, wopi_check_file_info: changes
-*               g_evsrc, g_logdate and g_logfile; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; sends on the network; writes the Event Log.
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and g_rnd_wait; writes files, pipes
+*               or devices; creates, moves or deletes files and directories;
+*               opens or creates files; sends on the network; writes the Event
+*               Log.
 *
 * Change history:
 *
@@ -6690,7 +8190,8 @@ static int nb_cobalt_offered(rq *r, notebook *nb, const url_t *csrc, const struc
 *               wopi_trace.
 *               Through log_ref, log_wopi, plat_remove_tree, plat_run_worker,
 *               wopi_cobalt, worker_forget and 1 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -6850,7 +8351,8 @@ static int nb_section_src(session *s, const nb_node *e, url_t *csrc, struct dsc$
 *               valid session or tr is not a valid wopi_trace.
 *               Through log_ref, log_wopi, nb_cobalt_offered, nb_cobalt_read,
 *               plat_read_file, plat_remove_tree and 4 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -7189,12 +8691,12 @@ static unsigned nb_ahead_next(const notebook *nb, unsigned on)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or tr is not a valid wopi_trace.
 *               Through log_ref, log_wopi, nb_section, wopi_check_file_info:
-*               changes dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; starts, ends or
-*               controls processes and jobs; sends on the network; changes
-*               security settings of objects; writes the Event Log; may end the
-*               process.
+*               changes dsc_nul, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; changes security
+*               settings of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -7621,12 +9123,13 @@ static int nb_tabs(buf *b, const notebook *nb, unsigned cur)
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through log_ref, nb_folder, plat_mkdir_job: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               Through log_ref, nb_folder, plat_mkdir_job, rq_ref: changes
+*               dsc_nul, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; changes security
+*               settings of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -7836,13 +9339,14 @@ done:
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through gate_enter, gate_leave, nb_section, plat_read_file:
-*               changes dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile,
-*               g_slow, g_slow_anon, g_turned_away and 1 more; writes files,
-*               pipes or devices; creates, moves or deletes files and
-*               directories; opens or creates files; starts, ends or controls
-*               processes and jobs; sends on the network; changes security
-*               settings of objects; writes the Event Log; may end the process.
+*               Through gate_enter, gate_leave, nb_section, plat_read_file,
+*               rq_ref: changes dsc_nul, g_evsrc, g_gate_mtx, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 6 more;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
 *
 * Change history:
 *
@@ -7869,6 +9373,9 @@ done:
 *   2026-12-21  Bruli       Claude       What cannot be used left out, not grey: no band in the read-only view
 *   2026-12-22  Bruli       Claude       The bar that offers to repair a picture OneNote does not show
 *   2026-12-22  Bruli       Claude       The drawings of the note tags: a stylesheet of this server
+*   2026-12-23  Bruli       Claude       Links the stylesheet of the server's fonts (web fonts)
+*   2026-12-23  Bruli       Claude       A table's cells with OneNote's frame; the table hangs left of its outline
+*   2026-12-23  Bruli       Claude       The page's own fonts name the server's copy after the font (onefont.h)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -7913,7 +9420,10 @@ static void onenote_document(rq *r, session *s, long want)
      * page, a white canvas on which every element stands where the file
      * puts it (onehtml.h) - its title in Calibri Light 20 pt over a grey line
      * at least 250 px long, the date and time in grey 10 pt below, the text
-     * in Calibri 11 pt, or as its paragraph style and runs say (onehtml.c:
+     * in Calibri 11 pt - the reader's own Calibri, or Calibri as the rules of
+     * the server's fonts declare it where the browser knows none (onefont.h)
+     * -, or as its paragraph
+     * style and runs say (onehtml.c:
      * their look in each paragraph's style attribute, its list's marker
      * drawn in front of it from data-n). Lists in Segoe UI 10 pt (13.33 px: OneNote Online's
      * names measure 5 % narrower than at 14 px, every one of them). Over
@@ -8014,10 +9524,11 @@ static void onenote_document(rq *r, session *s, long want)
          * stacking context of its own, under the ribbon and its menus */
         ".cv{position:relative;z-index:0;display:grid;justify-content:start;align-content:start;"
         "padding:0 48px 48px 0;"
-        "font:14.67px Calibri,Carlito,\"Segoe UI\",sans-serif}"
+        "font:14.67px Calibri,\"Calibri" ONE_FONT_FACE "\",Carlito,\"Segoe UI\",sans-serif}"
         ".cv>*{grid-area:1/1;justify-self:start;align-self:start}"
         ".ttl{min-width:250px}"
-        ".ttl h3{margin:0;border-bottom:1px solid #c8cacc;font:300 26.67px/32px \"Calibri Light\",Calibri,"
+        ".ttl h3{margin:0;border-bottom:1px solid #c8cacc;font:300 26.67px/32px \"Calibri Light\","
+        "\"Calibri Light" ONE_FONT_FACE "\",Calibri,\"Calibri" ONE_FONT_FACE "\","
         "Carlito,\"Segoe UI Light\",\"Segoe UI\",sans-serif;color:#000;white-space:pre-wrap;"
         "overflow-wrap:anywhere}"
         ".when{margin:7px 0 0;font-size:13.33px;line-height:16px;color:#666}"
@@ -8065,15 +9576,25 @@ static void onenote_document(rq *r, session *s, long want)
          * a cell needs it, as OneNote widens a column -, a cell's
          * paragraphs as an outline's; who wrote them is not shown in a cell,
          * where the mark would lie over the next one (a paragraph's, a
-         * picture's or a table's in it). The table element itself a block
+         * picture's or a table's in it). A cell as OneNote for Windows
+         * draws one (measured in the app; onehtml.c, CELL_FRAME_PX): the
+         * file's width is the width of what the cell holds, and around it
+         * are a grid line and the cell's margins - 4 px at the left, 1.5 at
+         * the right, 2 above and 3.5 below, which makes a column 6.5 px
+         * wider than its width and a row of one line 24.5 px high; and
+         * the table stands a grid line and a left margin further left than
+         * its outline (5 px), so that what its first column holds begins
+         * where the outline's text begins - not a table inside a cell,
+         * which would cross that cell's line. The table element itself a block
          * as wide as the outline, its rows in the table the browser makes
          * around them (CSS 2.1, 17.2.1: anonymous table objects; the
          * collapsed borders inherited): so the bar of who wrote the table
          * stands beside the outline, in one line with its paragraphs' bars,
          * as OneNote draws it - not beside the table's last column, which
          * is where a table as wide as its columns would put it */
-        ".el table.tb{display:block;border-collapse:collapse}"
-        ".el table.tb td{border:1px solid #a6a6a6;padding:0 5px;vertical-align:top}"
+        ".el table.tb{display:block;border-collapse:collapse;position:relative;left:-5px}"
+        ".el td table.tb{left:0}"
+        ".el table.tb td{border:1px solid #a6a6a6;padding:2px 1.5px 3.5px 4px;vertical-align:top}"
         ".el table.tb.nb td{border-color:transparent}"
         ".el td [data-ac]::after{display:none}"
         /* who changed a paragraph last, as OneNote shows it (onehtml.c,
@@ -8413,6 +9934,14 @@ static void onenote_document(rq *r, session *s, long want)
      * meanwhile. */
     static const $DESCRIPTOR(h_link, "<link rel=\"stylesheet\" href=\"s");
     static const $DESCRIPTOR(h_link_end, ".css\">\n");
+    /* The server's fonts ("web fonts"): the stylesheet that declares them,
+     * at the end of the body like the one above - the page is shown before
+     * it has come, and a text whose font the reader's machine lacks is
+     * drawn anew when the font has. The page may then load fonts from this
+     * server and from nowhere else (csp_fonts). */
+    static const $DESCRIPTOR(h_fonts, "<link rel=\"stylesheet\" href=\"onefonts.css\">\n");
+    static const $DESCRIPTOR(csp_fonts, "font-src 'self'; ");
+    static const $DESCRIPTOR(csp_no_fonts, "");
     static const $DESCRIPTOR(e_body_ahead, "\" data-ahead=\"1");
     /* the band (above): its texts in the page's language, between these */
     static const $DESCRIPTOR(b_tabs, "<div class=\"bt\"></div>\n");
@@ -8566,7 +10095,8 @@ static void onenote_document(rq *r, session *s, long want)
     ready = !empty && nb_node_at(nb, k)->state == NB_READY;
     i = nb->more;
     sess_work_done(s);
-    if (!$VMS_STATUS_SUCCESS(str$concat(csp, s->one_edit ? &csp_edit : &csp_one, ancestors_for(s), DSC_END)))
+    if (!$VMS_STATUS_SUCCESS(str$concat(csp, webfonts_on() ? &csp_fonts : &csp_no_fonts,
+                                        s->one_edit ? &csp_edit : &csp_one, ancestors_for(s), DSC_END)))
         r->oom = 1;
     rq_hdr(r, &hn_csp, csp);
     if (ok && i) {
@@ -8613,6 +10143,7 @@ static void onenote_document(rq *r, session *s, long want)
              buf_append(b, &h_bad_end);
     ok = ok && buf_append(b, &h_sec_end);
     if (ahead && !s->one_edit) ok = ok && buf_append(b, &h_link) && buf_append_u64(b, k) && buf_append(b, &h_link_end);
+    if (webfonts_on()) ok = ok && buf_append(b, &h_fonts);
     ok = ok && buf_append(b, &h_end);
     if (!ok || b->failed) r->oom = 1;
 }
@@ -8647,13 +10178,13 @@ static void onenote_document(rq *r, session *s, long want)
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through gate_enter, gate_leave, log_ref, nb_ahead_one: changes
-*               dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow,
-*               g_slow_anon, g_turned_away and 1 more; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               Through gate_enter, gate_leave, log_ref, nb_ahead_one, rq_ref:
+*               changes dsc_nul, g_evsrc, g_gate_mtx, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 6 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; changes security
+*               settings of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -8774,16 +10305,18 @@ static void onenote_tints(rq *r, session *s, unsigned on)
 /*
 * Function: section_doc
 *
-* Description: The number n of a section from the end of a session's address,
-*              "/s<n>" and the ending ext - ".html" for the section's document
-*              (onenote_document), ".css" for the colours its page asks for
-*              (onenote_tints): 1 to 4 digits; -1 if the end is not of that
-*              form.
+* Description: The number n from the end of a session's address: "/", the
+*              letter, the number and the ending ext - "s" and ".html" for a
+*              section's document (onenote_document), "s" and ".css" for the
+*              colours its page asks for (onenote_tints), "f" and ".woff2" for
+*              a font of the server (h_webfont): 1 to 4 digits; -1 if the end
+*              is not of that form.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       tail       dsc$descriptor *  const           IN
+*       letter     unsigned int      -               IN
 *       ext        dsc$descriptor *  const           IN
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if tail or ext
@@ -8795,20 +10328,21 @@ static void onenote_tints(rq *r, session *s, unsigned on)
 *   2026-12-06  Bruli       Claude       New (a section read when chosen)
 *   2026-12-13  Bruli       Claude       The ending is the caller's: s<n>.css as well (onenote_tints)
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-23  Bruli       Claude       The letter is the caller's too: f<n>.woff2 (h_webfont)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static long section_doc(const struct dsc$descriptor *tail, const struct dsc$descriptor *ext)
+static long section_doc(const struct dsc$descriptor *tail, unsigned int letter, const struct dsc$descriptor *ext)
 {
     DSC_IN(tail);
     DSC_IN(ext);
     struct dsc$descriptor end;
     size_t n = tail->dsc$w_length, x = ext->dsc$w_length, i;
     long v = 0;
-    /* "/s", the digits, the ending */
+    /* "/", the letter, the digits, the ending */
     if (n < 3u + x || n > 6u + x) return -1;
-    if (ch_at(tail, 0) != '/' || ch_at(tail, 1) != 's') return -1;
+    if (ch_at(tail, 0) != '/' || ch_at(tail, 1) != letter) return -1;
     dsc_part(&end, tail, n - x, x);
     if (str$compare_eql(&end, ext) != 0) return -1;
     for (i = 2; i < n - x; i++) {
@@ -8835,8 +10369,9 @@ static long section_doc(const struct dsc$descriptor *tail, const struct dsc$desc
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through convert_onenote, fetch, fonts_give, is_pdf,
-*               lo_profile_write, log_ref and 8 more: changes dsc_nul, g_evsrc,
-*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               lo_profile_write, log_ref and 9 more: changes dsc_nul, g_evsrc,
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and 2 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -9077,12 +10612,12 @@ static void disposition(rq *r, const session *s)
 *               valid descriptor.
 *               Through convert, gate_enter, gate_leave, onenote_document,
 *               plat_file_size, sess_put and 2 more: changes dsc_nul, g_evsrc,
-*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx and 6 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
 *
 * Change history:
 *
@@ -9189,10 +10724,10 @@ static void h_document(rq *r, const struct dsc$descriptor *id, long section)
 * Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
 *               valid descriptor.
 *               Through onenote_tints, sess_put, sess_settled: changes dsc_nul,
-*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx and 6 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
 *               writes the Event Log; may end the process.
 *
@@ -9648,9 +11183,11 @@ static int           g_lock_key_ok;
 *               valid config.
 *               Changes g_lock_key_ok.
 *               Through plat_file_size, plat_log, plat_read_head,
-*               plat_write_text: changes g_evsrc, g_logdate and g_logfile;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; writes the Event Log.
+*               plat_write_text, rnd_bytes: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and g_rnd_wait; writes files, pipes or devices; creates, moves
+*               or deletes files and directories; opens or creates files;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -9674,7 +11211,7 @@ static void lock_key_load(const config *c)
     if (!$VMS_STATUS_SUCCESS(str$concat(&path, &c->data_dir, &k_path_sep, &k_name, DSC_END))) return;
     if (plat_file_size(&path) == (int64_t) sizeof g_lock_key && plat_read_head(&path, &g_lock_key_d)) {
         g_lock_key_ok = 1;
-    } else if (plat_random(&g_lock_key_d)) {
+    } else if (rnd_bytes(&g_lock_key_d)) {
         /* a missing file, or one of another size - not a key this server
          * wrote. Without the file the key lives as long as this process. */
         g_lock_key_ok = 1;
@@ -9891,9 +11428,11 @@ static const $DESCRIPTOR(r_one_view, "the notebook's view does not edit, or has 
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if what or why
 *               are not a valid descriptor.
-*               Through log_ref: changes g_evsrc, g_logdate and g_logfile;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; writes the Event Log.
+*               Through log_ref: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; writes
+*               the Event Log.
 *
 * Change history:
 *
@@ -9945,8 +11484,11 @@ static const $DESCRIPTOR(l_one_saved, "OneNote: section saved");
 *               a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if runs is not
 *               a valid buf.
-*               Through plat_write_file: writes files, pipes or devices; opens
-*               or creates files.
+*               Through plat_write_file, rnd_bytes: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and g_rnd_wait; writes files, pipes or devices; creates, moves
+*               or deletes files and directories; opens or creates files;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -9969,7 +11511,7 @@ static int onesave_edits_file(unsigned int zone, const struct dsc$descriptor *ep
     int ok;
     dsc_view(&rnd_d, rnd, sizeof rnd);
     buf_init(&edits, zone, (size_t) 64u * MB + 2u * ONESAVE_RND + 16u);
-    ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&edits, &k_head) &&
+    ok = rnd_bytes(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&edits, &k_head) &&
          buf_append(&edits, &hex) && buf_append(&edits, &k_nl) && buf_append64(&edits, &runs->d) &&
          plat_write_file(epath, &edits.d);
     dsc_wipe(&hex);
@@ -10008,11 +11550,12 @@ static int onesave_edits_file(unsigned int zone, const struct dsc$descriptor *ep
 *               a valid buf.
 *               Through log_ref, onesave_edits_file, plat_file_size,
 *               plat_read_file, plat_remove_tree, plat_run_worker and 1 more:
-*               changes dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; starts, ends or
-*               controls processes and jobs; changes security settings of
-*               objects; writes the Event Log; may end the process.
+*               changes dsc_nul, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; changes security settings of objects;
+*               writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -10114,7 +11657,8 @@ static const struct dsc$descriptor *onesave_run(rq *r, const struct dsc$descript
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through log_ref, plat_remove_tree: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               writes the Event Log.
 *
@@ -10191,7 +11735,8 @@ static void onesave_done(rq *r, session *s, unsigned k, uint64_t n, int64_t byte
 *               buf or tr is not a valid wopi_trace.
 *               Through log_ref, log_wopi, onesave_done, onesave_run,
 *               plat_file_size, wopi_get_file and 3 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -10330,7 +11875,8 @@ static const struct dsc$descriptor *onesave_locked(rq *r, session *s, unsigned k
 *               wopi_trace.
 *               Through log_ref, log_wopi, plat_read_file, plat_remove_tree,
 *               plat_run_worker, wopi_cobalt and 2 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -10479,7 +12025,8 @@ static const struct dsc$descriptor *onenote_put(rq *r, session *s, unsigned k, c
 *               buf or tr is not a valid wopi_trace.
 *               Through log_wopi, onenote_put, onesave_done, onesave_run,
 *               plat_remove_tree, wopi_cobalt: changes dsc_nul, g_evsrc,
-*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and 2 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -10665,7 +12212,7 @@ static int onenew_name_ok(const struct dsc$descriptor *v)
 *
 * Description: The parameters of the worker's new section (lokworker.c,
 *              run_onenew), written to path: "onenew 1", fresh random bytes in
-*              hexadecimal (plat_random: the worker has no randomness of its
+*              hexadecimal (rnd_bytes: the worker has no randomness of its
 *              own), the time now as a FILETIME (100 ns since 1601-01-01 UTC,
 *              from plat_now_ms), the colour as six hexadecimal digits, the
 *              file's name - a line each. 1, or 0 if anything failed.
@@ -10680,8 +12227,11 @@ static int onenew_name_ok(const struct dsc$descriptor *v)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path or name
 *               are not a valid descriptor.
-*               Through plat_write_file: writes files, pipes or devices; opens
-*               or creates files.
+*               Through plat_write_file, rnd_bytes: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and g_rnd_wait; writes files, pipes or devices; creates, moves
+*               or deletes files and directories; opens or creates files;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -10716,7 +12266,7 @@ static int onenew_params_file(unsigned int zone, const struct dsc$descriptor *pa
     dsc_view(&rnd_d, rnd, sizeof rnd);
     dsc_view(&rgb_d, rgb, sizeof rgb);
     buf_init(&params, zone, 4096u);
-    ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) &&
+    ok = rnd_bytes(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) &&
          $VMS_STATUS_SUCCESS(dsc_append_hex(&chex, &rgb_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
          buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
@@ -10802,13 +12352,13 @@ static int onenew_found(void *ctx, const struct dsc$descriptor *name, const stru
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
-*               onenew_params_file and 7 more: changes dsc_nul, g_evsrc,
-*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               onenew_params_file and 8 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx and 6 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
 *
 * Change history:
 *
@@ -11216,9 +12766,11 @@ static int one_author_line(buf *params, const struct dsc$descriptor *name)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path, author
 *               or title are not a valid descriptor.
-*               Through plat_remove_tree, plat_write_file: changes w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files.
+*               Through plat_remove_tree, plat_write_file, rnd_bytes: changes
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in, g_rnd_wait and 1 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -11247,7 +12799,7 @@ static int onepage_params_file(unsigned int zone, const struct dsc$descriptor *p
     dsc_view(&rnd_d, rnd, sizeof rnd);
     buf_init(&params, zone, 4096u);
     plat_remove_tree(path);
-    ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
+    ok = rnd_bytes(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
          buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
          one_author_line(&params, author) && buf_append(&params, &k_nl) &&
@@ -11281,7 +12833,8 @@ static int onepage_params_file(unsigned int zone, const struct dsc$descriptor *p
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through log_ref, plat_remove_tree: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               writes the Event Log.
 *
@@ -11399,7 +12952,8 @@ static const struct dsc$descriptor *onenote_writer(session *s, const cfi *f)
 *               wopi_trace.
 *               Through log_ref, log_wopi, onenote_put, onepage_done,
 *               onepage_params_file, plat_file_size and 5 more: changes
-*               dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul; writes files,
+*               dsc_nul, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more; writes files,
 *               pipes or devices; creates, moves or deletes files and
 *               directories; opens or creates files; starts, ends or controls
 *               processes and jobs; sends on the network; changes security
@@ -11532,13 +13086,13 @@ static const struct dsc$descriptor *onepage_cobalt(rq *r, session *s, unsigned k
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
-*               onepage_cobalt and 3 more: changes dsc_nul, g_evsrc,
-*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               onepage_cobalt and 4 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx and 6 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
 *
 * Change history:
 *
@@ -11678,6 +13232,288 @@ out:
     cfi_free(&f);
 }
 
+/* ---- web fonts, asked for: GET onefonts.css, GET f<n>.woff2 -------------------
+ *
+ * The two addresses of a OneNote view through which its pages get the
+ * server's fonts ("web fonts", above): the stylesheet that declares them,
+ * which every section page links, and a font by its number. Both are
+ * answered to a OneNote session - reading or editing - and to nothing
+ * else, and both are the same for every session until the server stops,
+ * so a browser may keep them for the session (private: no proxy keeps
+ * them for others).
+ *
+ * A font is fetched the way browsers fetch fonts: as a request across
+ * origins, which the page may use only if the answer allows it. The page
+ * of a view that reads is a sandbox and has no origin of its own, so the
+ * answer allows any (Access-Control-Allow-Origin: *). That opens nothing:
+ * the address has the session's secret in it, and who has that can ask
+ * for the font himself. */
+
+/*
+* Function: h_webfonts_css
+*
+* Description: GET /oo/s/<id>/onefonts.css: the stylesheet that declares the
+*              server's fonts for the pages of the OneNote view id. Before the
+*              copies are made (the scan runs after the service has started) it
+*              is empty. A browser is told not to keep it (no-store), ever:
+*              which copy a number means is decided anew at every start of the
+*              service, and a stylesheet kept from an earlier one would name
+*              other fonts' copies. 404 if the session is none or no OneNote
+*              view, or the server gives no fonts.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               OUT
+*       id         dsc$descriptor *  const           IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*               Through sess_put: changes w_nul; creates, moves or deletes
+*               files and directories.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       Never kept by a browser (no-store): a number is another font after a start
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_webfonts_css(rq *r, const struct dsc$descriptor *id)
+{
+    DSC_IN(id);
+    session *s = sess_get(id);
+    if (s && s->onenote && webfonts_on()) {
+        r->status = 200;
+        set_ctype(r, &ct_css);
+        rq_hdr(r, &hn_cache, &hv_no_store);
+        if (__atomic_load_n(&g_wf_state, __ATOMIC_ACQUIRE) == WEBFONTS_THERE) buf_append64(&r->out, &g_wf_css.d);
+    } else {
+        page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+    }
+    sess_put(s);
+}
+
+/*
+* Function: h_webfont
+*
+* Description: GET /oo/s/<id>/f<n>.woff2: the copy number n of the server's
+*              fonts, for a page of the OneNote view id. The number is looked
+*              up in the table of copies; the file read is <n>.woff2 in the
+*              server's own directory of copies and nothing else, and it is
+*              sent only if it is as long as the copy that was written and has
+*              its sum - a file that something has changed since is not sent,
+*              and the log says so. A browser is told not to keep it
+*              (no-store): the number is another font's after the next start of
+*              the service. 404 for a session that is none or no OneNote view,
+*              a number that was never given out, or a copy that was not
+*              written.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       r          rq *              -               IN/OUT
+*       id         dsc$descriptor *  const           IN
+*       n          long              -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if id is not a
+*               valid descriptor.
+*               Through log_ref, plat_read_file, sess_put: changes g_evsrc,
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in, g_rnd_wait and 1 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-23  Bruli       Claude       New (web fonts for the OneNote page)
+*   2026-12-23  Bruli       Claude       Never kept by a browser (no-store): a number is another font after a start
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_webfont(rq *r, const struct dsc$descriptor *id, long n)
+{
+    DSC_IN(id);
+    static const $DESCRIPTOR(ct_woff2, "font/woff2");
+    static const $DESCRIPTOR(hn_origin, "Access-Control-Allow-Origin");
+    static const $DESCRIPTOR(hv_any, "*");
+    static const $DESCRIPTOR(l_changed, "web fonts: a copy is not the file that was written at the start and is "
+                                        "not sent");
+    $DESCRIPTOR_D(path);
+    session *s = sess_get(id);
+    uint64_t len = 0, sum = 0;
+    buf file;
+    int there = s && s->onenote && n >= 0 && __atomic_load_n(&g_wf_state, __ATOMIC_ACQUIRE) == WEBFONTS_THERE &&
+                (unsigned long) n < g_wf_n;
+    if (there) {
+        len = rd_be64(&g_wf_files.d, 16u * (uint64_t) n);
+        sum = rd_be64(&g_wf_files.d, 16u * (uint64_t) n + 8u);
+        there = len != 0u && wf_copy_path(&g_wf_dir, (unsigned int) n, &path);
+    }
+    if (there) {
+        buf_init(&file, r->zone, 0);
+        there = plat_read_file(&path, &file, len) && file.d.dsc64$q_length == len && webfont_sum(&file.d) == sum;
+        if (there) {
+            r->status = 200;
+            set_ctype(r, &ct_woff2);
+            rq_hdr(r, &hn_cache, &hv_no_store);
+            rq_hdr(r, &hn_origin, &hv_any);
+            buf_append64(&r->out, &file.d);
+        } else {
+            log_ref(r, LOG_ERROR, &l_changed, &path);
+        }
+        buf_free(&file);
+    }
+    if (!there) page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
+    sess_put(s);
+    str$free1_dx(&path);
+}
+
+/* ---- the fonts of the font box: GET onefonts ----------------------------------
+ *
+ * The editors of text, sheets and slides list the fonts LibreOffice has:
+ * they ask the worker that holds their document (GET lists). The OneNote
+ * page has no such worker - its text is drawn by the browser, and a change
+ * is made by a worker that lives for that change - and listed, as
+ * Microsoft's OneNote Online does, eleven fonts of its own. From 1.0.1750
+ * it asks here for the fonts a worker of this server has, as the first
+ * self-test of this process found them (g_one_fonts), and offers of them
+ * those the browser can draw (web/onenote.js, fontsAsk). The answer is
+ * {"fonts":[...]}, the names as JSON strings - none before a self-test has
+ * found a list: the page then keeps the fonts it has.
+ *
+ * A name is text from the sandbox, cleaned once when the list was read
+ * (fontlist_read) and escaped here (json_text_append). Only a name that a
+ * run of a OneNote page can carry on this server is answered
+ * (one_font_fits): the box is not to offer a font that the next save would
+ * drop. That is 1 to 31 letters, digits, spaces, hyphens and underscores -
+ * what the page sends as a run's font (web/onenote.js, lookOf), the worker
+ * takes (lokworker.c, the fmt line: less than ONE_FMT_FONT_MAX bytes), and
+ * the view writes into a style attribute, where no other character is let
+ * in (onehtml.c, css_fmt). A space at either end is none of a name: the
+ * page reads a font's name without them. */
+#define ONE_FONT_NAME_MAX 31u     /* onepkg.h, ONE_FMT_FONT_MAX - 1: the characters of
+                                   * a font's name a run can carry                 */
+#define ONE_FONTS_MAX     600u    /* names in the answer, as the other editors' list
+                                   * has (EDIT_LIST_NAMES)                         */
+
+/*
+* Function: one_font_fits
+*
+* Description: 1 if the len bytes of list from from on are a font's name a run
+*              of a OneNote page can carry (see above): 1 to ONE_FONT_NAME_MAX
+*              of them, each a letter, a digit, a space, a hyphen or an
+*              underscore, and no space first or last.
+*
+* Parameters:
+*
+*       Parameter  Datatype          const/volatile  Input/Output/Both
+*       list       dsc$descriptor *  const           IN
+*       from       size_t            -               IN
+*       len        size_t            -               IN
+*
+* Side effects: Stops the process with a stack dump (dsc_fatal) if list is not
+*               a valid descriptor.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the server's fonts in the OneNote page's font box)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int one_font_fits(const struct dsc$descriptor *list, size_t from, size_t len)
+{
+    DSC_IN(list);
+    size_t i;
+    int fits = len >= 1u && len <= ONE_FONT_NAME_MAX && ch_at(list, from) != ' ' && ch_at(list, from + len - 1) != ' ';
+    for (i = 0; fits && i < len; i++) {
+        unsigned int c = ch_at(list, from + i);
+        fits = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+               c == ' ' || c == '-' || c == '_';
+    }
+    return fits;
+}
+
+/*
+* Function: h_onenote_fonts
+*
+* Description: GET .../onefonts of a OneNote view that edits: the fonts a
+*              worker of this server has (see above), as
+*              {"fonts":["Arial",...]} - an empty list where no self-test has
+*              found one yet. Each line of the kept list is a name (its line
+*              end may be CR LF); a name a run of OneNote can carry
+*              (one_font_fits) is written, escaped, at most ONE_FONTS_MAX of
+*              them. Not kept by a browser: the next start of the service may
+*              find other fonts.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          rq *       -               OUT
+*       s          session *  -               IN/OUT
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
+*               valid session.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-22  Bruli       Claude       New (the server's fonts in the OneNote page's font box)
+*   2026-12-23  Bruli       Claude       Also the families the pages are given as web fonts ("web")
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void h_onenote_fonts(rq *r, session *s)
+{
+    BLK_IN(s, session);
+    static const $DESCRIPTOR(j_fonts, "{\"fonts\":[");
+    static const $DESCRIPTOR(j_web, "],\"web\":[");
+    static const $DESCRIPTOR(j_end, "]}");
+    static const $DESCRIPTOR(j_quote, "\"");
+    static const $DESCRIPTOR(j_next, "\",\"");
+    static const struct dsc$descriptor none = { 0, DSC$K_DTYPE_T, DSC$K_CLASS_S, NULL };
+    const struct dsc$descriptor *list =
+        __atomic_load_n(&g_one_fonts_set, __ATOMIC_ACQUIRE) == ONE_FONTS_THERE ? &g_one_fonts : &none;
+    size_t from = 0, i, len;
+    unsigned n = 0;
+    (void) s;
+    r->status = 200;
+    set_ctype(r, &ct_json);
+    rq_hdr(r, &hn_cache, &hv_no_store);
+    buf_append(&r->out, &j_fonts);
+    for (i = 0; i <= list->dsc$w_length && n < ONE_FONTS_MAX; i++) {
+        if (i == list->dsc$w_length || ch_at(list, i) == '\n') {
+            /* a line ends here: its name is the line without the CR of its end */
+            len = i - from;
+            if (len && ch_at(list, from + len - 1) == '\r') len--;
+            if (one_font_fits(list, from, len)) {
+                struct dsc$descriptor name;
+                $DESCRIPTOR_D(esc);
+                dsc_part(&name, list, from, len);
+                if ($VMS_STATUS_SUCCESS(json_text_append(&esc, &name, ONE_FONT_NAME_MAX))) {
+                    buf_append(&r->out, n ? &j_next : &j_quote);
+                    buf_append(&r->out, &esc);
+                    n++;
+                }
+                str$free1_dx(&esc);
+            }
+            from = i + 1;
+        }
+    }
+    if (n) buf_append(&r->out, &j_quote);
+    buf_append(&r->out, &j_web);
+    if (webfonts_on() && __atomic_load_n(&g_wf_state, __ATOMIC_ACQUIRE) == WEBFONTS_THERE)
+        buf_append64(&r->out, &g_wf_names.d);
+    buf_append(&r->out, &j_end);
+}
+
 /* ---- a version of a page: GET onever ----------------------------------------
  *
  * A section's page lists the versions of each of its pages, as the section's
@@ -11757,11 +13593,11 @@ static int onever_key_ok(const struct dsc$descriptor *v)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through gate_enter, gate_leave, log_ref, log_wopi,
-*               nb_cobalt_offered, nb_cobalt_read and 8 more: changes dsc_nul,
-*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+*               nb_cobalt_offered, nb_cobalt_read and 9 more: changes dsc_nul,
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx and 6 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
 *               writes the Event Log; may end the process.
 *
@@ -11982,9 +13818,11 @@ static const $DESCRIPTOR(l_one_uncopied, "OneNote: page not copied");
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path or key
 *               are not a valid descriptor.
-*               Through plat_remove_tree, plat_write_file: changes w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files.
+*               Through plat_remove_tree, plat_write_file, rnd_bytes: changes
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in, g_rnd_wait and 1 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -12015,7 +13853,7 @@ static int onecopy_params_file(unsigned int zone, const struct dsc$descriptor *p
     dsc_view(&rnd_d, rnd, sizeof rnd);
     buf_init(&params, zone, 4096u);
     plat_remove_tree(path);
-    ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
+    ok = rnd_bytes(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
          buf_append_u64(&params, (plat_now_ms() + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
          buf_append(&params, key) && buf_append(&params, &k_nl) && buf_append(&params, keep ? &k_keep : &k_new) &&
@@ -12049,7 +13887,8 @@ static int onecopy_params_file(unsigned int zone, const struct dsc$descriptor *p
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through log_ref, plat_remove_tree: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               writes the Event Log.
 *
@@ -12115,9 +13954,11 @@ static void onecopy_done(rq *r, session *s, unsigned ks, unsigned kt, int keep, 
 *               valid session, csrc is not a valid url_t or tr is not a valid
 *               wopi_trace.
 *               Through log_ref, log_wopi, wopi_check_file_info: changes
-*               g_evsrc, g_logdate and g_logfile; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; sends on the network; writes the Event Log.
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and g_rnd_wait; writes files, pipes
+*               or devices; creates, moves or deletes files and directories;
+*               opens or creates files; sends on the network; writes the Event
+*               Log.
 *
 * Change history:
 *
@@ -12200,7 +14041,8 @@ static const struct dsc$descriptor *onecopy_may_change(rq *r, session *s, unsign
 *               wopi_trace.
 *               Through log_wopi, nb_cobalt_offered, plat_remove_tree,
 *               wopi_cobalt, wopi_get_file: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               sends on the network; writes the Event Log.
 *
@@ -12300,7 +14142,8 @@ static const struct dsc$descriptor *onecopy_source(rq *r, session *s, unsigned k
 *               wopi_trace.
 *               Through log_ref, log_wopi, onecopy_done, onecopy_params_file,
 *               onenote_put, plat_file_size and 6 more: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -12457,11 +14300,11 @@ static const struct dsc$descriptor *onecopy_cobalt(rq *r, session *s, unsigned k
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through gate_enter, gate_leave, log_ref, one_refuse,
-*               onecopy_cobalt, onecopy_may_change and 3 more: changes dsc_nul,
-*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+*               onecopy_cobalt, onecopy_may_change and 4 more: changes dsc_nul,
+*               g_evsrc, g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx and 6 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
 *               writes the Event Log; may end the process.
 *
@@ -12749,9 +14592,11 @@ static int onechange_body_ok(const struct dsc64$descriptor *body, struct dsc$des
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path, author
 *               or body are not a valid descriptor.
-*               Through plat_remove_tree, plat_write_file: changes w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files.
+*               Through plat_remove_tree, plat_write_file, rnd_bytes: changes
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in, g_rnd_wait and 1 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; writes the Event Log.
 *
 * Change history:
 *
@@ -12782,7 +14627,7 @@ static int onechange_params_file(unsigned int zone, const struct dsc$descriptor 
     dsc_view(&rnd_d, rnd, sizeof rnd);
     buf_init(&params, zone, 70000u);
     plat_remove_tree(path);
-    ok = plat_random(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
+    ok = rnd_bytes(&rnd_d) && $VMS_STATUS_SUCCESS(dsc_append_hex(&hex, &rnd_d)) && buf_append(&params, &k_head) &&
          buf_append(&params, &hex) && buf_append(&params, &k_nl) &&
          buf_append_u64(&params, (now_ms + epoch_ms) * 10000u) && buf_append(&params, &k_nl) &&
          one_author_line(&params, author) && buf_append(&params, &k_nl) &&
@@ -12999,7 +14844,8 @@ static int onechange_pictures(rq *r, const session *s, uint64_t olen, const stru
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through log_ref, plat_remove_tree: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               writes the Event Log.
 *
@@ -13196,12 +15042,12 @@ static const struct dsc$descriptor *onechange_answer(rq *r, const struct dsc64$d
 *               wopi_trace.
 *               Through log_ref, log_wopi, onechange_done,
 *               onechange_params_file, onenote_put, plat_file_size and 6 more:
-*               changes dsc_nul, g_evsrc, g_logdate, g_logfile and w_nul;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; starts, ends or
-*               controls processes and jobs; sends on the network; changes
-*               security settings of objects; writes the Event Log; may end the
-*               process.
+*               changes dsc_nul, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; changes security
+*               settings of objects; writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -13376,8 +15222,9 @@ static const struct dsc$descriptor *onechange_cobalt(rq *r, session *s, unsigned
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through one_refuse, oneup_forget, plat_remove_tree,
-*               plat_write_file: changes g_evsrc, g_logdate, g_logfile and
-*               w_nul; writes files, pipes or devices; creates, moves or
+*               plat_write_file: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in, g_rnd_wait
+*               and 1 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; writes
 *               the Event Log.
 *
@@ -13465,13 +15312,13 @@ static void h_onenote_upload(rq *r, session *s)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
-*               onechange_cobalt and 5 more: changes dsc_nul, g_evsrc,
-*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               onechange_cobalt and 6 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx and 6 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
 *
 * Change history:
 *
@@ -13750,13 +15597,13 @@ out:
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through gate_enter, gate_leave, log_ref, log_wopi, one_refuse,
-*               onesave_cobalt and 4 more: changes dsc_nul, g_evsrc,
-*               g_gate_mtx, g_logdate, g_logfile, g_slow, g_slow_anon,
-*               g_turned_away and 1 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
-*               sends on the network; changes security settings of objects;
-*               writes the Event Log; may end the process.
+*               onesave_cobalt and 5 more: changes dsc_nul, g_evsrc,
+*               g_gate_mtx, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx and 6 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; changes security settings of objects; writes the Event
+*               Log; may end the process.
 *
 * Change history:
 *
@@ -14272,7 +16119,8 @@ static void warm_end(warm_one *one)
 *               Can give the memory of jobdir back (it is empty then).
 *               Through fonts_give, lo_profile_write, plat_edit_start,
 *               plat_mkdir_job, plat_remove_tree: changes dsc_nul, g_evsrc,
-*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and 2 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               changes security settings of objects; writes the Event Log; may
@@ -14329,7 +16177,8 @@ static edit_worker *warm_spawn(int lo, struct dsc$descriptor *jobdir, struct dsc
 * Side effects: Changes g_nwarm_, g_warm_, g_warm_coming_, g_warm_failing_ and
 *               g_warm_mtx.
 *               Through log_detail, warm_end, warm_spawn: changes dsc_nul,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               changes security settings of objects; writes the Event Log; may
@@ -14474,11 +16323,12 @@ static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
 *
 * Side effects: Changes g_nwarm_, g_warm_ and g_warm_mtx.
 *               Through warm_end, warm_fill: changes dsc_nul, g_evsrc,
-*               g_logdate, g_logfile, g_warm_coming_, g_warm_failing_ and
-*               w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; changes security settings
-*               of objects; writes the Event Log; may end the process.
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and 4 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               changes security settings of objects; writes the Event Log; may
+*               end the process.
 *
 * Change history:
 *
@@ -14626,13 +16476,13 @@ static int warm_name_doc(edit_worker *w, const struct dsc$descriptor *in, unsign
 * Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
 *               valid editdoc or s is not a valid session.
 *               Through fetch, fonts_give, lo_profile_write, log_ref, log_wopi,
-*               magic_ok and 7 more: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile, g_nwarm_, g_warm_, g_warm_coming_, g_warm_failing_
-*               and 2 more; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+*               magic_ok and 8 more: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_nwarm_, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 7
+*               more; writes files, pipes or devices; creates, moves or deletes
+*               files and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
 *
 * Change history:
 *
@@ -14999,10 +16849,11 @@ static void dsc_move(struct dsc$descriptor *to, struct dsc$descriptor *from)
 *               a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
-*               Through log_wopi, wopi_unlock: changes g_evsrc, g_logdate and
-*               g_logfile; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; sends on
-*               the network; writes the Event Log.
+*               Through log_wopi, wopi_unlock: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and g_rnd_wait; writes files, pipes or devices; creates, moves
+*               or deletes files and directories; opens or creates files; sends
+*               on the network; writes the Event Log.
 *
 * Change history:
 *
@@ -15059,10 +16910,11 @@ static void host_unlock(session *s, const struct dsc$descriptor *lock)
 * Side effects: Stops the process with a stack dump (blk_fatal) if x is not a
 *               valid doc_res or s is not a valid session.
 *               Through host_unlock, plat_edit_stop, plat_remove_tree: changes
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
-*               sends on the network; writes the Event Log.
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in, g_rnd_wait and 1 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; sends on the network; writes the Event Log.
 *
 * Change history:
 *
@@ -15433,8 +17285,9 @@ static int people_json(buf *out, editdoc *d, const session *s)
 * Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
 *               valid editdoc or s is not a valid session.
 *               Changes g_docs_lo_ and g_docs_mtx.
-*               Through res_release: changes g_evsrc, g_logdate, g_logfile and
-*               w_nul; writes files, pipes or devices; creates, moves or
+*               Through res_release: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in, g_rnd_wait
+*               and 1 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
 *               ends or controls processes and jobs; sends on the network;
 *               writes the Event Log.
@@ -15509,8 +17362,9 @@ static void doc_drop(editdoc *d, session *s, int unref, int unpin)
 * Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
 *               valid editdoc or s is not a valid session.
 *               Changes g_docs_mtx.
-*               Through res_release: changes g_evsrc, g_logdate, g_logfile and
-*               w_nul; writes files, pipes or devices; creates, moves or
+*               Through res_release: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in, g_rnd_wait
+*               and 1 more; writes files, pipes or devices; creates, moves or
 *               deletes files and directories; opens or creates files; starts,
 *               ends or controls processes and jobs; sends on the network;
 *               writes the Event Log.
@@ -15649,12 +17503,12 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
 *               Changes g_docs_lo_ and g_docs_mtx.
 *               Through doc_drop, doc_fail, doc_new_view, doc_start,
 *               log_detail, plat_log: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile, g_nwarm_, g_warm_, g_warm_coming_, g_warm_failing_
-*               and 2 more; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+*               g_logfile, g_nwarm_, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 7
+*               more; writes files, pipes or devices; creates, moves or deletes
+*               files and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; changes
+*               security settings of objects; writes the Event Log; may end the
+*               process.
 *
 * Change history:
 *
@@ -15887,12 +17741,12 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through doc_attach_once: changes dsc_nul, g_docs_lo_,
-*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_nwarm_, g_warm_
-*               and 4 more; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_nwarm_,
+*               g_rnd_ask_at and 9 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
+*               sends on the network; changes security settings of objects;
+*               writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -16139,11 +17993,12 @@ static int edit_routine(rq *r, session *s, const struct dsc$descriptor *tail)
 *               valid session.
 *               Changes g_docs_mtx.
 *               Through doc_drop, doc_fail, doc_save, edit_summary,
-*               worker_call: changes g_docs_lo_, g_evsrc, g_logdate, g_logfile
-*               and w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               writes the Event Log.
+*               worker_call: changes g_docs_lo_, g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; writes the
+*               Event Log.
 *
 * Change history:
 *
@@ -16228,8 +18083,11 @@ static void app_edit_free(session *s)
 *               Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or src is not a valid url_t.
 *               Can give the memory of out back (it is empty then).
-*               Through wopi_check_file_info: writes files, pipes or devices;
-*               opens or creates files; sends on the network.
+*               Through wopi_check_file_info: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and g_rnd_wait; writes files, pipes or devices; creates, moves
+*               or deletes files and directories; opens or creates files; sends
+*               on the network; writes the Event Log.
 *
 * Change history:
 *
@@ -16293,7 +18151,8 @@ static void host_version(session *s, const url_t *src, unsigned int zone, const 
 *               valid editdoc or s is not a valid session.
 *               Through host_version, log_ref_corr, log_wopi, plat_file_size,
 *               wopi_put_file, worker_call: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               starts, ends or controls processes and jobs; sends on the
 *               network; writes the Event Log.
@@ -16414,11 +18273,12 @@ static int doc_save(editdoc *d, session *s, unsigned int zone, const struct dsc$
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
 *               valid editdoc or s is not a valid session.
-*               Through doc_save: changes g_evsrc, g_logdate, g_logfile and
-*               w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               writes the Event Log.
+*               Through doc_save, rq_ref: changes g_evsrc, g_logdate,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; sends on the
+*               network; writes the Event Log.
 *
 * Change history:
 *
@@ -16486,11 +18346,12 @@ static void doc_autosave(rq *r, editdoc *d, session *s)
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
 *               valid editdoc or s is not a valid session.
-*               Through host_version, log_ref, log_wopi, wopi_lock,
-*               wopi_refresh_lock: changes g_evsrc, g_logdate and g_logfile;
-*               writes files, pipes or devices; creates, moves or deletes files
-*               and directories; opens or creates files; sends on the network;
-*               writes the Event Log.
+*               Through host_version, log_ref, log_wopi, rq_ref, wopi_lock,
+*               wopi_refresh_lock: changes g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and
+*               g_rnd_wait; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; sends on
+*               the network; writes the Event Log.
 *
 * Change history:
 *
@@ -16679,10 +18540,11 @@ static void edit_ended(rq *r, editdoc *d)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through doc_fail: changes g_docs_mtx, g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; sends on the
-*               network; writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 2 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -16719,9 +18581,9 @@ static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
 *               valid session.
 *               Through doc_attach, doc_drop, edit_doc_get: changes dsc_nul,
 *               g_docs_lo_, g_docs_mtx, g_edit_busy, g_evsrc, g_logdate,
-*               g_logfile, g_nwarm_ and 5 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+*               g_logfile, g_nwarm_ and 10 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
 *               writes the Event Log; may end the process.
 *
@@ -16876,7 +18738,8 @@ static unsigned tile_numbers(const struct dsc$descriptor *v, const struct dsc$de
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -17215,7 +19078,8 @@ static void sync_twips(buf *out, wfrd *rd)
 *               valid editdoc, s is not a valid session or out is not a valid
 *               buf.
 *               Through log_ref, worker_rpc: changes g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in,
+*               g_rnd_wait and 1 more; writes files, pipes or devices; creates,
 *               moves or deletes files and directories; opens or creates files;
 *               starts, ends or controls processes and jobs; writes the Event
 *               Log.
@@ -17642,11 +19506,12 @@ static void edit_dirty(editdoc *d)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through doc_keepalive, edit_check_dead, edit_sync, log_ref,
-*               worker_rpc: changes g_docs_mtx, g_evsrc, g_logdate, g_logfile
-*               and w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               writes the Event Log.
+*               worker_rpc: changes g_docs_mtx, g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; starts, ends or
+*               controls processes and jobs; sends on the network; writes the
+*               Event Log.
 *
 * Change history:
 *
@@ -17850,7 +19715,8 @@ static void h_edit_input(rq *r, session *s, editdoc *d)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through doc_keepalive, edit_check_dead, edit_sync, worker_rpc:
-*               changes g_docs_mtx, g_evsrc, g_logdate, g_logfile and w_nul;
+*               changes g_docs_mtx, g_evsrc, g_logdate, g_logfile,
+*               g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in and 2 more;
 *               writes files, pipes or devices; creates, moves or deletes files
 *               and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; sends on the network; writes the
@@ -18097,7 +19963,8 @@ static const struct dsc$descriptor *pic_kind(const struct dsc64$descriptor *data
 *               valid session or d is not a valid editdoc.
 *               Through doc_keepalive, edit_check_dead, edit_sync, log_ref,
 *               pic_forget, plat_read_file and 2 more: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -18205,10 +20072,11 @@ static void pic_insert(rq *r, session *s, editdoc *d, uint64_t have)
 *               valid session or d is not a valid editdoc.
 *               Through pic_forget, pic_insert, plat_remove_tree,
 *               plat_write_file: changes g_docs_mtx, g_evsrc, g_logdate,
-*               g_logfile and w_nul; writes files, pipes or devices; creates,
-*               moves or deletes files and directories; opens or creates files;
-*               starts, ends or controls processes and jobs; sends on the
-*               network; writes the Event Log.
+*               g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx, g_rnd_stood_in
+*               and 2 more; writes files, pipes or devices; creates, moves or
+*               deletes files and directories; opens or creates files; starts,
+*               ends or controls processes and jobs; sends on the network;
+*               writes the Event Log.
 *
 * Change history:
 *
@@ -18281,7 +20149,8 @@ static void h_edit_picture(rq *r, session *s, editdoc *d)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -18479,7 +20348,8 @@ static int hdr_json(buf *out, wfrd *rd)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -18571,7 +20441,8 @@ static void h_edit_client(rq *r, session *s, editdoc *d)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -18639,7 +20510,8 @@ static void h_edit_lists(rq *r, session *s, editdoc *d)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
 *               Through edit_check_dead, worker_rpc: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -18718,7 +20590,8 @@ static void h_read_pages(rq *r, session *s, editdoc *d)
 *               valid session or d is not a valid editdoc.
 *               Through doc_autosave, doc_keepalive, edit_check_dead,
 *               edit_sync, log_detail, plat_edit_stop: changes g_docs_mtx,
-*               g_evsrc, g_logdate, g_logfile and w_nul; writes files, pipes or
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -18830,10 +20703,11 @@ static void h_edit_events(rq *r, session *s, editdoc *d)
 *
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session or d is not a valid editdoc.
-*               Through doc_save, edit_check_dead: changes g_docs_mtx, g_evsrc,
-*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+*               Through doc_save, edit_check_dead, rq_ref: changes g_docs_mtx,
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 2 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
 *
 * Change history:
@@ -18883,11 +20757,11 @@ static void show_detach(session *s);
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through app_edit_free, show_detach: changes g_docs_lo_,
-*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_shows_mtx and
-*               w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               writes the Event Log.
+*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx and 4 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
 *
 * Change history:
 *
@@ -18930,7 +20804,8 @@ static void h_edit_close(rq *r, session *s)
 *               Calls fn, which the caller passed: what that does is the
 *               caller's.
 *               Through doc_drop, edit_doc_get: changes g_docs_lo_, g_evsrc,
-*               g_logdate, g_logfile and w_nul; writes files, pipes or devices;
+*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
+*               g_rnd_stood_in and 2 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; writes the Event Log.
@@ -19131,11 +21006,11 @@ static void show_detach(session *s)
 * Side effects: Stops the process with a stack dump (blk_fatal) if s is not a
 *               valid session.
 *               Through app_edit_free, show_detach: changes g_docs_lo_,
-*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_shows_mtx and
-*               w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; starts,
-*               ends or controls processes and jobs; sends on the network;
-*               writes the Event Log.
+*               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_rnd_ask_at,
+*               g_rnd_from, g_rnd_mtx and 4 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
+*               sends on the network; writes the Event Log.
 *
 * Change history:
 *
@@ -19860,9 +21735,9 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *               Calls r->done, which the caller passed: what that does is the
 *               caller's.
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
-*               h_edit_close and 16 more: changes dsc_nul, g_disc_mtx,
+*               h_edit_close and 18 more: changes dsc_nul, g_disc_mtx,
 *               g_docs_lo_, g_docs_mtx, g_edit_busy, g_evicted, g_evsrc,
-*               g_gate_mtx and 14 more; writes files, pipes or devices;
+*               g_gate_mtx and 19 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -19881,6 +21756,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   2026-12-19  Bruli       Claude       OneNote changes for a lost or viewing session: JSON, counted, logged
 *   2026-12-22  Bruli       Claude       Serves the drawings of the note tags (onetags.css)
 *   2026-12-22  Bruli       Claude       POST onecopy: a page copied to a section (h_onenote_copy)
+*   2026-12-23  Bruli       Claude       onefonts.css and f<n>.woff2 of a OneNote view (web fonts)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -19914,6 +21790,7 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_one_change, "/onechange");
     static const $DESCRIPTOR(r_one_ver, "/onever");
     static const $DESCRIPTOR(r_one_copy, "/onecopy");
+    static const $DESCRIPTOR(r_one_fonts, "/onefonts");
     static const $DESCRIPTOR(r_one_up, "/oneup");
     static const $DESCRIPTOR(l_one_view, "OneNote: request refused: the notebook was opened to be viewed, not edited");
     static const $DESCRIPTOR(n_logo, "systime-logo.png");
@@ -19926,6 +21803,8 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_html, "/view.html");
     static const $DESCRIPTOR(x_html, ".html");
     static const $DESCRIPTOR(x_css, ".css");
+    static const $DESCRIPTOR(x_woff2, ".woff2");
+    static const $DESCRIPTOR(r_one_webcss, "/onefonts.css");
     static const $DESCRIPTOR(r_e_load, "/load");
     static const $DESCRIPTOR(r_e_tile, "/tile");
     static const $DESCRIPTOR(r_e_input, "/input");
@@ -20024,7 +21903,8 @@ void app_handle(rq *r)
         struct dsc$descriptor id, tail;
         dsc_part(&id, p, 6, SID_LEN);
         dsc_part(&tail, p, 6 + SID_LEN, DSC_MAX);
-        long sec_no = section_doc(&tail, &x_html), css_no = section_doc(&tail, &x_css);
+        long sec_no = section_doc(&tail, 's', &x_html), css_no = section_doc(&tail, 's', &x_css);
+        long font_no = section_doc(&tail, 'f', &x_woff2);
         if ((path_is(&tail, &r_pdf) || path_is(&tail, &r_html)) && get) {
             h_document(r, &id, -1);
         } else if (sec_no >= 0 && get) {
@@ -20034,6 +21914,12 @@ void app_handle(rq *r)
             /* ... and the colours of the tabs, which its page asks for
              * while sections are still to be read ahead: s<n>.css */
             h_tints(r, &id, css_no);
+        } else if (path_is(&tail, &r_one_webcss) && get) {
+            /* ... the server's fonts, declared for its pages: onefonts.css */
+            h_webfonts_css(r, &id);
+        } else if (font_no >= 0 && get) {
+            /* ... and one of them, where a page uses it: f<n>.woff2 */
+            h_webfont(r, &id, font_no);
         } else {
             session *es = sess_get(&id);
             /* a request of a OneNote editing page (web/onenote.js), which
@@ -20109,6 +21995,7 @@ void app_handle(rq *r)
                 else if (path_is(&tail, &r_one_up) && r->method == M_POST) h_onenote_upload(r, es);
                 else if (path_is(&tail, &r_one_ver) && get) h_onenote_version(r, es);
                 else if (path_is(&tail, &r_one_copy) && r->method == M_POST) h_onenote_copy(r, es);
+                else if (path_is(&tail, &r_one_fonts) && get) h_onenote_fonts(r, es);
                 else page(r, 404, T(r, UI_PAGE_NOT_FOUND_TITLE), T(r, UI_PAGE_NOTHING_TEXT));
                 sess_put(es);
             } else if (es->broadcast) {
@@ -20244,11 +22131,11 @@ static void warn_weakened(const config *c)
 *               Changes g_cfg, g_disc, g_disc_mtx, g_shows_mtx, g_shows_ready,
 *               g_warm_mtx, g_warm_ready and g_zone.
 *               Through build_discovery, docs_init, gate_init, lock_key_load,
-*               plat_log, sess_set_free_hook and 4 more: changes dsc_nul,
-*               g_anon_max, g_data_, g_docs_mtx, g_docs_ready, g_edit_busy,
-*               g_edit_doc_max, g_edit_max and 26 more; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
+*               plat_log, rnd_start and 5 more: changes dsc_nul, g_anon_max,
+*               g_data_, g_docs_mtx, g_docs_ready, g_edit_busy, g_edit_doc_max,
+*               g_edit_max and 32 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; starts, ends or controls processes and jobs;
 *               changes security settings of objects; writes the Event Log;
 *               loads libraries into the process; may end the process.
 *
@@ -20258,6 +22145,7 @@ static void warn_weakened(const config *c)
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-11  Bruli       Claude       The pool of warm workers made and filled
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-23  Bruli       Claude       The source of the random bytes is found and logged first (rnd_start)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -20279,6 +22167,10 @@ int app_start(config *c, struct dsc$descriptor *err)
         str$copy_dx(err, &m_zone);
         return 0;
     }
+    /* where the random bytes come from - the entropy daemon, or the
+     * operating system where it gives none: found, asked and said in the
+     * log before anything needs one (rnd.h) */
+    rnd_start();
     /* the texts of the pages: English, and every language DLL there is
      * (uitext.c); read once, before the first request */
     {
@@ -20330,11 +22222,11 @@ int app_start(config *c, struct dsc$descriptor *err)
 * Side effects: Changes g_gate_mtx, g_one_lost and g_turned_away.
 *               Through plat_log, sess_sweep, sess_take_evicted, warm_trim:
 *               changes dsc_nul, g_evicted, g_evsrc, g_logdate, g_logfile,
-*               g_nwarm_, g_slots, g_warm_ and 4 more; writes files, pipes or
-*               devices; creates, moves or deletes files and directories; opens
-*               or creates files; starts, ends or controls processes and jobs;
-*               changes security settings of objects; writes the Event Log; may
-*               end the process.
+*               g_nwarm_, g_rnd_ask_at, g_rnd_from and 9 more; writes files,
+*               pipes or devices; creates, moves or deletes files and
+*               directories; opens or creates files; starts, ends or controls
+*               processes and jobs; changes security settings of objects;
+*               writes the Event Log; may end the process.
 *
 * Change history:
 *
@@ -20412,24 +22304,30 @@ void app_tick(void)
 *
 * Description: Stops the server's core: no host unlock any more (the process is
 *              ending, the locks expire on the host), every session and its
-*              worker stopped (sess_stop), the discovery document and the texts
-*              of the language DLLs freed (ui_done).
+*              worker stopped (sess_stop), the discovery document, the texts of
+*              the language DLLs (ui_done) and the fonts a self-test kept for
+*              the OneNote page (g_one_fonts) freed.
 *
 * Parameters:
 *
 *       None
 *
-* Side effects: Changes g_disc and g_shutting_down.
-*               Through sess_stop, ui_done, warm_stop_all: changes g_data_,
-*               g_have_, g_nwarm_, g_slots, g_started, g_text_, g_warm_closed,
-*               g_warm_mtx and 1 more; creates, moves or deletes files and
-*               directories; starts, ends or controls processes and jobs.
+* Side effects: Changes g_disc, g_one_fonts_set, g_shutting_down, g_wf_css,
+*               g_wf_decl, g_wf_files, g_wf_n, g_wf_names and g_wf_state.
+*               Through plat_remove_tree, rnd_stop, sess_stop, ui_done,
+*               warm_stop_all: changes g_data_, g_have_, g_nwarm_, g_rnd_mtx,
+*               g_rnd_ready, g_slots, g_started, g_text_ and 3 more; creates,
+*               moves or deletes files and directories; starts, ends or
+*               controls processes and jobs.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       The warm workers end with the service
+*   2026-12-22  Bruli       Claude       Frees the fonts kept for the OneNote page's font box
+*   2026-12-23  Bruli       Claude       Frees the table of the web fonts and removes their copies
+*   2026-12-23  Bruli       Claude       rnd_stop
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -20441,7 +22339,23 @@ void app_stop(void)
     g_shutting_down = 1;
     sess_stop();
     warm_stop_all();
+    /* no request asks for random bytes any more (rnd.h) */
+    rnd_stop();
     buf_free(&g_disc);
     /* the texts of the other languages: no request reads them any more */
     ui_done();
+    /* nor the fonts kept for the OneNote page's font box (g_one_fonts) */
+    if (__atomic_exchange_n(&g_one_fonts_set, ONE_FONTS_NONE, __ATOMIC_ACQ_REL) == ONE_FONTS_THERE)
+        str$free1_dx(&g_one_fonts);
+    /* nor the fonts the pages were given ("web fonts"): the table, and the
+     * copies - none of them stays where the server does not run */
+    if (__atomic_exchange_n(&g_wf_state, WEBFONTS_NONE, __ATOMIC_ACQ_REL) == WEBFONTS_THERE) {
+        buf_free(&g_wf_css);
+        buf_free(&g_wf_names);
+        buf_free(&g_wf_decl);
+        buf_free(&g_wf_files);
+        plat_remove_tree(&g_wf_dir);
+        str$free1_dx(&g_wf_dir);
+        g_wf_n = 0;
+    }
 }

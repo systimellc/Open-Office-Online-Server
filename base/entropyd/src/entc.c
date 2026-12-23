@@ -58,9 +58,10 @@ CR$TABLE(k_layout_d, DSC$K_DTYPE_LU, 4, k_layout);
 * Side effects: Stops the process with a stack dump (dsc_fatal) if path or out
 *               are not a valid descriptor.
 *               Through plat_conn_close, plat_conn_read, plat_conn_write,
-*               plat_connect: changes g_client, g_conn, g_event and g_server;
-*               writes files, pipes or devices; opens or creates files; sends
-*               on the network; signals events or other threads.
+*               plat_connect: changes g_answered, g_client, g_conn, g_err_call,
+*               g_err_no, g_event and g_server; writes files, pipes or devices;
+*               opens or creates files; sends on the network; signals events or
+*               other threads.
 *
 * Change history:
 *

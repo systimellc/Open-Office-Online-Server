@@ -52,6 +52,7 @@
     <ClCompile Include="..\src\win\wincfg.c" />
     <ClCompile Include="..\src\win\winfarm.c" />
     <ClCompile Include="..\src\win\winplat.c" />
+    <ClCompile Include="..\src\win\winrnd.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\win\winutil.h" />

@@ -59,12 +59,31 @@ unsigned int plat_init(void);
  * and reports its states; returns when the service has stopped:
  * SS$_NORMAL, or ENT$_NOTSUP when the process was not started as a service
  * (run from a console). POSIX: ENT$_NOTSUP (systemd and launchd run the
- * daemon as a plain process). */
+ * daemon as a plain process).
+ *
+ * The service is "starting" until entd_serve calls plat_serving, and a
+ * loop that ends with a failure ends the service with an error of its own
+ * that says which (PLAT_EXIT_...): Windows then says "did not start,
+ * service-specific error 1" at the start, where it said "started" of a
+ * daemon that found too little entropy a second later and was gone. */
 unsigned int plat_service(void);
+
+/* what a Windows service that could not start reports as its
+ * service-specific error (sc query entropyd; the System event log) */
+#define PLAT_EXIT_LOWENT 1u    /* the start check measured less entropy than the credit claims */
+#define PLAT_EXIT_NOISE  2u    /* the jitter source failed its start-up test */
+#define PLAT_EXIT_SYSTEM 3u    /* the system refused a call: the endpoint could not be opened */
+#define PLAT_EXIT_CONFIG 4u    /* a setting or the command line makes no sense */
+#define PLAT_EXIT_OTHER  5u    /* anything else: the Application event log says what */
 
 /* the daemon's loop, defined by the program (entropyd.c): what the service
  * runs */
 unsigned int entd_serve(void);
+
+/* Called by the loop once the pool is made and the endpoint open: the
+ * daemon serves from here on. Windows: the service reports "running".
+ * POSIX: nothing to tell. */
+void plat_serving(void);
 
 /* 1 once a stop was asked for */
 int plat_stop_requested(void);
@@ -72,9 +91,35 @@ int plat_stop_requested(void);
 /* asks for a stop (the service's control handler, the tests) */
 void plat_request_stop(void);
 
-/* a line to the log: standard error (the journal under systemd, the log of
- * launchd), the Application event log for a Windows service */
+/* A line to the log: standard error (the journal under systemd, the log of
+ * launchd; a console, a file or a pipe on Windows), the Application event
+ * log for a Windows service - and for a Windows process that has no
+ * standard error, which is a service before it has reached the service
+ * control manager: what it has to say then (a setting it cannot make
+ * sense of) is the one line the administrator needs. */
 void plat_log(unsigned int level, const struct dsc$descriptor *msg);
+
+/* The daemon's settings as the system keeps them for it. Windows: the
+ * values of the service's own key in the registry,
+ * HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters - read at
+ * every start of the program, as the defaults the command line is laid
+ * over: what an administrator changes there holds from the next start of
+ * the service on, and the service needs no command line. POSIX: there are
+ * none (the unit file of systemd and the property list of launchd have the
+ * command line). The setting name as text into out: a number as its
+ * decimal digits, a string as it is. The bytes written; 0 if there is no
+ * such setting, or it is empty; PLAT_SETTING_BAD if there is one and it is
+ * neither a number nor a string of ASCII that fits out - a setting that
+ * is there is meant, so the caller says so and does not start. */
+#define PLAT_SETTING_BAD (~(uint64_t) 0)
+uint64_t plat_setting(const struct dsc$descriptor *name, const struct dsc64$descriptor *out);
+
+/* What the system said to the last call of this layer that it refused, as
+ * text into out: the call's name and the system's number
+ * ("CreateNamedPipeW: Windows error 5", "bind: errno 98"). The bytes
+ * written; 0 if no call was refused. For the log, behind the daemon's own
+ * words: "the endpoint could not be opened" does not say why. */
+uint64_t plat_error(const struct dsc64$descriptor *out);
 
 /* the operating system's generator into out (up to 4096 bytes): getrandom,
  * getentropy, BCryptGenRandom. SS$_NORMAL or ENT$_SYSERR (out zeroed). */
@@ -127,6 +172,10 @@ unsigned int plat_listen(const struct dsc$descriptor *path);
  * ENT$_TIMEOUT, or ENT$_SYSERR. */
 unsigned int plat_accept(uint64_t timeout_ms);
 
+/* The process id of the client of the accepted connection, 0 if the
+ * system does not say: who asked, for the log. */
+uint64_t plat_conn_peer(void);
+
 /* the endpoint closed (and the socket file removed) */
 void plat_unlisten(void);
 
@@ -140,7 +189,11 @@ unsigned int plat_connect(const struct dsc$descriptor *path);
 
 /* The open connection (accepted or connected): reads exactly buf's length
  * within timeout_ms - SS$_NORMAL, ENT$_TIMEOUT, ENT$_SYSERR (closed early);
- * writes all of buf - SS$_NORMAL or ENT$_SYSERR; closes it. */
+ * writes all of buf - SS$_NORMAL or ENT$_SYSERR; closes it. The daemon's
+ * side closes only when the client has what was written, or has had the
+ * time for it: on Windows a pipe that is disconnected throws away what
+ * its other end has not read yet (until 2026-12-23 the answer was lost
+ * that way: the client read its first byte and found the pipe gone). */
 unsigned int plat_conn_read(const struct dsc64$descriptor *buf, uint64_t timeout_ms);
 unsigned int plat_conn_write(const struct dsc64$descriptor *buf);
 void plat_conn_close(void);

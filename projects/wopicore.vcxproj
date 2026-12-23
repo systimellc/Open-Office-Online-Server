@@ -44,10 +44,12 @@
     <ClCompile Include="..\src\common\font.c" />
     <ClCompile Include="..\src\common\lo_profile.c" />
     <ClCompile Include="..\src\common\proof.c" />
+    <ClCompile Include="..\src\common\rnd.c" />
     <ClCompile Include="..\src\common\session.c" />
     <ClCompile Include="..\src\common\tile.c" />
     <ClCompile Include="..\src\common\uitext.c" />
     <ClCompile Include="..\src\common\viewer.c" />
+    <ClCompile Include="..\src\common\webfont.c" />
     <ClCompile Include="..\src\common\wopi.c" />
     <ClCompile Include="..\src\common\wframe.c" />
   </ItemGroup>
@@ -60,16 +62,19 @@
     <ClInclude Include="..\src\common\font.h" />
     <ClInclude Include="..\src\common\lo_profile.h" />
     <ClInclude Include="..\src\common\oneauthor.h" />
+    <ClInclude Include="..\src\common\onefont.h" />
     <ClInclude Include="..\src\common\plat.h" />
     <ClInclude Include="..\src\common\proof.h" />
     <ClInclude Include="..\src\common\selftest_docs.h" />
     <ClInclude Include="..\src\common\session.h" />
+    <ClInclude Include="..\src\common\rnd.h" />
     <ClInclude Include="..\src\common\tile.h" />
     <ClInclude Include="..\src\common\uitext.h" />
     <ClInclude Include="..\src\common\uitext_gen.h" />
     <ClInclude Include="..\src\common\viewer.h" />
     <ClInclude Include="..\src\common\wopiblk.h" />
     <ClInclude Include="..\src\common\web_assets.h" />
+    <ClInclude Include="..\src\common\webfont.h" />
     <ClInclude Include="..\src\common\version.h" />
     <ClInclude Include="..\src\common\wopi.h" />
     <ClInclude Include="..\src\common\wframe.h" />

@@ -871,8 +871,8 @@ typedef struct {
 *       j          jp *          -               IN/OUT
 *       e          values_ctx *  -               IN/OUT
 *
-* Side effects: Calls the callback in e, which the caller passed: what that
-*               does is the caller's.
+* Side effects: Calls e->cb, which the caller passed: what that does is the
+*               caller's.
 *
 * Change history:
 *

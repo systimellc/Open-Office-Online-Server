@@ -2372,6 +2372,23 @@
                      'js.one.st.h6', 'js.one.st.title', 'js.one.st.cite', 'js.one.st.quote', 'js.one.st.code'];
   var FONTS = ['Calibri', 'Calibri Light', 'Arial', 'Cambria', 'Consolas', 'Courier New', 'Georgia', 'Segoe UI',
                'Tahoma', 'Times New Roman', 'Verdana'];
+  /* a font's name as a run can carry it: what the page sends as a run's
+   * font (lookOf) and the server writes into a page (onehtml.c, css_fmt) -
+   * so also the only names the font box takes from the server (fontsTake) */
+  var FONT_NAME = /^[A-Za-z0-9 _-]{1,31}$/;
+  /* What a page adds to a family's name for the family as a rule declares
+   * it: wherever a text is given a font, the family is named first and
+   * that name after it. The browser draws with the reader's own font where
+   * it knows one of that family; where it does not, the rule finds the
+   * font on the reader's machine by its full name - the browsers on Windows
+   * sort the installed fonts into other families than OneNote names them
+   * by - or, last, gives the server's copy. The view and the server's
+   * stylesheets say the same (src/common/onefont.h, ONE_FONT_FACE, tells
+   * the whole of it, and why a rule never declares the family's own name).
+   * Until 1.0.1800 the addition was " @server" and stood for the copy
+   * alone. The character before the word is one no family's name has here
+   * (FONT_NAME). */
+  var FONT_FACE = ' @face';
   var SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
   var LEVEL_PX = 36, HALF_INCH = 48, PART = 60000, PIC_MAX = 60 * 1024 * 1024, WEB_MAX = 1024;
   var CHGWHY = {
@@ -6387,7 +6404,7 @@
     controls.painter = button(row(r2), 'js.one.rib.painter', 'painter', true, takeLook);
     g = group(b, 'js.one.rib.gtext');
     r1 = row(g);
-    controls.font = choice(r1, 'js.one.rib.font', FONTS, function (v) { exec('fontName', v); }, 'rfont');
+    controls.font = choice(r1, 'js.one.rib.font', FONTS, function (v) { exec('fontName', fontCss(v)); }, 'rfont');
     controls.size = choice(r1, 'js.one.rib.size', SIZES, setSize, 'rsize');
     button(r1, 'js.one.rib.bullets', 'bullets', null, function () { setList('b'); });
     button(r1, 'js.one.rib.numbering', 'numbers', null, function () { setList('n'); });
@@ -6463,6 +6480,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       A style's font with the server's copy of it after it (fontCss)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -6473,7 +6491,7 @@
     t.className = 'rtile';
     t.textContent = T(STYLE_NAMES[k]);
     t.title = T(STYLE_NAMES[k]);
-    t.style.fontFamily = "'" + st.f + "'";
+    t.style.fontFamily = fontCss(st.f);
     t.style.fontStyle = st.i ? 'italic' : 'normal';
     if (st.c) t.style.color = st.c;
     t.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -6847,6 +6865,406 @@
   tab('js.one.rib.draw', buildDraw);
   tab('js.one.rib.view', buildView);
   tab('js.one.rib.print', null, function () { window.print(); });
+
+  /* ---- the font box's fonts (GET onefonts) ------------------------------- */
+  /* The font box lists OneNote Online's eleven fonts (FONTS). The editors
+   * of text, sheets and slides list every font the server has, as
+   * LibreOffice draws their text there. Here the browser draws the text, so
+   * from 1.0.1750 the box offers, besides its own, those fonts of the
+   * server (GET onefonts: app.c, h_onenote_fonts - those whose names a
+   * run of a page can carry, see lookOf) that this browser can draw: one
+   * it cannot draw it would show in another font, and choosing it would
+   * change nothing the user sees. From 1.0.1760 the server gives its
+   * pages its fonts (the stylesheet onefonts.css declares them, and the
+   * browser fetches the ones a page uses): the answer names those families
+   * too (web), and they are listed as they are (fontsGiven); what follows
+   * is for a font the server has and does not give. A font is one the
+   * browser can draw
+   * if a text set in it is not as wide as the same text in the generic
+   * family the browser falls back to - measured on a canvas, which every
+   * browser this page runs in has, with a text of Latin letters and one of
+   * other scripts' letters (FONT_TEXTS), so that a font without Latin
+   * letters is found too. A font that has none of these letters - one of
+   * symbols at places of private use, say - is not found, and not offered:
+   * text typed in it would be drawn in another font as well. */
+  var FONT_TEXTS = ['mmmmmmmmmmlli10OQ@W',
+                    '\u03b1\u03b2\u03c9\u0436\u0448\u044b\u05d0\u05d1\u05e9\u0627\u0628\u062c\u0915\u0916' +
+                    '\u0e01\u0e02\u6f22\u5b57\u3042\u30a2\ud55c\uae00'];
+  var FONT_GENERIC = ['monospace', 'sans-serif', 'serif'];
+  var fontList = FONTS;   /* what the font box offers, in its order (fontsFill) */
+  var fontProbe = null;   /* what measures a font: {c, w} - a canvas's 2D
+                           * context, and how wide each test text is in each
+                           * generic family (w[text][family]); null before the
+                           * first font is asked about, false where there is
+                           * no canvas                                        */
+  /*
+  * Function: fontWidth
+  *
+  * Description: How wide the canvas c draws text in the font family - a family's
+  *              name in quotation marks, or nothing - before the generic family
+  *              generic. The generic family alone is set first: a description the
+  *              browser does not take leaves the canvas's font as it was, which
+  *              then is the generic one and not the font measured before.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype                  Input/Output/Both
+  *       c          CanvasRenderingContext2D  IN/OUT
+  *       family     string                    IN
+  *       generic    string                    IN
+  *       text       string                    IN
+  *
+  * Side effects: Sets the canvas's font.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontWidth(c, family, generic, text) {
+    c.font = '72px ' + generic;
+    if (family) c.font = '72px ' + family + ', ' + generic;
+    return c.measureText(text).width;
+  }
+  /*
+  * Function: fontHere
+  *
+  * Description: Whether this browser can draw the font name: one of the test
+  *              texts set in "name, then a generic family" is wider or narrower
+  *              than in that generic family alone, for one of the three at least
+  *              (a font the browser does not have falls back to the generic one
+  *              each time, and so does one that is a generic family's own font -
+  *              for that family, not for the other two). A name with a quote or a
+  *              backslash - which would end the name in the font's description -
+  *              is no font of the box, and without a canvas none is.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       name       string    IN
+  *
+  * Side effects: Changes fontProbe.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontHere(name) {
+    var c, j, k, here = false;
+    if (fontProbe === null) {
+      c = document.createElement('canvas');
+      c = c.getContext ? c.getContext('2d') : null;
+      fontProbe = c ? { c: c, w: [] } : false;
+      for (j = 0; c && j < FONT_TEXTS.length; j++) {
+        fontProbe.w.push([]);
+        for (k = 0; k < FONT_GENERIC.length; k++) fontProbe.w[j].push(fontWidth(c, '', FONT_GENERIC[k], FONT_TEXTS[j]));
+      }
+    }
+    if (!fontProbe || /["\\]/.test(name)) return false;
+    for (j = 0; !here && j < FONT_TEXTS.length; j++)
+      for (k = 0; !here && k < FONT_GENERIC.length; k++)
+        here = fontWidth(fontProbe.c, '"' + name + '"', FONT_GENERIC[k], FONT_TEXTS[j]) !== fontProbe.w[j][k];
+    return here;
+  }
+  /*
+  * Function: fontCss
+  *
+  * Description: The font name as a style and the browser's font command take it,
+  *              which read it as CSS: the family in quotation marks - a word that
+  *              begins with a digit is no word of CSS, and "LM Sans Quot 8"
+  *              unquoted would change nothing -, and after it the family as a
+  *              rule declares it (FONT_FACE), which the browser draws with where
+  *              it knows no font of that family: the reader's own font by its
+  *              full name, or the server's copy. Whoever reads a font back takes
+  *              the first of the two (family). The names of the box have no
+  *              quotation mark and no backslash in them (fontHere).
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       name       string    IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *   2026-12-23  Bruli       Claude       The family, then the server's copy of it (FONT_SERVED)
+  *   2026-12-23  Bruli       Claude       The second name is the family as a rule declares it (FONT_FACE)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontCss(name) {
+    return '"' + name + '","' + name + FONT_FACE + '"';
+  }
+  /*
+  * Function: fontNamed
+  *
+  * Description: The font of the box's list that name names - a font's name is the
+  *              same in any case of its letters - as the list spells it; an empty
+  *              string where the list has no such font.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       name       string    IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontNamed(name) {
+    var low = String(name).toLowerCase(), k, found = '';
+    for (k = 0; !found && k < fontList.length; k++) if (fontList[k].toLowerCase() === low) found = fontList[k];
+    return found;
+  }
+  /*
+  * Function: fontsFill
+  *
+  * Description: Makes the font box offer its own fonts and more, the fonts of the
+  *              server this browser can draw: all of them in the order of the
+  *              alphabet, so that one is found among many. With no font more the
+  *              box stays as it is, OneNote's fonts in OneNote's order. The box
+  *              goes on showing the font it showed, and then the caret's: that
+  *              may be one the box did not have before (showLook).
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       more       Array     IN
+  *
+  * Side effects: Changes controls and fontList.
+  *               Writes the font box's choices anew.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontsFill(more) {
+    var all = FONTS.concat(more), was = controls.font.value, k, o;
+    if (!more.length) return;
+    all.sort(function (a, b) {
+      var x = a.toLowerCase(), y = b.toLowerCase();
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    while (controls.font.firstChild) controls.font.removeChild(controls.font.firstChild);
+    for (k = 0; k < all.length; k++) {
+      o = document.createElement('option');
+      o.value = all[k];
+      o.textContent = all[k];
+      controls.font.appendChild(o);
+    }
+    fontList = all;
+    controls.font.value = was;
+    showLook();
+  }
+  /*
+  * Function: fontNew
+  *
+  * Description: Whether name is a font the box can take and does not have yet: a
+  *              text that is a name a run can carry (FONT_NAME) - the lists are
+  *              the server's, read as what they are, and the box offers nothing
+  *              the page would not send -, and neither one of OneNote's own fonts
+  *              nor one of found, in any case of its letters.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       name       string    IN
+  *       found      Array     IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-23  Bruli       Claude       New (the server's fonts given to the page as web fonts)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontNew(name, found) {
+    var low = typeof name === 'string' && FONT_NAME.test(name) ? name.toLowerCase() : '', have = !low, j;
+    for (j = 0; !have && j < FONTS.length; j++) have = FONTS[j].toLowerCase() === low;
+    for (j = 0; !have && j < found.length; j++) have = found[j].toLowerCase() === low;
+    return !have;
+  }
+  /*
+  * Function: fontsGiven
+  *
+  * Description: Of the families the server gives its pages as web fonts (web: the
+  *              stylesheet onefonts.css declares each, and the browser fetches
+  *              the ones a page uses and its machine lacks), those the box can
+  *              take and does not have yet (fontNew), in the server's order. None
+  *              in a browser from before web fonts in this form - one without the
+  *              FontFace interface does not read WOFF2 either (Internet Explorer
+  *              11) -, where the box goes by what the machine has, as it did
+  *              before 1.0.1760.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       web        Array     IN
+  *
+  * Side effects: None.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-23  Bruli       Claude       New (the server's fonts given to the page as web fonts)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontsGiven(web) {
+    var found = [], k;
+    for (k = 0; window.FontFace && k < web.length; k++) if (fontNew(web[k], found)) found.push(web[k]);
+    return found;
+  }
+  /*
+  * Function: fontsSheet
+  *
+  * Description: Makes sure the page has the rules that declare the server's
+  *              fonts: the stylesheet the page came with is empty if the page was
+  *              made before the server had its fonts ready (it makes them in the
+  *              first seconds after its start), and then it is linked once more -
+  *              the empty one was not to be kept, so the browser asks again.
+  *
+  * Parameters:
+  *
+  *       None
+  *
+  * Side effects: Changes document.
+  *               May add a stylesheet to the page.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-23  Bruli       Claude       New (the server's fonts given to the page as web fonts)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontsSheet() {
+    var links = document.querySelectorAll('link[href="onefonts.css"]'), rules = 0, k, l;
+    for (k = 0; k < links.length; k++) {
+      try {
+        rules += links[k].sheet ? links[k].sheet.cssRules.length : 0;
+      } catch (e) {
+        rules += 0;
+      }
+    }
+    if (rules) return;
+    l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'onefonts.css';
+    document.body.appendChild(l);
+  }
+  /*
+  * Function: fontsTake
+  *
+  * Description: Goes through the server's fonts names from at on, forty at a time
+  *              - measuring a font takes the browser a moment, and the page is
+  *              not to stand still for six hundred of them -, and keeps in found
+  *              those the box does not have yet and this browser can draw
+  *              (fontHere); the rest of the list follows when the browser has
+  *              done what else it has to do, and after the last one the box is
+  *              filled (fontsFill). found comes with the fonts the server gives
+  *              the page (fontsGiven): those are not measured - the browser would
+  *              fetch each to measure it, and it can draw them all.
+  *
+  * Parameters:
+  *
+  *       Parameter  Datatype  Input/Output/Both
+  *       names      Array     IN
+  *       at         number    IN
+  *       found      Array     IN/OUT
+  *
+  * Side effects: Through fontHere: changes fontProbe. Through fontsFill: changes
+  *               fontList and writes the font box's choices anew.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *   2026-12-22  Bruli       Claude       Begins with the fonts the server gives the page (fontsGiven)
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontsTake(names, at, found) {
+    var end = Math.min(names.length, at + 40), k;
+    for (k = at; k < end; k++) if (fontNew(names[k], found) && fontHere(names[k])) found.push(names[k]);
+    if (end < names.length) setTimeout(function () { fontsTake(names, end, found); }, 0);
+    else fontsFill(found);
+  }
+  /*
+  * Function: fontsAsk
+  *
+  * Description: Asks the server which fonts it has (GET onefonts) and, when the
+  *              answer has come, has the font box offer them: the ones the server
+  *              gives the page as web fonts (web; fontsGiven), for which the page
+  *              then has the rules (fontsSheet), and of the others those this
+  *              browser can draw with what its machine has (fonts; fontsTake). An
+  *              answer that does not come or is no such lists changes nothing:
+  *              the box keeps OneNote's fonts. Nothing where the ribbon has no
+  *              font box.
+  *
+  * Parameters:
+  *
+  *       None
+  *
+  * Side effects: Sends the request.
+  *
+  * Change history:
+  *
+  *   Date        Designer    Coder        What was changed
+  *   2026-12-22  Bruli       Claude       New (the server's fonts in the font box)
+  *   2026-12-22  Bruli       Claude       The web fonts of the server are listed without being measured
+  *
+  * Copyright: (C) Bruli, 2026
+  *
+  */
+  function fontsAsk() {
+    var x;
+    if (!controls.font) return;
+    x = new XMLHttpRequest();
+    x.open('GET', '/oo/s/' + SID + '/onefonts', true);
+    x.onreadystatechange = function () {
+      var j = null, given;
+      if (x.readyState !== 4 || x.status !== 200) return;
+      try {
+        j = JSON.parse(x.responseText);
+      } catch (e) {
+        j = null;
+      }
+      if (!j) return;
+      given = Array.isArray(j.web) ? fontsGiven(j.web) : [];
+      if (given.length) fontsSheet();
+      fontsTake(Array.isArray(j.fonts) ? j.fonts : [], 0, given);
+    };
+    x.send(null);
+  }
+  fontsAsk();
   /* how the last save went: in the tab row, before the arrow - fixed at
    * the window's corner, the ribbon would cover it. Its place (rstate)
    * takes the row's free width even when it says nothing, so the arrow
@@ -7187,7 +7605,7 @@
     if (p.flags & 32) exec('subscript');
     if (p.colour !== '-') exec('foreColor', '#' + p.colour);
     if (p.highlight !== '-') exec('hiliteColor', '#' + p.highlight);
-    if (p.font !== '-') exec('fontName', p.font);
+    if (p.font !== '-') exec('fontName', fontCss(p.font));
     if (p.size) setSize(p.size / 2);
   });
   /*
@@ -7296,6 +7714,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       A style's font with the server's copy of it after it (fontCss)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -7303,7 +7722,7 @@
   function styleParagraph(p, k) {
     var st = STYLES[k];
     p.setAttribute('data-s', String(k));
-    p.style.fontFamily = "'" + st.f + "'";
+    p.style.fontFamily = fontCss(st.f);
     p.style.fontSize = st.s + 'pt';
     p.style.fontStyle = st.i ? 'italic' : '';
     p.style.color = st.c || '';
@@ -8134,6 +8553,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       The font by the box's list, in any case of its letters (fontNamed)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -8143,7 +8563,7 @@
     if (!n || !controls.font) return;
     el = n.nodeType === 1 ? n : n.parentNode;
     cs = window.getComputedStyle(el);
-    controls.font.value = FONTS.indexOf(family(cs)) >= 0 ? family(cs) : '';
+    controls.font.value = fontNamed(family(cs));
     k = Math.round(parseFloat(cs.fontSize) * 0.75 * 2) / 2;
     controls.size.value = SIZES.indexOf(k) >= 0 ? String(k) : '';
     p = lookOf(el, paraOf(el));
@@ -8509,6 +8929,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       The font names a run carries by their one rule (FONT_NAME)
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -8539,7 +8960,7 @@
     if (!raised && Math.abs(parseFloat(cs.fontSize) - parseFloat(pcs.fontSize)) > 0.2)
       f.size = Math.round(parseFloat(cs.fontSize) * 0.75 * 2);
     if (f.size && (f.size < 2 || f.size > 400)) f.size = 0;
-    if (family(cs) !== family(pcs) && /^[A-Za-z0-9 _-]{1,31}$/.test(family(cs))) f.font = family(cs);
+    if (family(cs) !== family(pcs) && FONT_NAME.test(family(cs))) f.font = family(cs);
     d = link ? window.getComputedStyle(link) : pcs;
     if (hex(cs.color) && hex(cs.color) !== hex(d.color)) f.colour = hex(cs.color);
     return f;
@@ -9693,12 +10114,13 @@
   *              anew - its size, its borders and its columns' widths, its tags,
   *              then each cell's paragraphs.
   *
-  *              A column is as wide as the view wrote it or a new table made it,
-  *              where it is shown within two pixels of that, and as wide as it is
-  *              shown otherwise: OneNote widens a column for what it holds. Rows
-  *              with fewer cells than the longest get empty ones, and a cell
-  *              without a paragraph an empty one: the server takes only whole
-  *              tables.
+  *              A column is as wide as the file had it or a new table made it
+  *              (data-w, the width of what its cells hold), where it is shown
+  *              within two pixels of the width it was given, and as wide as it is
+  *              shown less a cell's frame (TABLE_CELL_FRAME) otherwise: OneNote
+  *              widens a column for what it holds. Rows with fewer cells than the
+  *              longest get empty ones, and a cell without a paragraph an empty
+  *              one: the server takes only whole tables.
   *
   * Parameters:
   *
@@ -9712,6 +10134,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       A column's width is its cells' own: the frame of a cell is taken off
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -9741,8 +10164,9 @@
          * own then, not the least one there is */
         px = t.rows[0].cells[k].offsetWidth;
         w.push(cg[k] && (!px || Math.abs(parseFloat(cg[k].style.width) - px) <= 2)
-               ? cg[k].getAttribute('data-w') || (parseFloat(cg[k].style.width) / HALF_INCH).toFixed(3)
-               : (Math.max(12, px) / HALF_INCH).toFixed(3));
+               ? cg[k].getAttribute('data-w') ||
+                 (Math.max(12, parseFloat(cg[k].style.width) - TABLE_CELL_FRAME) / HALF_INCH).toFixed(3)
+               : (Math.max(12, px - TABLE_CELL_FRAME) / HALF_INCH).toFixed(3));
       }
       c.sent.push({ p: t, c: null, t: now });
       c.used.push(t);
@@ -10304,8 +10728,15 @@
    * at its level - where that is in an outline the page rewrites, else in
    * a new outline below what the page shows, where its title begins; the
    * caret in its first cell. It goes to the section as the outline's other
-   * changes do (describeTable). */
+   * changes do (describeTable).
+   * A column's width is the width of what its cells hold. On the page a
+   * column is a cell's frame wider - the grid line and the cell's margins
+   * at the left and the right, as OneNote draws a cell (onehtml.c,
+   * CELL_FRAME_PX; the stylesheet, ".el table.tb td"): TABLE_CELL_FRAME
+   * pixels, added where a column is made and taken off where the page says
+   * how wide one is shown. */
   var TABLE_COL_HALF = '1.031';
+  var TABLE_CELL_FRAME = 6.5;
   /*
   * Function: newTable
   *
@@ -10327,6 +10758,7 @@
   *
   *   Date        Designer    Coder        What was changed
   *   2026-12-22  Bruli       Claude       Header added
+  *   2026-12-22  Bruli       Claude       A column is drawn a cell's frame wider than its width
   *
   * Copyright: (C) Bruli, 2026
   *
@@ -10337,7 +10769,7 @@
     t.className = 'tb';
     for (c = 0; c < cols; c++) {
       col = document.createElement('col');
-      col.style.width = Math.round(parseFloat(TABLE_COL_HALF) * HALF_INCH) + 'px';
+      col.style.width = Math.round(parseFloat(TABLE_COL_HALF) * HALF_INCH + TABLE_CELL_FRAME) + 'px';
       col.setAttribute('data-w', TABLE_COL_HALF);
       cg.appendChild(col);
     }

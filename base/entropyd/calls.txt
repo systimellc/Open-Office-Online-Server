@@ -24,6 +24,7 @@ bind           system call: the endpoint's path
 listen         system call
 accept         system call: a client
 connect        system call: the client's side; the NTP server; the probe for a running daemon
+getsockopt     system call: the process id of a client (SO_PEERCRED, Linux), for the log
 poll           system call: waits for a client or an NTP answer with a timeout
 send           system call: the NTP request
 recv           system call: the NTP answer into the daemon's buffer
