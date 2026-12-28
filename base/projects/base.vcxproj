@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->
 <!-- base.vcxproj - the base library as one static library: the vmsrt core (zones, descriptors, STR$,
      LIB$MOVC3/5), the common modules (src\common) and the cryptography (src\crypto). The WOPI server
      and the mail client link it; a static library gives a program only the objects it refers to.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_copy_check.py - what the request that copies a page into a section
 (onepkg.c, one_pkg_copy_page: Move/copy of the page list's menu;
 one_change_test --op copy writes it) makes of the section, checked as a host

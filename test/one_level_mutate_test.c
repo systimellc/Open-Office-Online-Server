@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_level_mutate_test.c - robustness of a page's change of level
  * (onepkg.c, one_pkg_page_level: Increase Indent and Decrease Indent of the

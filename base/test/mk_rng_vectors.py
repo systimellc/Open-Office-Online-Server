@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # The vectors rng_test checks the Hash_DRBG (drbg.c) against: NIST's ACVP
 # vectors of Hash_DRBG for the six hash functions drbg.h offers, with and

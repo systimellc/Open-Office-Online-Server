@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -39,7 +37,8 @@
  *    well; RC4 in pieces of random length, as one stream. The post-quantum
  *    schemes have their own test, pqc_test.c.
  * 3. The memory rules (cr.h): use after free, double free, a context that
- *    never came from the zone, a context descriptor that is not empty, an
+ *    never came from the zone, a context descriptor that is not empty, a
+ *    layout whose arrays cannot be one block, an
  *    index outside an array in either dimension, an overrun and a double
  *    free of zone memory - each in a child process that must die by a
  *    signal with the report on its standard error. A child that returns
@@ -847,6 +846,26 @@ static void owner_not_empty(void)
     mem_fill(&d, 0xfe, sizeof d);             /* an uninitialised descriptor */
     hash_new(&d, HASH$K_SHA1);
 }
+/* Layouts whose arrays cannot be one block of the zone (cr_ctx_new). The
+ * first is the one a 32-bit size_t gets wrong: 65536 by 65536 quadwords
+ * are 2^35 bytes, which is 0 in 32 bits - the size is therefore computed
+ * in 64. The second is four matrices of 2^29 bytes: each could be a block,
+ * the first three fit together, the fourth does not. */
+static void layout_matrix_too_large(void)
+{
+    static const unsigned int lay[] = { DSC$K_DTYPE_QU, 65536, 65536 };
+    CR$TABLE(ld, DSC$K_DTYPE_LU, 4, lay);
+    CR$CONTEXT(c);
+    (void) cr_ctx_new(&c, BLK$K_HASH, &ld);
+}
+static void layout_sum_too_large(void)
+{
+    static const unsigned int lay[] = { DSC$K_DTYPE_QU, 8192, 8192, DSC$K_DTYPE_QU, 8192, 8192,
+                                        DSC$K_DTYPE_QU, 8192, 8192, DSC$K_DTYPE_QU, 8192, 8192 };
+    CR$TABLE(ld, DSC$K_DTYPE_LU, 4, lay);
+    CR$CONTEXT(c);
+    (void) cr_ctx_new(&c, BLK$K_HASH, &ld);
+}
 static void index_outside(void)
 {
     static const uint64_t tab[4] = { 1, 2, 3, 4 };
@@ -1178,6 +1197,8 @@ static void program_errors(void)
     must_die("caller's memory described as a context", not_from_zone, "%DSC-F-BUGCHECK");
     must_die("copy of a real context in caller's memory", forged_head, "%DSC-F-BUGCHECK");
     must_die("context descriptor not empty for _new", owner_not_empty, "%DSC-F-BUGCHECK");
+    must_die("layout with a matrix of 2^35 bytes", layout_matrix_too_large, "arrays do not fit a zone block");
+    must_die("layout whose arrays fit one by one, not together", layout_sum_too_large, "arrays do not fit a zone block");
     must_die("index one past the end of an array", index_outside, "%DSC-F-BUGCHECK");
     must_die("column outside a matrix, inside its bytes", index_outside_2d, "%DSC-F-BUGCHECK");
     must_die("zone memory overrun by one byte", zone_overrun, "%DSC-F-BUGCHECK|%VRT-F-BADTAGVAL");

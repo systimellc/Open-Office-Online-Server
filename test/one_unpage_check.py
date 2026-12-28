@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_unpage_check.py - what the request that takes a page out of a section
 (lokworker.c, "unpage": onepkg.c, one_pkg_remove on the section node, with
 the page series onemodel.c names; one_change_test --op unpage writes it)

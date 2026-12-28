@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 #
 # one_new_check.py - what is inside the request that makes a new section
 # (onepkg.c, one_pkg_new_section; one_new_test writes it): applied as a host

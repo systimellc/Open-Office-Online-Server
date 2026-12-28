@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Checks that the product's objects call nothing of the C library but what
 # is listed below, with the reason it is there.
@@ -36,11 +34,14 @@
 # that nobody has thought of yet.
 #
 # vmsrt itself is not checked here: it is the library the rule is about,
-# and has rules of its own (vmsrt/README.md). Its zones take their memory
-# from mmap and VirtualAlloc, never from malloc; its diagnostics - the
-# message about a damaged block, the zone's statistics - are formatted
-# with the C library's snprintf and written with fprintf, and it reads
-# VRT_VM_CHECK with getenv.
+# and has a check of its own (vmsrt/calls.txt and calls-cluster.txt, "make
+# check-syms" there; vmsrt/README.md, "What VMSRT takes from the C
+# library"). Its zones take their memory from mmap and VirtualAlloc, never
+# from malloc; every text it puts together - the report of a program
+# error, the message about a damaged block, the listing of a zone, the
+# name of a resource, the farm's configuration - is made by its own
+# routines and written with the system call, and its settings are read
+# from the environment without getenv.
 #
 # What is not a C library function is not looked at here: vmsrt's
 # routines, the product's own, and the operating system's interfaces
@@ -80,10 +81,12 @@ ALLOWED = {
         # process ends by its default action; a watchdog alarm ends a report
         # that hangs; a second faulting thread waits for that end. None of
         # it allocates.
-        "sigaction": "sets the handler of SIGSEGV/SIGBUS, and the default action back (dsc.c)",
+        "sigaction": "sets the handler of SIGSEGV/SIGBUS and the default action back, and the handler of a "
+                     "report's time limit (dsc.c, fault_signal, report_limit)",
         "sigemptyset": "the empty signal mask of that handler (dsc.c)",
         "raise": "the fault's signal again after its report: the default action ends the process (dsc.c)",
-        "alarm": "the watchdog of a fault report that hangs (dsc.c, fault_signal)",
+        "alarm": "the time limit of a fault report that hangs: of a segmentation fault's and of a program "
+                 "error's (dsc.c, fault_signal, report_limit)",
         "pause": "a second faulting thread waits for the end the first brings (dsc.c, fault_signal)",
         # compiler support: called by code the compiler adds when a stack
         # canary was overwritten; the process ends

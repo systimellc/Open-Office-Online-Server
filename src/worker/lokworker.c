@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -12501,9 +12499,9 @@ static int chg_kids(const struct dsc64$descriptor *d, uint64_t *at, struct dsc$d
 * Side effects: Stops the process with a stack dump (dsc_fatal) if in, prof or
 *               out are not a valid descriptor.
 *               Through chg_ink_spec, chg_kids, chg_outline_spec, diag,
-*               diag_begin, diag_host and 5 more: changes dsc_nul, g_chg_fmts_,
+*               diag_begin, diag_host and 4 more: changes dsc_nul, g_chg_fmts_,
 *               g_chg_paras_, g_chg_runs_, g_chg_tagdefs_, g_chg_tags_,
-*               g_chg_widths_, g_diag and 8 more; writes files, pipes or
+*               g_chg_widths_, g_diag and 7 more; writes files, pipes or
 *               devices; opens or creates files.
 *
 * Change history:
@@ -12905,7 +12903,7 @@ static int ends_in(const struct dsc$descriptor *s, const struct dsc$descriptor *
 *               Through dsc_set_fatal_output, run, run_edit, run_onechange,
 *               run_onecopy, run_onenew and 7 more: changes dsc_nul, g_all,
 *               g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_, g_chg_runs_,
-*               g_chg_tagdefs_ and 52 more; writes files, pipes or devices;
+*               g_chg_tagdefs_ and 51 more; writes files, pipes or devices;
 *               opens or creates files; starts threads; loads libraries into
 *               the process.
 *
@@ -13050,7 +13048,7 @@ static int main_utf8(int argc, const struct dsc$descriptor_a *args)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               61 more; writes files, pipes or devices; opens or creates
+*               60 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *
@@ -13119,7 +13117,7 @@ int wmain(int argc, wchar_t **argv)
 *
 * Side effects: Through main_utf8, quit: changes dsc_nul, g_alias_path, g_all,
 *               g_before, g_cb_mark, g_cb_marked, g_chg_fmts_, g_chg_paras_ and
-*               61 more; writes files, pipes or devices; opens or creates
+*               60 more; writes files, pipes or devices; opens or creates
 *               files; starts, ends or controls processes and jobs; starts
 *               threads; loads libraries into the process; may end the process.
 *

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * onetoc.c - parse a .onetoc2 notebook index into its register list
  * (onetoc.h). Clean-room from [MS-ONESTORE]/[MS-ONE]; the property ids were

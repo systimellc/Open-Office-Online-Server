@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -892,16 +890,16 @@ static void usage(void)
 *               Changes the console, the desktop or windows
 *               (SetConsoleCtrlHandler).
 *               Through run_server, setup_farm, setup_install, setup_rotate,
-*               setup_selftest, setup_start and 3 more: changes buf, dsc_nul,
-*               g_anon_max, g_cfg, g_data_, g_disc, g_disc_mtx, g_docs_mtx and
-*               71 more; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; changes
-*               the registry; starts, ends or controls processes and jobs;
-*               starts threads; changes the HTTP.sys configuration; changes
-*               certificate stores or keys; changes security settings of
-*               objects; writes the Event Log; signals events or other threads;
-*               changes the firewall; loads libraries into the process; may end
-*               the process.
+*               setup_selftest, setup_start and 3 more: changes dsc_nul,
+*               g_anon_max, g_cfg, g_data_, g_disc, g_disc_mtx, g_docs_mtx,
+*               g_docs_ready and 70 more; writes files, pipes or devices;
+*               creates, moves or deletes files and directories; opens or
+*               creates files; changes the registry; starts, ends or controls
+*               processes and jobs; starts threads; changes the HTTP.sys
+*               configuration; changes certificate stores or keys; changes
+*               security settings of objects; writes the Event Log; signals
+*               events or other threads; changes the firewall; loads libraries
+*               into the process; may end the process.
 *
 * Change history:
 *

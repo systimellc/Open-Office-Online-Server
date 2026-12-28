@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 /*
  * health.h - the continuous health tests of a noise source (NIST SP 800-90B,
@@ -63,7 +61,8 @@
 unsigned int health_new(struct dsc$descriptor_a *ctx, unsigned int hq);
 
 /* One 8-bit sample through both tests: SS$_NORMAL, or CR$_NOISEFAIL (and
- * from then on, until health_restart). */
+ * from then on, until health_restart). sample is 0 .. 255, cut to that by
+ * the caller; more is a program error. */
 unsigned int health_sample(const struct dsc$descriptor_a *ctx, unsigned int sample);
 
 /* 1 once the start-up test has passed and the source has not failed */

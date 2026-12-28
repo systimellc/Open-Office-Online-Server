@@ -15,8 +15,8 @@
                      below it lang\<tag>\wopiui.dll (languages.vcxproj)
     InstallerDir     the installer/ folder (systime.ico, banner/dialog bmp,
                      license.rtf live here)
-    RepoRoot         the repository root (COPYING.LESSER lives here, and
-                     below it base\entropyd\COPYING, the daemon's licence)
+    RepoRoot         the repository root (COPYING lives here, and below
+                     it base\vmsrt\COPYING.LESSER, the run-time's licence)
     PsModuleDir      the signed copy of the PowerShell module
                      (target WopiPowerShellModule)
   The version and the ProductCode are the numbers of the build, the ones

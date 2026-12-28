@@ -1,0 +1,76 @@
+# Copyright (C) Bruli, 2026
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# calls.txt - every name VMSRT's core takes from outside itself on Linux,
+# each with its reason
+#
+# VMSRT is what a program uses in place of the C library's memory and
+# string routines. What its core - movc.c, ots.c, vm_zone.c, fatal.c,
+# descrip.c, str.c: what every program of this tree links - calls of that
+# library itself is therefore the operating system's interfaces and nothing
+# else: no routine that formats, parses, searches, copies or allocates.
+# "make check-syms" compiles the core's sources and fails for every
+# undefined name that is neither VMSRT's own nor listed here or in
+# toolchain.txt.
+#
+# A list of what is allowed, not of what is forbidden: a list of forbidden
+# names only catches what somebody thought of. The check knew eighteen
+# forbidden names - memcpy, strlen, malloc and their kin - and fopen, fgets,
+# sscanf, snprintf, vsnprintf, fprintf and getenv, which the core did call,
+# were none of them. VMSRT 0.5.1 replaced those calls (fatal.c, "the lines
+# of text"; vm_zone.c, vrt$$env_value and "the kernel's table") and turned the
+# check round; the server took that over with 1.0.1910.
+#
+# Windows: the same list for the Windows programs, function by function
+# and object by object, is the server's test/os_calls.txt (wincheck.sh).
+#
+# The cluster's sources (ast.c, enq.c, cmode.c, farm*.c) are held to this
+# list and to what they need beyond it - threads, signals, the lock
+# manager, sockets: calls-cluster.txt. The core is held to this list
+# alone, so that it does not grow by what only the cluster needs.
+#
+# A new call needs a line here, where a review sees it.
+#
+#   name   reason      one name a line; # starts a comment
+#
+# With _FORTIFY_SOURCE the headers of glibc turn some calls into a checked
+# entry point of the same call (__NAME_chk, __NAME_2). Each has its own
+# line beside the call it stands for.
+
+# ---- memory: a zone's areas, their guard pages, their names (vm_zone.c)
+mmap                   system call: a zone's area, its control block, the probe of how memory can be named
+munmap                 system call: an area or a control block given back
+mprotect               system call: the guard page behind an area allows no access
+memfd_create           system call: a named memory file for a zone, where the kernel cannot name anonymous memory
+ftruncate              system call: the size of that memory file
+close                  system call: the descriptor of that file once it is mapped, and of the table of mappings
+prctl                  system call: PR_SET_VMA_ANON_NAME, the zone's name on its memory
+sysconf                the page size of the system (_SC_PAGESIZE)
+getrandom              system call: the secret of a zone, with which its block headers and trailers are keyed
+time                   the clock, mixed into that secret only where the system gives no random bytes
+
+# ---- the kernel's table of this process's mappings (VRT$ZONE_CHECK_NX)
+open                   system call: /proc/self/maps, read-only, closed on exec
+__open_2               the same call through the compiler's check of its arguments (_FORTIFY_SOURCE)
+read                   system call: the table, a block of fixed size at a time
+__read_chk             the same call through the compiler's check of the buffer's length (_FORTIFY_SOURCE)
+lseek                  system call: the table from its first line again, for every address looked up
+
+# ---- threads
+pthread_mutex_init     the lock of a zone, and of the list of zones
+pthread_mutex_lock     the same
+pthread_mutex_unlock   the same
+pthread_mutex_destroy  the lock of a zone that is deleted
+pthread_once           what is set up once in a process: the default zone, STR$'s zone, the probe of the naming
+__errno_location       errno of the system calls above (a function, in a C library with threads)
+
+# ---- the environment
+environ                the list of NAME=value strings the process was given and keeps: VRT_VM_CHECK and VRT_ZONE_NAMING - and the settings of ast.c and enq.c - are looked up in it byte by byte (vm_zone.c, vrt$$env_value) - no getenv
+__environ              the same variable under its other name: in glibc environ is an alias of it, and the linker records both in a shared object
+
+# ---- what VMSRT says, and the end of the process (fatal.c)
+write                  system call: a line VMSRT put together itself - the report of a program error, the message about a damaged block, a line of LIB$SHOW_VM_ZONE
+_Unwind_Backtrace      the call stack in the report of a program error (the compiler's unwinder, libgcc_s)
+_Unwind_GetIP          the return address of one frame of it
+dladdr                 module and symbol of a return address, from the loader's own tables; nothing is allocated, and the process ends after the report
+abort                  ends the process after the report: SIGABRT, a core file where the system keeps one

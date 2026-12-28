@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * fsshttp.c - the XML of MS-FSSHTTP around a cobalt answer. fsshttp.h says
  * what it is and why it is read here; this file is how.

@@ -55,6 +55,15 @@
 
 int dlm_mock_resource_count(void);
 extern volatile int dlm_mock_lock_delay_ms;
+#ifndef VRT_FARM_DLM
+/* the mock's alone: what the lock manager was handed (dlm_mock.c) */
+extern char dlm_mock_last_name[];
+extern unsigned int dlm_mock_last_namelen;
+extern char dlm_mock_lockspace[];
+extern int dlm_mock_lockspace_asked;
+/* the longest name of a lock space (libdlm.h: DLM_LOCKSPACE_LEN) */
+#define LOCKSPACE_LEN 64
+#endif
 
 /* internal VMSRT routines used to test rules that need an inner mode or a
  * single ACB (src/vrt_int.h) */
@@ -116,9 +125,12 @@ static void test_zone_links(void)
     lib$get_vm(&n, &x, &zq);
     lib$free_vm(&n, &x, &zq);                    /* parked on a lookaside list */
     *(void **) ((char *) x - 16) = (void *) 16;  /* its link: wild             */
-    CHECK(lib$get_vm(&n, &y, &zq) == SS$_NORMAL && y == x &&
+    /* the block whose link is wild is not handed out either: its keyed sum
+     * holds the link (up to the server's 1.0.1920 it was taken, and the
+     * call after it came to the wild address) */
+    CHECK(lib$get_vm(&n, &y, &zq) == LIB$_BADTAGVAL &&
           lib$get_vm(&n, &y, &zq) == LIB$_BADTAGVAL,
-          "LIB$GET_VM: wild lookaside link -> LIB$_BADTAGVAL, no fault");
+          "LIB$GET_VM: wild lookaside link -> LIB$_BADTAGVAL, the block is not taken; no fault");
     lib$delete_vm_zone(&zq);
 }
 
@@ -1239,22 +1251,173 @@ static int overrun_ends(int how)
     return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && strstr(report, k_want[how]) != NULL;
 }
 
-/* VRT_ASTLM is read by a fresh process: run ourselves with it */
-static void test_astlm_env(const char *self)
+/* this program again as a child, with one variable of the environment set
+ * (value NULL: removed) and the arguments a1 and a2: 1 if it ended with 0 */
+static int env_child_ok(const char *self, const char *var, const char *value, const char *a1, const char *a2)
 {
     pid_t pid;
     int status = 0;
-    printf("== VRT_ASTLM\n");
+    fflush(stdout);
     pid = fork();
     if (pid == 0) {
-        setenv("VRT_ASTLM", "12x", 1);
-        execl(self, self, "--astlm-child", (char *) NULL);
+        if (value) setenv(var, value, 1);
+        else unsetenv(var);
+        execl(self, self, a1, a2, (char *) NULL);
         _exit(3);
     }
-    waitpid(pid, &status, 0);
-    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
-          "malformed VRT_ASTLM is ignored (ASTLM stays 1024, not 0 = unlimited)");
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
+
+/* VRT_ASTLM is read by a fresh process: run ourselves with it. The child
+ * says what the limit was before it set its own (--astlm-child <limit>).
+ * The number is read by VMSRT itself - digits and nothing else; strtoul,
+ * which read it before, also took a blank or a sign in front. */
+static void test_astlm_env(const char *self)
+{
+    printf("== VRT_ASTLM\n");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "12x", "--astlm-child", "1024"),
+          "malformed VRT_ASTLM is ignored (ASTLM stays 1024, not 0 = unlimited)");
+    CHECK(env_child_ok(self, "VRT_ASTLM", NULL, "--astlm-child", "1024"), "without VRT_ASTLM the limit is 1024");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "5", "--astlm-child", "5"), "VRT_ASTLM=5 is the limit");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "0", "--astlm-child", "0"), "VRT_ASTLM=0 is no limit, when it is asked for");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "4294967295", "--astlm-child", "4294967295"), "the largest limit there is");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "4294967296", "--astlm-child", "1024"),
+          "one more is no limit VMSRT has: ignored");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "", "--astlm-child", "1024"), "an empty value is ignored");
+    CHECK(env_child_ok(self, "VRT_ASTLM", " 5", "--astlm-child", "1024"), "a blank in front: no number, ignored");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "+5", "--astlm-child", "1024"), "a plus sign in front: no number, ignored");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "-18446744073709551611", "--astlm-child", "1024"),
+          "a minus sign: no number - strtoul made 5 of this one");
+    CHECK(env_child_ok(self, "VRT_ASTLM", "000000000000000000000005", "--astlm-child", "1024"),
+          "more than 23 digits: no number of VMSRT's, ignored");
+}
+
+#ifndef VRT_FARM_DLM
+/* ================================================================== */
+/* What the lock manager is handed: the name of a resource and the name of
+ * the lock space. The DLM mock records both (the farm's lock manager is
+ * not asked through it, so these tests are the mock's alone).
+ *
+ * The names of resources were formed by snprintf up to the server's
+ * 1.0.1910 and are put together by VMSRT's own line routines since. The
+ * processes of a lock space know a resource by its name, so the name has
+ * to be what it was, letter for letter: the oracle is the C library's
+ * snprintf with the formats enq.c had. */
+
+/* the hash enq.c puts into the name of a sub-lock: FNV-1a, 64 bits */
+static uint64_t name_hash(const char *p, size_t n)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    while (n--) {
+        h ^= (unsigned char) *p++;
+        h *= 0x100000001b3ull;
+    }
+    return h;
+}
+
+static int last_name_is(const char *want, int n)
+{
+    return n > 0 && dlm_mock_last_namelen == (unsigned int) n && memcmp(dlm_mock_last_name, want, (size_t) n) == 0;
+}
+
+static void test_resource_names(void)
+{
+    $DESCRIPTOR(res, "NAMES$RES");
+    $DESCRIPTOR(sub, "NAMES$SUB");
+    struct _lksb a, s;
+    char want[128], parent[128];
+    uint64_t syslck = PRV$M_SYSLCK;
+    unsigned int gid = (unsigned int) getgid(), domain = 0xABCDEu, st;
+    int n, pn;
+
+    printf("== the names of resources, as the lock manager gets them\n");
+    /* by group; the mode is the caller's, user mode (3) */
+    st = sys$enqw(0, LCK$K_EXMODE, &a, 0, &res, 0, NULL, 0, NULL, 0, 0);
+    pn = snprintf(parent, sizeof parent, "G%x/M%u/NAMES$RES", gid, 3u);
+    CHECK(st == SS$_NORMAL && last_name_is(parent, pn), "by group: G<gid>/M<mode>/<name>");
+    sys$deq(a.lksb$l_lkid, NULL, 0, 0);
+    /* A sub-lock: the hash of its parent's whole name, in 16 digits. The
+     * parent is one whose hash begins with a zero, so that the sixteen
+     * digits are seen to be sixteen: the first of the names NAMES$P0,
+     * NAMES$P1 ... that has such a hash (one in sixteen has). */
+    {
+        char pname[32];
+        struct dsc$descriptor pres;
+        uint64_t h = ~(uint64_t) 0;
+        int i;
+        for (i = 0; i < 4096 && (h >> 60) != 0; i++) {
+            snprintf(pname, sizeof pname, "NAMES$P%d", i);
+            pn = snprintf(parent, sizeof parent, "G%x/M%u/%s", gid, 3u, pname);
+            h = name_hash(parent, (size_t) pn);
+        }
+        pres.dsc$w_length = (unsigned short) strlen(pname);
+        pres.dsc$b_dtype = DSC$K_DTYPE_T;
+        pres.dsc$b_class = DSC$K_CLASS_S;
+        pres.dsc$a_pointer = pname;
+        st = sys$enqw(0, LCK$K_EXMODE, &a, 0, &pres, 0, NULL, 0, NULL, 0, 0);
+        CHECK(st == SS$_NORMAL && last_name_is(parent, pn) && (h >> 60) == 0,
+              "a parent whose name's hash begins with a zero");
+        st = sys$enqw(0, LCK$K_EXMODE, &s, 0, &sub, a.lksb$l_lkid, NULL, 0, NULL, 0, 0);
+        n = snprintf(want, sizeof want, "P%016llx/M%u/NAMES$SUB", (unsigned long long) h, 3u);
+        CHECK(st == SS$_NORMAL && last_name_is(want, n) && want[1] == '0',
+              "a sub-lock: P<hash of the parent's name, 16 digits>/M<mode>/<name>");
+        sys$deq(s.lksb$l_lkid, NULL, 0, 0);
+        sys$deq(a.lksb$l_lkid, NULL, 0, 0);
+    }
+    /* by group, in a resource domain: its number in lower-case hexadecimal */
+    st = sys$enqw(0, LCK$K_EXMODE, &a, 0, &res, 0, NULL, 0, NULL, 0, domain);
+    n = snprintf(want, sizeof want, "G%x/D%x/M%u/NAMES$RES", gid, domain, 3u);
+    CHECK(st == SS$_NORMAL && last_name_is(want, n) && strstr(want, "/Dabcde/"),
+          "by group in a resource domain: G<gid>/D<domain>/M<mode>/<name>, the digits in lower case");
+    sys$deq(a.lksb$l_lkid, NULL, 0, 0);
+    /* system-wide */
+    sys$setprv(1, &syslck, 0, NULL);
+    st = sys$enqw(0, LCK$K_EXMODE, &a, LCK$M_SYSTEM, &res, 0, NULL, 0, NULL, 0, 0);
+    n = snprintf(want, sizeof want, "S/M%u/NAMES$RES", 3u);
+    CHECK(st == SS$_NORMAL && last_name_is(want, n), "system-wide: S/M<mode>/<name>");
+    sys$deq(a.lksb$l_lkid, NULL, 0, 0);
+    st = sys$enqw(0, LCK$K_EXMODE, &a, LCK$M_SYSTEM, &res, 0, NULL, 0, NULL, 0, domain);
+    n = snprintf(want, sizeof want, "S/D%x/M%u/NAMES$RES", domain, 3u);
+    CHECK(st == SS$_NORMAL && last_name_is(want, n), "system-wide in a resource domain: S/D<domain>/M<mode>/<name>");
+    sys$deq(a.lksb$l_lkid, NULL, 0, 0);
+    sys$setprv(0, &syslck, 0, NULL);
+    CHECK(dlm_mock_resource_count() == 0, "... and every one of them is given back");
+}
+
+/* the child of test_lockspace_env: its first $ENQ opens the lock space.
+ * want is the name the lock manager must have been asked for - or "" if it
+ * must not have been asked at all, and $ENQ must answer SS$_NOSUCHDEV. */
+static int lockspace_child(const char *want)
+{
+    $DESCRIPTOR(res, "LS$CHILD");
+    struct _lksb a;
+    unsigned int st = sys$enqw(0, LCK$K_EXMODE, &a, 0, &res, 0, NULL, 0, NULL, 0, 0);
+    if (!want[0]) return (st == SS$_NOSUCHDEV && dlm_mock_lockspace_asked == 0) ? 0 : 1;
+    return (st == SS$_NORMAL && dlm_mock_lockspace_asked > 0 && !strcmp(dlm_mock_lockspace, want)) ? 0 : 1;
+}
+
+/* VRT_LOCKSPACE is read once, by the first $ENQ of a process */
+static void test_lockspace_env(const char *self)
+{
+    char name[LOCKSPACE_LEN + 2];
+    printf("== VRT_LOCKSPACE\n");
+    CHECK(env_child_ok(self, "VRT_LOCKSPACE", NULL, "--lockspace-child", "VMSRT"),
+          "without VRT_LOCKSPACE the lock space is VMSRT");
+    CHECK(env_child_ok(self, "VRT_LOCKSPACE", "", "--lockspace-child", "VMSRT"), "an empty value is none");
+    CHECK(env_child_ok(self, "VRT_LOCKSPACE", "MY$SPACE", "--lockspace-child", "MY$SPACE"),
+          "VRT_LOCKSPACE names the lock space the lock manager is asked for");
+    vrt$$fill(name, 'L', sizeof name);
+    name[LOCKSPACE_LEN] = 0;
+    CHECK(env_child_ok(self, "VRT_LOCKSPACE", name, "--lockspace-child", name),
+          "a name of 64 bytes, the longest a lock space has, is one");
+    name[LOCKSPACE_LEN] = 'L';
+    name[LOCKSPACE_LEN + 1] = 0;
+    CHECK(env_child_ok(self, "VRT_LOCKSPACE", name, "--lockspace-child", ""),
+          "a name of 65 bytes: SS$_NOSUCHDEV - never VMSRT's own lock space in its place");
+}
+#endif
+
 
 /*
  * $SETPRV and $CMKRNL rules that depend on the mode: as an unprivileged
@@ -1330,13 +1493,438 @@ static void test_notallpriv(void)
           "not all privileges authorised -> SS$_NOTALLPRIV (a success status)");
 }
 
+/* ================================================================== */
+/* What VMSRT's core says, it puts together itself - no printf, no stream
+ * of the C library, no getenv, no sscanf (VMSRT 0.5.1). The oracle of the
+ * tests below is the C library's own snprintf with the format strings
+ * VMSRT used before (addresses now in upper case, with 0x): the test may
+ * call it, the library may not. The portable part of these tests, and the
+ * Windows side of them, is in vrt_core_test.c (test_lines there). */
+
+static int line_is(const vrt$$line *l, const char *want)
+{
+    size_t k = strlen(want);
+    return l->n == k && memcmp(l->b, want, k) == 0;
+}
+
+/* line number n (0 = first) of the collected output, without its end */
+static const char *nth_line(const char *buf, int n, char *out, size_t len)
+{
+    const char *p = buf, *e;
+    size_t k;
+    while (n-- > 0 && p) {
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+    out[0] = 0;
+    if (!p || !*p) return out;
+    e = strchr(p, '\n');
+    k = e ? (size_t) (e - p) : strlen(p);
+    if (k >= len) k = len - 1;
+    memcpy(out, p, k);
+    out[k] = 0;
+    return out;
+}
+
+/* the first line of the collected output that begins with prefix */
+static const char *line_with(const char *buf, const char *prefix, char *out, size_t len)
+{
+    int i;
+    for (i = 0; i < 400; i++) {
+        nth_line(buf, i, out, len);
+        if (!out[0]) break;
+        if (strncmp(out, prefix, strlen(prefix)) == 0) return out;
+    }
+    out[0] = 0;
+    return out;
+}
+
+/* an action routine that refuses the line number g_refuse_at */
+static unsigned int g_refuse_at, g_lines_seen;
+static unsigned int refuse_line(struct dsc$descriptor *d, void *arg)
+{
+    (void) d;
+    (void) arg;
+    return ++g_lines_seen == g_refuse_at ? LIB$_INVARG : SS$_NORMAL;
+}
+
+/* the child of naming_child_ok: a fresh process, so that the naming is
+ * probed with the environment it was started with. want: "memfd" - the
+ * zone's memory is a memory file of its name; "none" - it has no name;
+ * "any" - whatever the kernel offers. 0 = as wanted. */
+static int naming_child(const char *want)
+{
+    $DESCRIPTOR(name, "NAMING$TEST");
+    unsigned int z = 0;
+    int alg = LIB$K_VM_FIRST_FIT, n = 100, found = 0;
+    void *p = NULL;
+    char line[512];
+    FILE *f;
+    if (lib$create_vm_zone(&z, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &name, NULL, NULL)
+        != SS$_NORMAL || lib$get_vm(&n, &p, &z) != SS$_NORMAL) return 2;
+    if (vrt$zone_check_nx(&z) != SS$_NORMAL) return 3;
+    f = fopen("/proc/self/maps", "r");
+    if (!f) return 4;
+    while (!found && fgets(line, sizeof line, f)) {
+        unsigned long lo, hi;
+        if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 && (unsigned long) p >= lo && (unsigned long) p < hi) found = 1;
+    }
+    fclose(f);
+    if (!found) return 5;
+    if (!strcmp(want, "memfd")) return strstr(line, "/memfd:VMS:NAMING_TEST") ? 0 : 1;
+    if (!strcmp(want, "none")) return strstr(line, "VMS:") ? 1 : 0;
+    return 0;
+}
+
+/* runs this program again as naming_child with exactly the environment env
+ * (and the sanitizer's options, where the parent has them) */
+static int naming_child_ok(const char *want, const char *const *env)
+{
+    char *argv[4], *envp[8], asan[512];
+    const char *a = getenv("ASAN_OPTIONS");
+    int n = 0, status = 0;
+    pid_t pid;
+    while (env[n] && n < 6) {
+        envp[n] = (char *) env[n];
+        n++;
+    }
+    if (a) {
+        snprintf(asan, sizeof asan, "ASAN_OPTIONS=%s", a);
+        envp[n++] = asan;
+    }
+    envp[n] = NULL;
+    argv[0] = (char *) "vrt_test";
+    argv[1] = (char *) "--naming-child";
+    argv[2] = (char *) want;
+    argv[3] = NULL;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        execve("/proc/self/exe", argv, envp);
+        _exit(9);
+    }
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* a block overrun in a zone made under VRT_VM_CHECK=abort, in a child: 1
+ * if the child ended by abort and its one line on stderr is the message,
+ * with the address of the block the caller holds */
+static int abort_child_ok(void)
+{
+    int fds[2], status = 0;
+    char report[1024], want[256];
+    unsigned long addr = 0;
+    size_t n = 0;
+    ssize_t got = 1;
+    pid_t pid;
+    fflush(stdout);
+    if (pipe(fds) != 0) return 0;
+    pid = fork();
+    if (pid == 0) {
+        $DESCRIPTOR(name, "ABORT$ZONE");
+        unsigned int z = 0;
+        int alg = LIB$K_VM_FIRST_FIT, k = 40;
+        void *x = NULL;
+        struct rlimit none;                 /* no core file for an end that is the test's own */
+        none.rlim_cur = 0;
+        none.rlim_max = 0;
+        setrlimit(RLIMIT_CORE, &none);
+        close(fds[0]);
+        dup2(fds[1], 2);
+        close(fds[1]);
+        setenv("VRT_VM_CHECK", "abort", 1);
+        lib$create_vm_zone(&z, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &name, NULL, NULL);
+        lib$get_vm(&k, &x, &z);
+        ((char *) x)[40] ^= 0x5A;                          /* one byte behind the block */
+        lib$free_vm(&k, &x, &z);
+        _exit(0);                                          /* it went on: the test fails */
+    }
+    close(fds[1]);
+    while (got > 0 && n + 1 < sizeof report) {
+        got = read(fds[0], report + n, sizeof report - 1 - n);
+        if (got > 0) n += (size_t) got;
+    }
+    report[n] = 0;
+    close(fds[0]);
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    if (sscanf(report, "%%VRT-F-BADTAGVAL, zone \"ABORT$ZONE\": trailer of block 0x%lX damaged", &addr) != 1) return 0;
+    snprintf(want, sizeof want, "%%VRT-F-BADTAGVAL, zone \"ABORT$ZONE\": trailer of block 0x%lX damaged\n", addr);
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && strcmp(report, want) == 0 && addr != 0;
+}
+
+static void test_lines(void)
+{
+    vrt$$line l;
+    char show[SHOWBUF], line[512], want[512];
+    unsigned int z = 0, zq = 0, zf = 0, zx = 0, st;
+    int alg = LIB$K_VM_FIRST_FIT, arg = -5, n = 100, i, fds[2];
+    unsigned int flags = LIB$M_VM_GET_FILL0 | LIB$M_VM_FREE_FILL0, ext = 8;
+    uint64_t mapped, inuse, blocks;
+    void *p = NULL, *q = NULL;
+    $DESCRIPTOR(name, "SHOW$LINES");
+
+    printf("== what VMSRT says, it puts together itself\n");
+
+    /* ---- the line: text, numbers, its end ---- */
+    l.n = 0;
+    vrt$$line_text(&l, "a");
+    vrt$$line_num(&l, 0, 10);
+    CHECK(line_is(&l, "a0"), "a line: text, and 0 in decimal");
+    l.n = 0;
+    vrt$$line_num(&l, 18446744073709551615ULL, 10);
+    CHECK(line_is(&l, "18446744073709551615"), "the largest 64-bit number in decimal");
+    l.n = 0;
+    vrt$$line_num(&l, 0, 16);
+    vrt$$line_text(&l, " ");
+    vrt$$line_num(&l, 0xDEADBEEFCAFEF00DULL, 16);
+    CHECK(line_is(&l, "0x0 0xDEADBEEFCAFEF00D"), "hexadecimal: 0x, upper case, no leading zeros");
+    l.n = 0;
+    vrt$$line_hex(&l, 0xA, 2);
+    vrt$$line_text(&l, " ");
+    vrt$$line_hex(&l, 0x1234, 2);
+    vrt$$line_text(&l, " ");
+    vrt$$line_hex(&l, 0, 0);
+    CHECK(line_is(&l, "0A 1234 0"), "hexadecimal digits alone: at least as many as asked for, at least one");
+    l.n = 0;
+    vrt$$line_hex(&l, 1, 100);
+    CHECK(line_is(&l, "000000000000000000000001"),
+          "more digits asked for than there is room: as many as a number can have");
+    l.n = 0;
+    for (i = 0; i < 40; i++) vrt$$line_text(&l, "0123456789");
+    CHECK(l.n == sizeof l.b, "a line that is too long is cut at its size");
+    vrt$$line_num(&l, 12345, 10);
+    vrt$$line_hex(&l, 0xFF, 2);
+    vrt$$line_text(&l, "more");
+    CHECK(l.n == sizeof l.b && l.b[sizeof l.b - 1] == '3', "... and nothing is written behind it");
+    if (pipe(fds) == 0) {
+        char back[32];
+        ssize_t got;
+        l.n = 0;
+        vrt$$line_text(&l, "to the pipe");
+        vrt$$line_write(&l, fds[1]);
+        close(fds[1]);
+        got = read(fds[0], back, sizeof back);
+        close(fds[0]);
+        CHECK(got == 12 && memcmp(back, "to the pipe\n", 12) == 0,
+              "a line is written with its line end, and nothing else");
+    }
+    vrt$$line_write(&l, -1);
+    CHECK(1, "a line to a descriptor that is none: the call returns");
+
+    /* ---- LIB$SHOW_VM_ZONE, line by line ---- */
+    st = lib$create_vm_zone(&z, &alg, &arg, &flags, &ext, NULL, NULL, NULL, NULL, NULL, &name, NULL, NULL);
+    CHECK(st == SS$_NORMAL, "a zone: first fit with argument -5, two fill flags, 8 pagelets");
+    lib$get_vm(&n, &p, &z);
+    vrt$zone_stats(&z, &mapped, &inuse, &blocks);
+    show[0] = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 1 }, collect_line, show) == SS$_NORMAL, "LIB$SHOW_VM_ZONE, detail 1");
+    snprintf(want, sizeof want, "Zone Id = %u, Zone name = \"%s\" (kernel name %s)", z, "SHOW$LINES", "VMS:SHOW_LINES");
+    CHECK(!strcmp(nth_line(show, 0, line, sizeof line), want), "line 1: id, name, kernel name");
+    snprintf(want, sizeof want, "  Algorithm = LIB$K_VM_%s (argument %d), flags = %%X%02X, alignment = %zu",
+             "FIRST_FIT", -5, flags, (size_t) 16);
+    CHECK(!strcmp(nth_line(show, 1, line, sizeof line), want),
+          "line 2: algorithm, a negative argument, flags as %X0A, alignment");
+    snprintf(want, sizeof want, "  Extend = %zu pagelets, initial = %zu, page limit = %zu, protection = RW, no execute",
+             (size_t) 8, (size_t) 0, (size_t) 0);
+    CHECK(!strcmp(nth_line(show, 2, line, sizeof line), want), "line 3: the sizes in pagelets");
+    snprintf(want, sizeof want, "  Bytes mapped = %llu, in use = %llu in %llu blocks, gets = %llu, frees = %llu",
+             (unsigned long long) mapped, (unsigned long long) inuse, (unsigned long long) blocks, 1ULL, 0ULL);
+    CHECK(!strcmp(nth_line(show, 3, line, sizeof line), want), "line 4: bytes and blocks as VRT$ZONE_STATS has them");
+    {
+        size_t hdr = 0;
+        int trailer = 0;
+        unsigned long long bad = 99;
+        nth_line(show, 4, line, sizeof line);
+        i = sscanf(line, "  Block header %zu bytes, trailer %d bytes, damaged blocks detected = %llu",
+                   &hdr, &trailer, &bad);
+        snprintf(want, sizeof want, "  Block header %zu bytes, trailer %d bytes, damaged blocks detected = %llu",
+                 hdr, trailer, bad);
+        CHECK(i == 3 && !strcmp(line, want) && hdr >= 16 && trailer == 16 && bad == 0,
+              "line 5: header, trailer, no damage");
+    }
+    CHECK(nth_line(show, 5, line, sizeof line)[0] == 0, "detail 1 of a sound zone is these five lines");
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 0 }, collect_line, show);
+    CHECK(nth_line(show, 0, line, sizeof line)[0] == 'Z' && nth_line(show, 1, line, sizeof line)[0] == 0,
+          "detail 0 is the first line alone");
+    {
+        unsigned long a = 0;
+        size_t len = 0;
+        show[0] = 0;
+        lib$show_vm_zone(&z, (int[]) { 2 }, collect_line, show);
+        line_with(show, "  Area ", line, sizeof line);
+        i = sscanf(line, "  Area 0x%lX, %zu bytes + guard page", &a, &len);
+        snprintf(want, sizeof want, "  Area 0x%lX, %zu bytes + guard page", a, len);
+        CHECK(i == 2 && !strcmp(line, want) && a != 0 && a % (unsigned long) sysconf(_SC_PAGESIZE) == 0
+              && len == mapped, "detail 2: the area, its address in upper-case hexadecimal, its length");
+    }
+    {
+        unsigned long a = 0;
+        size_t len = 0;
+        lib$get_vm(&n, &q, &z);
+        lib$free_vm(&n, &p, &z);              /* a free block in front of one in use */
+        show[0] = 0;
+        lib$show_vm_zone(&z, (int[]) { 3 }, collect_line, show);
+        line_with(show, "  Free block ", line, sizeof line);
+        i = sscanf(line, "  Free block 0x%lX, %zu bytes", &a, &len);
+        snprintf(want, sizeof want, "  Free block 0x%lX, %zu bytes", a, len);
+        CHECK(i == 2 && !strcmp(line, want) && a != 0 && len >= (size_t) n, "detail 3: a free block, address and size");
+        ((char *) q)[n] ^= 0x5A;              /* one byte behind the block in use */
+        show[0] = 0;
+        lib$show_vm_zone(&z, (int[]) { 1 }, collect_line, show);
+        snprintf(want, sizeof want, "  DAMAGED block 0x%lX: trailer overwritten", (unsigned long) q);
+        CHECK(!strcmp(line_with(show, "  DAMAGED block ", line, sizeof line), want),
+              "a damaged block: the address the caller holds, and what was overwritten");
+        ((char *) q)[n] ^= 0x5A;
+        lib$free_vm(&n, &q, &z);
+    }
+    {
+        int qalg = LIB$K_VM_QUICK_FIT, qarg = 8, small = 24, list = -1;
+        size_t bs = 0;
+        unsigned long long cnt = 0;
+        void *s = NULL;
+        lib$create_vm_zone(&zq, &qalg, &qarg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        lib$get_vm(&small, &s, &zq);
+        lib$free_vm(&small, &s, &zq);
+        show[0] = 0;
+        lib$show_vm_zone(&zq, (int[]) { 3 }, collect_line, show);
+        line_with(show, "  Lookaside list ", line, sizeof line);
+        i = sscanf(line, "  Lookaside list %d: block size %zu, %llu blocks", &list, &bs, &cnt);
+        snprintf(want, sizeof want, "  Lookaside list %d: block size %zu, %llu blocks", list, bs, cnt);
+        CHECK(i == 3 && !strcmp(line, want) && list >= 0 && bs >= (size_t) small && cnt == 1,
+              "detail 3: a lookaside list with the one block that was freed");
+        /* that zone was made without a name: it is called by its number */
+        snprintf(want, sizeof want, "Zone Id = %u, Zone name = \"ZONE_%u\" (kernel name VMS:ZONE_%u)", zq, zq, zq);
+        CHECK(!strcmp(nth_line(show, 0, line, sizeof line), want), "a zone without a name is ZONE_<its number>");
+    }
+
+    /* ---- the action routine's answer ---- */
+    g_refuse_at = 2;
+    g_lines_seen = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 3 }, refuse_line, NULL) == LIB$_INVARG && g_lines_seen == 2,
+          "an action routine that refuses the second line: its status is returned, and it is given no third");
+    g_refuse_at = 0;
+    g_lines_seen = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 1 }, refuse_line, NULL) == SS$_NORMAL && g_lines_seen == 5,
+          "one that takes every line: SS$_NORMAL, five lines");
+
+    /* ---- without an action routine: the standard output, by the system call ---- */
+    fflush(stdout);
+    if (pipe(fds) == 0) {
+        char back[512];
+        ssize_t got = 0;
+        int status = 0;
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(fds[0]);
+            dup2(fds[1], 1);
+            close(fds[1]);
+            _exit(lib$show_vm_zone(&z, (int[]) { 0 }, NULL, NULL) == SS$_NORMAL ? 0 : 1);
+        }
+        close(fds[1]);
+        if (pid > 0) {
+            got = read(fds[0], back, sizeof back - 1);
+            waitpid(pid, &status, 0);
+        }
+        close(fds[0]);
+        if (got < 0) got = 0;
+        back[got] = 0;
+        snprintf(want, sizeof want, "Zone Id = %u, Zone name = \"SHOW$LINES\" (kernel name VMS:SHOW_LINES)\n", z);
+        CHECK(pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 && !strcmp(back, want),
+              "without an action routine the line is on the standard output, with its line end");
+    }
+
+    /* ---- the environment, read without getenv ---- */
+    {
+        $DESCRIPTOR(fname, "FULL$CHECK");
+        $DESCRIPTOR(xname, "NOT$FULL");
+        setenv("VRT_VM_CHECK", "full", 1);
+        lib$create_vm_zone(&zf, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &fname, NULL, NULL);
+        unsetenv("VRT_VM_CHECK");
+        show[0] = 0;
+        lib$show_vm_zone(&zf, (int[]) { 1 }, collect_line, show);
+        nth_line(show, 4, line, sizeof line);
+        CHECK(strlen(line) > 27 && !strcmp(line + strlen(line) - 27, " (full check on every call)"),
+              "VRT_VM_CHECK=full is found in the environment");
+        /* names that only begin or end like it are other variables */
+        setenv("VRT_VM_CHECK_X", "full", 1);
+        setenv("XVRT_VM_CHECK", "full", 1);
+        setenv("VRT_VM_CHEC", "full", 1);
+        lib$create_vm_zone(&zx, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &xname, NULL, NULL);
+        unsetenv("VRT_VM_CHECK_X");
+        unsetenv("XVRT_VM_CHECK");
+        unsetenv("VRT_VM_CHEC");
+        show[0] = 0;
+        lib$show_vm_zone(&zx, (int[]) { 1 }, collect_line, show);
+        CHECK(!strstr(nth_line(show, 4, line, sizeof line), "full check"),
+              "a variable whose name only begins or ends like it is not taken for it");
+    }
+    CHECK(abort_child_ok(), "VRT_VM_CHECK=abort: an overrun ends the process, with one line that names zone and block");
+    {
+        static const char *const e_memfd[] = { "VRT_ZONE_NAMING=memfd", NULL };
+        static const char *const e_none[] = { "VRT_ZONE_NAMING=none", NULL };
+        static const char *const e_empty[] = { NULL };
+        static const char *const e_near[] = { "VRT_ZONE_NAMING_X=none", "XVRT_ZONE_NAMING=none", "VRT_ZONE_NAMIN=none",
+                                              "VRT_ZONE_NAMING=memfd", NULL };
+        static const char *const e_first[] = { "VRT_ZONE_NAMING=memfd", "VRT_ZONE_NAMING=none", NULL };
+        CHECK(naming_child_ok("memfd", e_memfd),
+              "VRT_ZONE_NAMING=memfd in a new process: the zone is a memory file of its name");
+        CHECK(naming_child_ok("none", e_none),
+              "VRT_ZONE_NAMING=none: the zone's memory has no name, and still passes its check");
+        CHECK(naming_child_ok("any", e_empty),
+              "a process without that variable (or with no environment at all) names as the kernel allows");
+        CHECK(naming_child_ok("memfd", e_near), "the variable is found among others with names like it");
+        CHECK(naming_child_ok("memfd", e_first), "of two entries of the name the first one counts, as with getenv");
+    }
+
+    /* ---- the kernel's table, when it is longer than one read ---- */
+    {
+        enum { PAGES = 400 };
+        static void *m[PAGES];
+        long ps = sysconf(_SC_PAGESIZE);
+        size_t total = 0;
+        FILE *f = fopen("/proc/self/maps", "r");
+        $DESCRIPTOR(lname, "LATE$IN$TABLE");
+        unsigned int zl = 0;
+        /* single pages of alternating protection do not merge: each is a
+         * line of the table of its own */
+        for (i = 0; i < PAGES; i++)
+            m[i] = mmap(NULL, (size_t) ps, (i & 1) ? PROT_READ : PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        lib$create_vm_zone(&zl, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &lname, NULL, NULL);
+        lib$get_vm(&n, &p, &zl);
+        if (f) {
+            while (fgets(line, sizeof line, f)) total += strlen(line);
+            fclose(f);
+        }
+        CHECK(total > 3 * 4096, "the table of mappings is longer than three reads of VMSRT's");
+        CHECK(vrt$zone_check_nx(&zl) == SS$_NORMAL && vrt$zone_check_nx(&z) == SS$_NORMAL,
+              "VRT$ZONE_CHECK_NX finds its mappings wherever they stand in it");
+        for (i = 0; i < PAGES; i++)
+            if (m[i] != MAP_FAILED) munmap(m[i], (size_t) ps);
+        lib$free_vm(&n, &p, &zl);
+        lib$delete_vm_zone(&zl);
+    }
+    lib$delete_vm_zone(&zx);
+    lib$delete_vm_zone(&zf);
+    lib$delete_vm_zone(&zq);
+    lib$delete_vm_zone(&z);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], "--astlm-child") == 0) {
+    /* started again by naming_child_ok, with an environment of its own */
+    if (argc == 3 && !strcmp(argv[1], "--naming-child")) return naming_child(argv[2]);
+    /* started again by env_child_ok: what the limit of ASTs was before the
+     * child set its own, against the limit the parent expects */
+    if (argc == 3 && strcmp(argv[1], "--astlm-child") == 0) {
         unsigned int prev = 0;
         vrt$set_astlm(7, &prev);
-        return prev == 1024 ? 0 : 1;
+        return prev == (unsigned int) strtoul(argv[2], NULL, 10) ? 0 : 1;
     }
+#ifndef VRT_FARM_DLM
+    if (argc == 3 && strcmp(argv[1], "--lockspace-child") == 0) return lockspace_child(argv[2]);
+#endif
     setvbuf(stdout, NULL, _IONBF, 0);
     /* the SYNCSTS window is a timing parameter: under sanitizers the mock
      * DLM can take longer than the default 2 ms to answer */
@@ -1344,15 +1932,22 @@ int main(int argc, char **argv)
     test_notallpriv();
     test_setprv_rules();
     test_astlm_env(argv[0]);
+#ifndef VRT_FARM_DLM
+    test_lockspace_env(argv[0]);
+#endif
     test_zones();
     test_zone_links();
     test_arrays();
     test_str();
     test_str_signals();
+    test_lines();
     test_ast();
     test_acb();
     test_ast_modes();
     test_enq();
+#ifndef VRT_FARM_DLM
+    test_resource_names();
+#endif
     test_cmode();
     printf("\n%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

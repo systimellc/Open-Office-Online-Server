@@ -65,7 +65,6 @@
 #include "vrt_int.h"
 #include <pthread.h>
 #include <signal.h>
-#include <stdlib.h>
 
 #define NMODES       4                     /* PSL$C_KERNEL .. PSL$C_USER    */
 
@@ -187,7 +186,8 @@ static void acb_uncharge(vrt$$acb *a)
 *       a          vrt$$acb *  -               IN/OUT
 *
 * Side effects: Through acb_uncharge, vrt$$zfree: changes g_astcnt,
-*               g_default_once and g_reg; may end the process.
+*               g_default_once and g_reg; writes files, pipes or devices; may
+*               end the process.
 *
 * Change history:
 *
@@ -225,8 +225,8 @@ static void acb_free_locked(vrt$$acb *a)
 * Side effects: Changes g_active, g_head, g_tail, t_ast_mode and t_in_ast.
 *               Signals events or other threads (pthread_cond_broadcast).
 *               Through acb_free_locked, acb_uncharge, vrt$$set_thread_mode:
-*               changes g_astcnt, g_default_once, g_reg and t_mode; may end the
-*               process.
+*               changes g_astcnt, g_default_once, g_reg and t_mode; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -295,12 +295,13 @@ static void *ast_thread(void *arg)
 *               Starts threads (pthread_create).
 *               Through vrt$$named_zone: changes g_default_once,
 *               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
-*               may end the process.
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VRT_ASTLM read with vrt$$env_number: no getenv, no strtoul; digits alone
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -310,15 +311,12 @@ static void ast_init(void)
     pthread_attr_t a;
     sigset_t all, old;
     pthread_t t;
-    const char *e = getenv("VRT_ASTLM");
+    uint64_t lim = 0;
     unsigned int m;
 
-    if (e && *e) {
-        /* a malformed value must not turn into 0 = "no limit" */
-        char *end;
-        unsigned long v = strtoul(e, &end, 10);
-        if (*end == '\0' && v <= 0xFFFFFFFFul) g_astlm = (unsigned int) v;
-    }
+    /* a malformed value must not turn into 0 = "no limit": the limit is
+     * changed only by a number that is digits and nothing else */
+    if (vrt$$env_number("VRT_ASTLM", 0xFFFFFFFFu, &lim)) g_astlm = (unsigned int) lim;
     /* FIXED zone: every ACB has the same size, get and free are O(1), and
      * the blocks are checked like all zone memory */
     g_zone = vrt$$named_zone("VRT$AST_ZONE", LIB$K_VM_FIXED, (int) sizeof(vrt$$acb), 16);
@@ -352,7 +350,7 @@ static void ast_init(void)
 *
 * Side effects: Changes g_astcnt.
 *               Through vrt$$zalloc: changes g_default_once, g_reg and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -455,7 +453,7 @@ void vrt$$acb_queue(vrt$$acb *a, vrt$ast_rtn rtn, vms_arg_t prm,
 *       cancel     int         -               IN
 *
 * Side effects: Through acb_free_locked: changes g_astcnt, g_default_once and
-*               g_reg; may end the process.
+*               g_reg; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -493,8 +491,9 @@ void vrt$$acb_release(vrt$$acb *a, int cancel)
 *       mode       unsigned int  -               IN
 *
 * Side effects: Through vrt$$acb_alloc, vrt$$acb_queue: changes g_astcnt,
-*               g_default_once, g_reg, g_tail and t_zstatus; signals events or
-*               other threads; may end the process.
+*               g_default_once, g_reg, g_tail and t_zstatus; writes files,
+*               pipes or devices; signals events or other threads; may end the
+*               process.
 *
 * Change history:
 *
@@ -675,8 +674,8 @@ void vrt$$mode_leave(unsigned int mode)
 *       acmode     unsigned int  -               IN
 *
 * Side effects: Through vrt$$ast_queue: changes g_astcnt, g_default_once,
-*               g_reg, g_tail and t_zstatus; signals events or other threads;
-*               may end the process.
+*               g_reg, g_tail and t_zstatus; writes files, pipes or devices;
+*               signals events or other threads; may end the process.
 *
 * Change history:
 *

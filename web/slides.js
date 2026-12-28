@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * slides.js - a presentation, a slide at a time (from 0.30.640)
  *

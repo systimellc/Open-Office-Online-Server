@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 #
 # fnheader.py - the function headers of coding standard 3 and the descriptor
 # checks of coding standard 15 (README, "Coding standards")
@@ -273,12 +273,20 @@ def parse_file(rel):
     depth = 0
     i, n = 0, len(m)
     stmt_start = 0
+    # A typedef with a body in braces - "typedef struct { ... } name;" - is
+    # one statement up to its semicolon: the name behind the brace is a
+    # type's, not a variable's. Taken for a statement of its own it was read
+    # as the declaration of a file-scope variable, and of one called "line"
+    # for the type vrt$$line - which made every function that stores into a
+    # local of that name a function that "changes line".
+    in_typedef = False
     while i < n:
         c = m[i]
         if c == '{':
             if depth == 0:
                 head = m[stmt_start:i]
                 hs = head.strip()
+                in_typedef = hs.startswith('typedef')
                 mm = re.search(r'([A-Za-z_][\w$]*)\s*\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)\s*$', hs, re.S)
                 pre = hs[:mm.start()] if mm else ''
                 if (mm and mm.group(1) not in KEYW and '=' not in pre and pre.strip()
@@ -309,7 +317,7 @@ def parse_file(rel):
             depth += 1
         elif c == '}':
             depth -= 1
-            if depth == 0:
+            if depth == 0 and not in_typedef:
                 stmt_start = i + 1
         elif c == ';' and depth == 0:
             stmts.append(m[stmt_start:i].strip())

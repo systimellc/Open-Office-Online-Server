@@ -6,9 +6,9 @@ standards; what both need - the runtime, strings as descriptors, buffers,
 URLs, JSON, text conversions, the cryptography - is here once, with the
 tools that check the standards.
 
-Licence: LGPL-2.1-or-later, as vmsrt and the WOPI server's sources it was
-taken from (COPYING.LESSER). The mail client is GPL-3.0-only and links it,
-which the LGPL allows.
+Licence: GPL-3.0-only (COPYING), as the programs that share it. vmsrt
+alone is LGPL-2.1-or-later (vmsrt/COPYING.LESSER). Up to the server's
+1.0.1870 the whole library was LGPL-2.1-or-later.
 
 ## Contents
 
@@ -144,7 +144,15 @@ report; only data errors are handled.**
   the function could return would make the result right, and going on
   acts on memory nobody can vouch for. The report names the place and the
   call stack, and the process stops - with a dump where the system keeps
-  one.
+  one. The report has ten seconds for that. Its lines go to an output the
+  program has set - a log, a note for another process -, and that output
+  may wait for something the faulting thread holds; a process that has
+  found itself in a state its code cannot be in must not go on running in
+  it for the sake of its report. After ten seconds
+  `%DSC-F-NOREPORT, a fault report was not written within ten seconds ...`
+  goes to the standard error stream and the process is ended without the
+  rest (`report_begin` in `dsc.c`; `dsc.h`, at `dsc_fatal_fn`, has what
+  an output has to bear in mind).
 - A **data error** is input that is not what it should be: from a server,
   a sender, a file. It is returned as a status, and the caller decides what
   it costs (one item unreadable, one connection closed) - never the

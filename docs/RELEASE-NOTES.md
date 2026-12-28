@@ -1,65 +1,62 @@
 # Open Office Online Server – Release Notes
 
-What each release brings, on a page; the newest first. The details are in
-the [README](../README.md) and in [SECURITY.md](SECURITY.md).
+What each release brings, on a page; the newest first. Details:
+[README](../README.md) and [SECURITY.md](SECURITY.md).
 
-## 1.0.1840 – 24 December 2026
+## 1.0.1940 – 28 December 2026 – release 1
 
-Covers builds 1.0.1800 to 1.0.1840. (1.0.1840 itself adds these notes to
-the source tree; its programs are those of 1.0.1830.)
+**Release 1, the first release of version 1.0**; its release candidate
+was 1.0.1840 of 24 December. **All tests on Windows are done:** the
+project's owner tests every sprint on a live system, Windows Server 2025
+with SharePoint Server Subscription Edition and 2019 on premises.
+Viewing, editing, co-authoring and OneNote pass, a farm of several
+servers ran, entropyd gives the server its random numbers, and the
+editor passed on a phone and against PowerPoint. On Linux the tests pass
+(daemon 94, unit 550, end-to-end 1054 checks). Reports from other farms:
+GitHub issues ([what a report needs](../README.md#release-1)).
 
-**Status: release candidate.** The tests pass on Linux (entropy daemon 94,
-unit 541, end-to-end 1054 checks). The Windows parts of 1.0.1820 and
-1.0.1830 are compiled for Windows and not yet confirmed there – nor is the
-reason the entropyd service ended at its start on the first test machine,
-which this build logs.
+**Connecting SharePoint**, in the SharePoint Management Shell
+(`-ServerName` is the name in the server's certificate; more in
+[HOSTS.md](HOSTS.md)):
 
-### New
+```powershell
+New-SPWOPIBinding -ServerName oos.contoso.com
+Set-SPWOPIZone -Zone "internal-https"
+```
 
-- **Random number service `entropyd`** (1.0.1800), a service of its own
-  under LocalService: CPU timing jitter, health-tested (NIST SP 800-90B),
+### Since the release candidate
+
+- **Licence: GPL-3.0-only**; the VMSRT run-time alone stays
+  LGPL-2.1-or-later.
+- **Three program mistakes that went unnoticed end the process now:**
+  UTF-16 made in the string its text lies in, an oversized crypto
+  context, a health-test sample over 8 bits.
+- **A fault report whose output hangs** ends the process after ten
+  seconds.
+- **VMSRT formats and writes its own text:** no text routine of the C
+  runtime in it.
+- **VMSRT examines free and parked blocks before it uses them** (place
+  and keyed sum): links and sizes an overflow wrote over are refused.
+  An array descriptor has up to 255 dimensions, as on OpenVMS (was 31).
+
+### New in 1.0.1800 to 1.0.1840
+
+- **Random number service `entropyd`**, a service of its own under
+  LocalService: CPU timing jitter, health-tested (NIST SP 800-90B),
   served by a Hash_DRBG (SP 800-90A).
-- **The server takes its random numbers from it** (1.0.1830), and from
-  Windows' generator whenever the daemon gives none. The log says which at
-  every start and at every change.
-- **Up to four NTP servers** for the daemon (1.0.1830), separated by
-  semicolons. Their offsets and the differences between them are mixed in,
-  never credited as entropy.
-- **OneNote fonts** (1.0.1810, 1.0.1820): an installed font is found under
-  every spelling of its name; a font nobody has is drawn with one of its
-  family, as OneNote for Windows does.
+- **The server takes its random numbers from it**, and from Windows'
+  generator whenever the daemon gives none; the log says which.
+- **Up to four NTP servers** (outbound UDP 123): mixed in, never
+  credited as entropy.
+- **OneNote fonts:** an installed font is found under every spelling of
+  its name; a font nobody has is drawn with one of its family.
 
-### Changed
+### Fixed and secured
 
-- entropyd reads its settings **at every start** from
-  `HKLM\SYSTEM\CurrentControlSet\Services\entropyd\Parameters`; the service
-  has no command line. Change a value, restart the service.
-- entropyd logs its values and their origin, what the start check
-  measured, a failing call with Windows' error number, the first request
-  and an hourly count – every request when `LogRequests` is 1.
-- The service is "starting" until it serves, and ends with an error number
-  that says why it did not (1 start check, 2 start-up test, 3 pipe, 4
-  setting). Its events show their text in the Event Viewer.
-
-### Fixed
-
-- `entropyd --get` returned no bytes on Windows.
-- A client that opened and closed the pipe at once could block the daemon.
-- The NTP offset in the log was wrong by up to half a second.
+- `entropyd --get` returned no bytes on Windows; a client that opened
+  and closed the pipe at once could block the daemon.
 - OneNote text in a locally installed font was drawn in a fallback font.
-
-### Security
-
-- The server asks only a pipe owned by LocalService, SYSTEM or the
-  administrators, as an anonymous client: a program that takes the pipe's
-  name while the daemon is down gets nothing.
-- A daemon setting that makes no sense is never replaced by a default: the
-  daemon does not start.
-
-### Upgrading
-
-- Settings of 1.0.1800 to 1.0.1820 (`EntropydCredit` and others) are moved
-  automatically. New installer setting: `ENTROPYDLOGREQUESTS`. Time servers
-  need outbound UDP 123.
-- If entropyd does not start, the server runs on Windows' generator and
-  warns; `sc query entropyd` and the Application log say why.
+- The server asks only a pipe of LocalService, SYSTEM or the
+  administrators.
+- A daemon setting that makes no sense gets no default: the daemon does
+  not start.

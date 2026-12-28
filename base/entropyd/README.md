@@ -6,11 +6,12 @@ Windows and macOS. Written in C on vmsrt to the same coding standards and
 memory model as the library (../README.md), from the published standards
 (NIST SP 800-90A and SP 800-90B, RFC 5905 and RFC 4330).
 
-Licence: the daemon is GPL-3.0-only (COPYING). The parts a program links
-to ask it for bytes - the client (`entc`), the protocol (`proto`) and the
-platform layer (`plat`), with the header they share (`entd.h`) - are
-LGPL-2.1-or-later (../COPYING.LESSER), as the library's random parts
-(`drbg`, `health`, `noise`).
+Licence: GPL-3.0-only (COPYING), all of it. Up to the server's 1.0.1870
+the parts a program links to ask the daemon for bytes - the client
+(`entc`), the protocol (`proto`) and the platform layer (`plat`), with
+the header they share (`entd.h`) - were LGPL-2.1-or-later, as the
+library's random parts (`drbg`, `health`, `noise`) were; of what the
+daemon is built from, vmsrt alone still is (../vmsrt/COPYING.LESSER).
 
 ## Inspired by haveged - a new implementation
 
@@ -411,7 +412,7 @@ make install    the daemon and its service file
   so); the lists of servers that are refused (five, an empty name, a
   blank); the command line's data errors; `--raw`; at the end, every
   context freed;
-- `../test`: `rng_test` (226 checks: Hash_DRBG against NIST's 180 ACVP
+- `../test`: `rng_test` (227 checks: Hash_DRBG against NIST's 180 ACVP
   vectors, the health tests' cutoffs against SP 800-90B's table, a stuck
   and a biased source caught, the noise source and RDSEED), and the
   coding standards' checks, which take in `entropyd/src`.
@@ -429,16 +430,24 @@ make install    the daemon and its service file
 - **Windows**: `plat_win.c` (the named pipe with its security descriptor,
   `BCryptGenRandom`, the service control manager, the event log, the
   registry, the counters) compiles and links in Visual Studio 2022
-  (`Base.sln`, Release x64). It has run on one Windows Server, as the
-  Open Office Online Server's package installs it: at a console the
-  daemon started, served, and asked an NTP server, and `--raw` wrote its
-  samples; `--get` got no bytes and the service ended at its start. The
-  first was the pipe disconnected too early (fixed, above); for the
-  second the daemon now logs what it measured and which call was
-  refused, reports "running" only when it serves, and ends with an error
-  number that says why. None of these changes has run on Windows yet:
-  there is no Windows machine here, only the type check of a compiler
-  that targets it. The daemon's tests (`entd_test`) are POSIX.
+  (`Base.sln`, Release x64), and runs on Windows Server 2025 as the
+  Open Office Online Server's package installs it. On 2026-12-23, at a
+  console, the daemon started, served, and asked an NTP server, and
+  `--raw` wrote its samples; `--get` got no bytes and the service ended
+  at its start. The first was the pipe disconnected too early (fixed,
+  above); for the second the daemon now logs what it measured and which
+  call was refused, reports "running" only when it serves, and ends with
+  an error number that says why. With these changes (the server's
+  1.0.1830, 2026-12-24) the project's owner saw the service start and
+  serve, the server take its random numbers from the daemon, `--get`
+  return bytes, and the settings of the earlier builds moved to the
+  service's key. What had ended the service at its start is not known:
+  the build that says why started. Since then the daemon is tested on
+  Windows with every sprint, by the project's owner on his live system,
+  as the service the package installs. Before a build goes there, its
+  Windows code gets the type check of a compiler that targets Windows;
+  `entd_test`, the daemon's own test program, is a POSIX program and
+  tests the daemon on Linux.
 - The systemd unit passes `systemd-analyze verify`; it has not run under
   systemd here, nor the launchd job under launchd.
 - The daemon's path after a health failure (status 1 to every request,

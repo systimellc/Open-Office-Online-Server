@@ -1,20 +1,18 @@
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """mk_lang.py - the texts a browser is shown, in every language
 
 The texts of the pages - titles, messages, the bars over a document, the
@@ -278,7 +276,7 @@ def header(keys, texts):
     have = [l for l in LANGUAGES if l[0] in texts]
     out = ["/*",
            " * Copyright (C) Bruli, 2026",
-           " * SPDX-License-Identifier: LGPL-2.1-or-later",
+           " * SPDX-License-Identifier: GPL-3.0-only",
            " *",
            " * uitext_gen.h - the numbers of the texts a browser is shown, the",
            " * languages they exist in, and the English texts. Made by",
@@ -375,7 +373,7 @@ def rc_file(tag, keys, texts):
             "            VALUE \"FileDescription\",  %s" % rc_string("Open Office Online Server texts: " + name),
             "            VALUE \"FileVersion\",      WOPI_VERSION_STR",
             "            VALUE \"InternalName\",     \"wopiui\"",
-            "            VALUE \"LegalCopyright\",   \"Copyright (C) Bruli, 2026. LGPL-2.1-or-later\"",
+            "            VALUE \"LegalCopyright\",   \"Copyright (C) Bruli, 2026. GPL-3.0-only\"",
             "            VALUE \"OriginalFilename\", \"wopiui.dll\"",
             "            VALUE \"ProductName\",      \"Open Office Online Server\"",
             "            VALUE \"ProductVersion\",   WOPI_VERSION_STR",
@@ -392,7 +390,7 @@ def rc_file(tag, keys, texts):
 
 def props_file(tags):
     out = ['<?xml version="1.0" encoding="utf-8"?>',
-           "<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->",
+           "<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->",
            "<!--",
            "  languages.props - the languages that have a catalog in lang\\ (not",
            "  English, which is in the program): projects\\languages.vcxproj builds",
@@ -415,7 +413,7 @@ def wix_id(tag):
 
 def wxs_file(tags):
     out = ['<?xml version="1.0" encoding="utf-8"?>',
-           "<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->",
+           "<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->",
            "<!--",
            "  Languages.wxs - the language DLLs: lang\\<tag>\\wopiui.dll below the",
            "  installation folder, where the service looks for them (winplat.c,",

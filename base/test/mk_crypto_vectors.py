@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Writes the vectors crypto_test checks the base library's digests and MACs
 # against, made by a second implementation: Python's hashlib and hmac

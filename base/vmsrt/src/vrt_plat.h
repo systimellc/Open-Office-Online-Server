@@ -336,11 +336,4 @@ static inline void vrt$$once(vrt$$once_t *once, void (*fn)(void)) { pthread_once
 #  define VRT$TLS __thread
 #endif
 
-/* printf-style format checking where the compiler offers it */
-#if defined(__GNUC__) || defined(__clang__)
-#  define VRT$PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
-#else
-#  define VRT$PRINTF(fmt, args)
-#endif
-
 #endif

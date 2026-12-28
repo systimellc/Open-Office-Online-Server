@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->
 <!-- vmsrt_core.vcxproj - the farm of vmsrt (farm*.c: the OpenVMS Cluster of WOPI servers - connection
      manager, circuits, lock manager; base/vmsrt/src/vrt_farm.h). The vmsrt core it runs on (zones,
      descriptors, STR$, LIB$MOVC3/5) is in the base library the server shares with the mail client

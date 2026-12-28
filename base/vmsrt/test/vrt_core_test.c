@@ -64,16 +64,17 @@
 #include "str$routines.h"
 #include "vrt$routines.h"
 
-/* internal helpers under test (src/vrt_int.h) */
-void vrt$$move(void *dst, const void *src, size_t n);
-void vrt$$fill(void *dst, unsigned char c, size_t n);
-int vrt$$bcmp(const void *a, const void *b, size_t n);
-int vrt$$contains(const char *s, const char *w);
-int vrt$$movc_asm(void);
+/* internal helpers under test: the byte moves, and the lines VMSRT says
+ * itself (test_lines) */
+#include "vrt_int.h"
 
 #ifdef VRT_WINSIM
 int winsim_errors(void);
 int winsim_reservations(void);
+void winsim_std_keep(char *buf, size_t cap);
+size_t winsim_std_taken(int *stream);
+void winsim_std_none(int none);
+void winsim_std_chunk(DWORD most);
 #endif
 
 /* live Win32 reservations: lets the emulated run check that deleting a
@@ -675,6 +676,977 @@ static void test_zones(void)
               "LIB$FREE_VM_PAGE with a different number of pages refused");
         CHECK(RES() == r0, "LIB$FREE_VM_PAGE released the pages");
     }
+}
+
+/* ================================================================== */
+/* The lists of a zone, damaged: every entry is examined before it is used
+ * (vm_zone.c, fnode_ok, la_ok, neighbours_ok). The tests write into the
+ * headers of blocks the way an overflow of the block in front would, so
+ * they know the layout of a block in a zone of the default alignment: the
+ * header is 32 bytes in front of the address a caller holds; its first
+ * word is the size, with the flags in the low four bits (1: in use, 2: the
+ * block in front is in use); zone and magic follow; then two words - of a
+ * free block the links (next, previous), of a parked one the link and the
+ * keyed sum. A free block ends with its keyed sum and its size. */
+#define T_HDR     32u               /* the header in front of a caller's bytes  */
+#define T_TAIL    16u               /* header and trailer make a block 48 longer */
+#define T_BLOCK   112u              /* the block of a request of 64 bytes        */
+#define T_INUSE   ((uintptr_t) 1)
+#define T_PINUSE  ((uintptr_t) 2)
+#define T_PARKED  ((uintptr_t) 4)
+
+static char *blk_of(void *p)
+{
+    return (char *) p - T_HDR;
+}
+
+static uintptr_t word_at(const char *at)
+{
+    uintptr_t v;
+    vrt$$move(&v, at, sizeof v);
+    return v;
+}
+
+static void word_to(char *at, uintptr_t v)
+{
+    vrt$$move(at, &v, sizeof v);
+}
+
+static size_t blk_size(const char *b)
+{
+    return (size_t) (word_at(b) & ~(uintptr_t) 15);
+}
+
+/* Memory outside every zone that a link written over could point to: two
+ * addresses in it, aligned as blocks are, so that they pass the first
+ * question asked of a link and it is the second that refuses them. */
+static char g_outside[192];
+
+static char *outside(int k)
+{
+    char *p = (char *) (((uintptr_t) g_outside + 15u) & ~(uintptr_t) 15);
+    return p + 80 * k;
+}
+
+static int outside_whole(void)
+{
+    return all_bytes(g_outside, 0xA5, sizeof g_outside);
+}
+
+/* a first-fit zone with four blocks of 64 bytes, one behind the other */
+static unsigned int zone_of_four(char **p)
+{
+    unsigned int z = 0;
+    int ff = LIB$K_VM_FIRST_FIT, n = 64, i;
+    lib$create_vm_zone(&z, &ff, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    for (i = 0; i < 4; i++) {
+        p[i] = NULL;
+        lib$get_vm(&n, &p[i], &z);
+    }
+    return z;
+}
+
+static void test_zone_lists(void)
+{
+    static char show[SHOWBUF];
+    unsigned int z, zq = 0, fz = 0;
+    int ff = LIB$K_VM_FIRST_FIT, qf = LIB$K_VM_QUICK_FIT, qarg = 8, n = 64, big = 128, wide = 96, rest_n, i;
+    unsigned int fill1 = LIB$M_VM_FREE_FILL1;
+    char *p[4], *q = NULL, *b1, *b2, *rem, *end, *fake, *named, *x = NULL, *y = NULL;
+    uintptr_t next0, prev0, head0, w16, w24, foot0, sum_free;
+    uint64_t mapped, inuse, blocks;
+    size_t rest;
+
+    printf("== the lists of a zone, damaged\n");
+    vrt$$fill(g_outside, 0xA5, sizeof g_outside);
+
+    /* ---- the links of a free block, written over ---------------------- */
+    z = zone_of_four(p);
+    lib$free_vm(&n, &p[1], &z);                 /* p[1]: the head of the free list */
+    b1 = blk_of(p[1]);
+    rem = blk_of(p[3]) + T_BLOCK;               /* the rest of the area, free      */
+    next0 = word_at(b1 + 16);
+    prev0 = word_at(b1 + 24);
+    CHECK(blk_size(b1) == T_BLOCK && next0 == (uintptr_t) rem && prev0 == 0 &&
+          lib$verify_vm_zone(&z) == SS$_NORMAL,
+          "a block given back is the head of the free list, before the rest of the area");
+    /* what the classic attack writes: taken out of the list as it stands,
+     * the block stores each of the two addresses through the other */
+    word_to(b1 + 16, (uintptr_t) outside(0));
+    word_to(b1 + 24, (uintptr_t) outside(1));
+    CHECK(lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL && outside_whole(),
+          "LIB$GET_VM: links of a free block written over -> LIB$_BADTAGVAL, nothing stored where they point");
+    CHECK(lib$free_vm(&n, &p[0], &z) == LIB$_BADTAGVAL && outside_whole(),
+          "LIB$FREE_VM of the block in front: not merged with it -> LIB$_BADTAGVAL");
+    CHECK(vrt$vm_check(&p[0], &z) == LIB$_BADTAGVAL, "VRT$VM_CHECK of the block in front finds it");
+    CHECK(lib$verify_vm_zone(&z) == LIB$_BADZONE && outside_whole(),
+          "LIB$VERIFY_VM_ZONE -> LIB$_BADZONE: no link read from an entry that did not pass");
+    show[0] = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 3 }, collect_line, show) == SS$_NORMAL && !contains(show, "Free block"),
+          "LIB$SHOW_VM_ZONE lists no entry from the damaged one on");
+    /* links that stay inside the zone are not believed for that */
+    word_to(b1 + 16, next0);
+    word_to(b1 + 24, (uintptr_t) rem);          /* a free block, which does not name b1 as its next */
+    CHECK(lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL,
+          "a link to a free block of the zone that does not link back -> LIB$_BADTAGVAL");
+    word_to(b1 + 24, prev0);
+    word_to(b1 + 16, (uintptr_t) blk_of(p[2])); /* a block of the zone, in use */
+    CHECK(lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL,
+          "a link to a block of the zone that is in use -> LIB$_BADTAGVAL");
+    word_to(b1 + 16, (uintptr_t) blk_of(p[2]) + 4u);
+    CHECK(lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL,
+          "a link to an address in the zone that no block can have: refused unread -> LIB$_BADTAGVAL");
+    /* 16: aligned, and not mapped - a walk that reads through it faults */
+    word_to(b1 + 16, 16);
+    show[0] = 0;
+    CHECK(lib$verify_vm_zone(&z) == LIB$_BADZONE &&
+          lib$show_vm_zone(&z, (int[]) { 3 }, collect_line, show) == SS$_NORMAL &&
+          lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL,
+          "a link to memory that is not mapped: verifier, listing and LIB$GET_VM do not read through it");
+    word_to(b1 + 16, next0);
+    q = NULL;
+    CHECK(lib$verify_vm_zone(&z) == SS$_NORMAL && lib$get_vm(&n, &q, &z) == SS$_NORMAL && q == p[1],
+          "refusing changed nothing: with the links put back the zone verifies and the block is handed out");
+    lib$delete_vm_zone(&z);
+
+    /* ---- its size, written over ---------------------------------------- */
+    /* No address has to be known for this one: a larger size, the same
+     * number where the footer of a block of that size would lie, and behind
+     * it what a parked block's header begins with (a block nobody examines
+     * as a neighbour: nothing merges with it) - all of it in the bytes of
+     * the block behind, which belong to a caller. */
+    z = zone_of_four(p);
+    lib$free_vm(&n, &p[1], &z);
+    b1 = blk_of(p[1]);
+    head0 = word_at(b1);
+    word_to(b1, (uintptr_t) (T_BLOCK + 64u) | T_PINUSE);
+    word_to(b1 + T_BLOCK + 64u - sizeof(uintptr_t), (uintptr_t) (T_BLOCK + 64u));
+    word_to(b1 + T_BLOCK + 64u, (uintptr_t) T_BLOCK | T_INUSE | T_PARKED);
+    CHECK(lib$get_vm(&big, &q, &z) == LIB$_BADTAGVAL && lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL,
+          "a free block's size written over, with the footer to match: not believed (keyed sum) -> LIB$_BADTAGVAL");
+    CHECK(lib$verify_vm_zone(&z) == LIB$_BADZONE, "LIB$VERIFY_VM_ZONE finds the size");
+    word_to(b1, head0);
+    CHECK(lib$verify_vm_zone(&z) == SS$_NORMAL, "with the size put back the zone verifies");
+
+    /* ---- a free block somebody built ------------------------------------ */
+    /* in the bytes of p[0], complete: header, zone and magic, a sum taken
+     * from a real free block, a footer - and linked in as the node in front
+     * of the list's head, which is made to name it */
+    fake = p[0];
+    word_to(fake, (uintptr_t) 48u | T_PINUSE);
+    vrt$$move(fake + 8, b1 + 8, 8);                        /* zone and magic      */
+    word_to(fake + 16, (uintptr_t) b1);                    /* its next: the head  */
+    word_to(fake + 24, 0);
+    vrt$$move(fake + 32, b1 + T_BLOCK - 16u, 8);           /* a real block's sum  */
+    word_to(fake + 40, 48u);
+    word_to(b1 + 24, (uintptr_t) fake);
+    CHECK(lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL && word_at(fake + 16) == (uintptr_t) b1,
+          "a free block built in a caller's bytes, named as a neighbour: no node (keyed sum) -> LIB$_BADTAGVAL");
+    word_to(b1 + 24, 0);
+
+    /* ---- the footer of the free block in front -------------------------- */
+    b2 = blk_of(p[2]);
+    foot0 = word_at(b2 - sizeof(uintptr_t));
+    word_to(b2 - sizeof(uintptr_t), (uintptr_t) 0 - 64u);
+    CHECK(foot0 == T_BLOCK && vrt$vm_check(&p[2], &z) == LIB$_BADTAGVAL &&
+          lib$free_vm(&n, &p[2], &z) == LIB$_BADTAGVAL,
+          "a footer whose size wraps around to an address behind the block -> LIB$_BADTAGVAL, no fault");
+    word_to(b2 - sizeof(uintptr_t), 48u);
+    CHECK(lib$free_vm(&n, &p[2], &z) == LIB$_BADTAGVAL,
+          "a footer that leads into the middle of the free block -> LIB$_BADTAGVAL");
+    word_to(b2 - sizeof(uintptr_t), foot0);
+    CHECK(lib$free_vm(&n, &p[2], &z) == SS$_NORMAL && lib$verify_vm_zone(&z) == SS$_NORMAL,
+          "with the footer put back the block is freed and merged, and the zone verifies");
+
+    /* ---- the sum of a block that was merged away ------------------------- */
+    /* p[1] and p[2] are one free block now. Its header written back to the
+     * size p[1] had alone would find p[1]'s old footer still in place, and
+     * behind it the header p[2] had (made to say "parked" here, so that it
+     * passes as a neighbour) - and must not find p[1]'s old sum. */
+    head0 = word_at(b1);
+    word_to(b1, (uintptr_t) T_BLOCK | T_PINUSE);
+    word_to(b2, (uintptr_t) T_BLOCK | T_INUSE | T_PARKED);
+    CHECK((head0 & ~(uintptr_t) 15) == 2u * T_BLOCK && word_at(b1 + T_BLOCK - sizeof(uintptr_t)) == T_BLOCK &&
+          word_at(b1 + T_BLOCK - 16u) == 0 && lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL,
+          "a merged block's header written back to its old size: the old sum is gone -> LIB$_BADTAGVAL");
+    word_to(b1, head0);
+    CHECK(lib$verify_vm_zone(&z) == SS$_NORMAL, "with the header put back the zone verifies");
+    lib$delete_vm_zone(&z);
+
+    /* ---- a block in use whose header says the block in front is free ---- */
+    /* The flag is not in the header's checksum (the block in front changes
+     * it), so an overflow of p[0] can clear it in p[1], put a size where the
+     * footer would be and build the "free block" of that size in its own
+     * bytes, with a node in front of it that names it. */
+    z = zone_of_four(p);
+    b1 = blk_of(p[1]);
+    fake = b1 - 48u;                            /* inside p[0], 32 bytes in  */
+    named = p[0];                               /* the node made to name it  */
+    word_to(named + 16, (uintptr_t) fake);
+    word_to(fake, (uintptr_t) 48u | T_PINUSE);
+    vrt$$move(fake + 8, b1 + 8, 8);
+    word_to(fake + 16, 0);
+    word_to(fake + 24, (uintptr_t) named);
+    word_to(fake + 32, (uintptr_t) 0x1122334455667788ULL);
+    word_to(fake + 40, 48u);                    /* the footer in front of b1 */
+    word_to(b1, word_at(b1) & ~T_PINUSE);
+    CHECK(lib$free_vm(&n, &p[1], &z) == LIB$_BADTAGVAL && word_at(named + 16) == (uintptr_t) fake,
+          "a block in use made to say the block in front is free, and one built there: not merged with it");
+    lib$delete_vm_zone(&z);
+
+    /* ---- an exact fit in front of damage -------------------------------- */
+    /* The block behind the free one has a header that says "free", with
+     * links to anywhere. The free block is examined with its neighbours
+     * before it is taken; taken first and put back, it was merged with the
+     * block that had just failed. */
+    z = zone_of_four(p);
+    lib$free_vm(&n, &p[1], &z);
+    b2 = blk_of(p[2]);
+    head0 = word_at(b2);
+    w16 = word_at(b2 + 16);
+    w24 = word_at(b2 + 24);
+    word_to(b2, (uintptr_t) T_BLOCK);
+    word_to(b2 + 16, (uintptr_t) outside(0));
+    word_to(b2 + 24, (uintptr_t) outside(1));
+    vrt$zone_stats(&z, &mapped, &inuse, &blocks);
+    CHECK(lib$get_vm(&n, &q, &z) == LIB$_BADTAGVAL && outside_whole(),
+          "an exact fit in front of a header written over to say \"free\": not handed out, nothing merged");
+    word_to(b2, head0);
+    word_to(b2 + 16, w16);
+    word_to(b2 + 24, w24);
+    {
+        uint64_t m2, i2, k2;
+        q = NULL;
+        vrt$zone_stats(&z, &m2, &i2, &k2);
+        CHECK(k2 == blocks && i2 == inuse && lib$verify_vm_zone(&z) == SS$_NORMAL &&
+              lib$get_vm(&n, &q, &z) == SS$_NORMAL && q == p[1],
+              "the free list is as it was: with the header put back the zone verifies and the block is handed out");
+    }
+    lib$delete_vm_zone(&z);
+
+    /* ---- the end of an area ---------------------------------------------- */
+    /* A block that takes all that is left of the area ends at the header
+     * that ends the area - which an overflow of that block reaches. */
+    z = 0;
+    lib$create_vm_zone(&z, &ff, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    lib$get_vm(&n, &p[0], &z);
+    rem = blk_of(p[0]) + T_BLOCK;
+    rest = blk_size(rem);
+    end = rem + rest;
+    rest_n = (int) (rest - T_HDR - T_TAIL);
+    q = NULL;
+    CHECK(lib$get_vm(&rest_n, &q, &z) == SS$_NORMAL && q == rem + T_HDR && blk_size(rem) == rest &&
+          (word_at(end) & 15u) == (T_INUSE | T_PINUSE) && blk_size(end) == 0,
+          "a block that takes the rest of its area ends at the header that ends the area");
+    word_to(end, 0);                            /* "free" */
+    word_to(end + 16, (uintptr_t) outside(0));
+    word_to(end + 24, (uintptr_t) outside(1));
+    CHECK(vrt$vm_check(&q, &z) == LIB$_BADTAGVAL && lib$free_vm(&rest_n, &q, &z) == LIB$_BADTAGVAL &&
+          outside_whole(),
+          "the end of an area written over to say \"free\": the last block is not merged with it");
+    lib$delete_vm_zone(&z);
+
+    /* ---- a sum does not outlive its free block --------------------------- */
+    z = 0;
+    lib$create_vm_zone(&z, &ff, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    lib$get_vm(&wide, &p[0], &z);               /* 96 bytes: a block of 144          */
+    lib$get_vm(&n, &p[1], &z);                  /* keeps it apart from the area's rest */
+    lib$free_vm(&wide, &p[0], &z);
+    b1 = blk_of(p[0]);
+    sum_free = word_at(b1 + 144u - 16u);
+    q = NULL;
+    /* 64 bytes need 112 of the 144; the 32 left are no block: all of it */
+    CHECK(lib$get_vm(&n, &q, &z) == SS$_NORMAL && q == p[0] && blk_size(b1) == 144u &&
+          sum_free != 0 && word_at(b1 + 144u - 16u) == 0,
+          "a free block handed out whole leaves no sum behind that could vouch for it again");
+    lib$delete_vm_zone(&z);
+
+    /* ---- blocks given back in every order -------------------------------- */
+    z = zone_of_four(p);
+    lib$free_vm(&n, &p[1], &z);
+    lib$free_vm(&n, &p[3], &z);                 /* merges with the rest behind it       */
+    lib$free_vm(&n, &p[2], &z);                 /* merges in front and behind           */
+    i = lib$verify_vm_zone(&z) == SS$_NORMAL;
+    lib$free_vm(&n, &p[0], &z);                 /* merges with all of it                */
+    vrt$zone_stats(&z, &mapped, &inuse, &blocks);
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 3 }, collect_line, show);
+    q = NULL;
+    CHECK(i && lib$verify_vm_zone(&z) == SS$_NORMAL && blocks == 0 && contains(show, "Free block") &&
+          lib$get_vm(&n, &q, &z) == SS$_NORMAL && q == p[0],
+          "blocks given back in any order merge into one free block that passes, and is listed");
+    lib$delete_vm_zone(&z);
+
+    /* ---- the free fill is whole ------------------------------------------- */
+    lib$create_vm_zone(&fz, &ff, NULL, &fill1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    lib$get_vm(&n, &p[0], &fz);
+    lib$get_vm(&n, &p[1], &fz);
+    vrt$$fill(p[0], 0x11, 64);
+    lib$free_vm(&n, &p[0], &fz);
+    CHECK(all_bytes(p[0], 0xFF, 64) && lib$verify_vm_zone(&fz) == SS$_NORMAL,
+          "LIB$M_VM_FREE_FILL1: every byte the caller had is filled - sum and footer lie behind them");
+    lib$delete_vm_zone(&fz);
+
+    /* ---- a parked block --------------------------------------------------- */
+    lib$create_vm_zone(&zq, &qf, &qarg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    lib$get_vm(&n, &x, &zq);
+    lib$get_vm(&n, &p[1], &zq);                 /* behind x in memory, stays in use     */
+    lib$get_vm(&n, &p[0], &zq);
+    lib$free_vm(&n, &p[0], &zq);
+    lib$free_vm(&n, &x, &zq);                   /* x: the head of its lookaside list, p[0] behind it */
+    b1 = blk_of(x);
+    head0 = word_at(b1);
+    w16 = word_at(b1 + 16);
+    CHECK(w16 == (uintptr_t) blk_of(p[0]) && (head0 & (T_INUSE | T_PARKED)) == (T_INUSE | T_PARKED) &&
+          lib$verify_vm_zone(&zq) == SS$_NORMAL,
+          "a block given back to a lookaside list: parked, linked to the one parked before it");
+    word_to(b1 + 16, 16);
+    CHECK(lib$get_vm(&n, &y, &zq) == LIB$_BADTAGVAL && lib$verify_vm_zone(&zq) == LIB$_BADZONE,
+          "a parked block whose link was written over is not taken -> LIB$_BADTAGVAL; the verifier, no fault");
+    word_to(b1 + 16, w16);
+    word_to(b1, head0 + 16u);
+    CHECK(lib$get_vm(&n, &y, &zq) == LIB$_BADTAGVAL,
+          "a parked block whose size was written over is not taken -> LIB$_BADTAGVAL");
+    word_to(b1, head0);
+    b1[8] = (char) (b1[8] ^ 1);
+    CHECK(lib$get_vm(&n, &y, &zq) == LIB$_BADTAGVAL,
+          "a parked block that names another zone is not taken -> LIB$_BADTAGVAL");
+    b1[8] = (char) (b1[8] ^ 1);
+    /* the block behind x in memory is p[1], in use: with its trailer hit,
+     * x lies next to damage and stays where it is */
+    p[1][64] = (char) (p[1][64] ^ 0x5A);
+    CHECK(p[1] == x + T_BLOCK && lib$get_vm(&n, &y, &zq) == LIB$_BADTAGVAL && word_at(b1) == head0,
+          "a parked block in front of a damaged one is not taken: examined where it lies");
+    p[1][64] = (char) (p[1][64] ^ 0x5A);
+    y = NULL;
+    CHECK(lib$verify_vm_zone(&zq) == SS$_NORMAL && lib$get_vm(&n, &y, &zq) == SS$_NORMAL && y == x &&
+          lib$get_vm(&n, &y, &zq) == SS$_NORMAL && y == p[0],
+          "put back as it was, the block is taken, and the one behind it after it");
+    lib$delete_vm_zone(&zq);
+}
+
+/* ================================================================== */
+/* The number of dimensions of an array descriptor. OpenVMS names no limit
+ * but the one the field has: DSC$B_DIMCT is a byte, so a descriptor has 1
+ * to 255 dimensions. VMSRT took 31 at most up to the server's 1.0.1930 -
+ * one fewer than OpenVMS BASIC allows an array, and what it did not take
+ * ended the process as a program error. */
+#define T_DIMS 255
+typedef DSC$DESCRIPTOR_A_TYPE(T_DIMS) dsc_a255;
+
+/* An array of n dimensions with 12 elements: every dimension is (1:1) but
+ * the first, the middle and the last one, which are (0:1), (-1:1) and
+ * (5:6). sub is the element (i, j, k) in those three. */
+static void dims_bounds(unsigned int n, int *lb, int *ub)
+{
+    unsigned int k;
+    for (k = 0; k < n; k++) lb[k] = ub[k] = 1;
+    lb[0] = 0;
+    lb[n / 2] = -1;
+    lb[n - 1] = 5;
+    ub[n - 1] = 6;
+}
+
+static void dims_sub(unsigned int n, int *sub, int i, int j, int k)
+{
+    unsigned int d;
+    for (d = 0; d < n; d++) sub[d] = 1;
+    sub[0] = i;
+    sub[n / 2] = j;
+    sub[n - 1] = k;
+}
+
+/* where (i, j, k) lies when the last subscript varies fastest, and when
+ * the first one does */
+static int dims_row(int i, int j, int k) { return (i * 3 + (j + 1)) * 2 + (k - 5); }
+static int dims_col(int i, int j, int k) { return i + 2 * ((j + 1) + 3 * (k - 5)); }
+
+typedef struct {
+    int seen[16];
+    int n;
+} dims_walk;
+
+static unsigned int dims_cb(char *element, const int *subscripts, void *arg)
+{
+    dims_walk *w = (dims_walk *) arg;
+    int v;
+    (void) subscripts;
+    vrt$$move(&v, element, sizeof v);
+    if (w->n < 16) w->seen[w->n] = v;
+    w->n++;
+    return SS$_NORMAL;
+}
+
+static void array_of(unsigned int n)
+{
+    static dsc_a255 a, f, s;
+    static int lb[T_DIMS + 1], ub[T_DIMS + 1], sub[T_DIMS + 1], lo[T_DIMS + 1], hi[T_DIMS + 1], step[T_DIMS + 1];
+    int data[12], fdat[12], i, j, k, l = 0, u = 0, ordered = 1, copied = 1;
+    struct dsc$descriptor_a *dyn = NULL;
+    char *at = NULL;
+    uint64_t cnt = 0;
+    dims_walk w;
+    char text[160];
+    unsigned int d;
+
+    for (i = 0; i < 12; i++) { data[i] = 100 + i; fdat[i] = 0; }
+    dims_bounds(n, lb, ub);
+    snprintf(text, sizeof text, "an array of %u dimensions: made, counted, its last and its middle bounds read", n);
+    CHECK(vrt$array_init(&a, DSC$K_CLASS_A, DSC$K_DTYPE_L, 4, (char *) data, n, lb, ub, 0) == SS$_NORMAL &&
+          a.dsc$b_dimct == n && a.dsc$l_arsize == sizeof data &&
+          vrt$array_count(&a, &cnt) == SS$_NORMAL && cnt == 12 &&
+          vrt$array_bounds(&a, n, &l, &u) == SS$_NORMAL && l == 5 && u == 6 &&
+          vrt$array_bounds(&a, n / 2 + 1, &l, &u) == SS$_NORMAL && l == -1 && u == 1 &&
+          vrt$array_bounds(&a, n + 1, &l, &u) == SS$_BADPARAM, text);
+
+    dims_sub(n, sub, 0, 1, 6);
+    i = vrt$array_elem(&a, sub, &at) == SS$_NORMAL && at == (char *) &data[dims_row(0, 1, 6)];
+    sub[n / 2] = 2;
+    snprintf(text, sizeof text, "%u dimensions: an element by its subscripts; a subscript out of its bounds refused", n);
+    CHECK(i && vrt$array_elem(&a, sub, &at) == SS$_BADPARAM, text);
+
+    w.n = 0;
+    j = vrt$array_iterate(&a, dims_cb, &w) == SS$_NORMAL && w.n == 12;
+    for (i = 0; j && i < 12; i++) ordered = ordered && w.seen[i] == 100 + i;
+    snprintf(text, sizeof text, "%u dimensions: every element visited once, the last subscript fastest", n);
+    CHECK(j && ordered, text);
+
+    /* the same elements stored by columns, filled from the first by their
+     * subscripts */
+    j = vrt$array_init(&f, DSC$K_CLASS_A, DSC$K_DTYPE_L, 4, (char *) fdat, n, lb, ub, 1) == SS$_NORMAL &&
+        vrt$array_copy(&f, &a) == SS$_NORMAL;
+    for (i = 0; i <= 1; i++)
+        for (l = -1; l <= 1; l++)
+            for (k = 5; k <= 6; k++) copied = copied && fdat[dims_col(i, l, k)] == data[dims_row(i, l, k)];
+    dims_sub(n, sub, 0, 1, 6);
+    snprintf(text, sizeof text, "%u dimensions: copied into an array stored by columns, element for element", n);
+    CHECK(j && copied && vrt$array_elem(&f, sub, &at) == SS$_NORMAL && at == (char *) &fdat[dims_col(0, 1, 6)], text);
+
+    /* a section: every second element of the middle dimension */
+    for (d = 0; d < n; d++) { lo[d] = lb[d]; hi[d] = ub[d]; step[d] = 1; }
+    step[n / 2] = 2;
+    dims_sub(n, sub, 1, 0, 6);                  /* its second element there is the array's (.., 1, ..) */
+    snprintf(text, sizeof text, "%u dimensions: a section with a step, its elements at the array's", n);
+    CHECK(vrt$array_section(&s, &a, lo, hi, step) == SS$_NORMAL && s.dsc$b_class == DSC$K_CLASS_NCA &&
+          s.dsc$b_dimct == n && vrt$array_count(&s, &cnt) == SS$_NORMAL && cnt == 8 &&
+          vrt$array_elem(&s, sub, &at) == SS$_NORMAL && at == (char *) &data[dims_row(1, 1, 6)], text);
+
+    snprintf(text, sizeof text, "%u dimensions: descriptor and data from a zone, and given back", n);
+    CHECK(vrt$array_alloc(NULL, DSC$K_DTYPE_L, 4, n, lb, ub, 0, &dyn) == SS$_NORMAL && dyn &&
+          dyn->dsc$b_dimct == n && dyn->dsc$l_arsize == sizeof data &&
+          vrt$array_count(dyn, &cnt) == SS$_NORMAL && cnt == 12 &&
+          vrt$array_free(NULL, dyn) == SS$_NORMAL, text);
+}
+
+static void test_array_dimensions(void)
+{
+    static dsc_a255 a;
+    static int lb[T_DIMS + 2], ub[T_DIMS + 2];
+    int data[12];
+
+    printf("== array descriptors: 1 to 255 dimensions, as on OpenVMS\n");
+    array_of(32);               /* what OpenVMS BASIC allows an array */
+    array_of(T_DIMS);           /* all the descriptor's byte holds    */
+    dims_bounds(T_DIMS + 1, lb, ub);
+    vrt$$fill(&a, 0x5A, sizeof a);
+    CHECK(vrt$array_init(&a, DSC$K_CLASS_A, DSC$K_DTYPE_L, 4, (char *) data, T_DIMS + 1, lb, ub, 0) == SS$_BADPARAM &&
+          vrt$array_init(&a, DSC$K_CLASS_A, DSC$K_DTYPE_L, 4, (char *) data, 0, lb, ub, 0) == SS$_BADPARAM &&
+          all_bytes(&a, 0x5A, sizeof a),
+          "VRT$ARRAY_INIT: 256 dimensions and none are refused (SS$_BADPARAM), nothing written");
+}
+
+/* ================================================================== */
+/* What VMSRT's core says, it puts together itself (VMSRT 0.5.1): a line of
+ * fixed size, its numbers formed by VMSRT, handed to the system as it
+ * stands - no printf, no stream of the C library, no getenv. This is the
+ * part of the tests every platform runs, and the Windows side of it
+ * (against test/winsim on Linux: the standard handles, WriteFile,
+ * GetEnvironmentVariableA). The Linux build has more in vrt_test.c
+ * (test_lines there: children with an environment of their own, the
+ * kernel's table of mappings). The oracle is the C library's snprintf with
+ * the formats VMSRT used before: the test may call it, the library may
+ * not. */
+
+static int same_text(const char *a, const char *b)
+{
+    size_t n = clen(a);
+    return n == clen(b) && same(a, b, n);
+}
+
+static int line_is(const vrt$$line *l, const char *want)
+{
+    size_t k = clen(want);
+    return l->n == k && same(l->b, want, k);
+}
+
+/* line number n (0: the first) of the collected output, without its end */
+static const char *nth_line(const char *buf, int n, char *out, size_t len)
+{
+    size_t i = 0, k = 0;
+    while (n > 0 && buf[i]) {
+        if (buf[i] == '\n') n--;
+        i++;
+    }
+    while (buf[i] && buf[i] != '\n' && k + 1 < len) out[k++] = buf[i++];
+    out[k] = 0;
+    return out;
+}
+
+/* the first line of the collected output that begins with prefix */
+static const char *line_with(const char *buf, const char *prefix, char *out, size_t len)
+{
+    size_t k = clen(prefix);
+    int i = 0, found = 0;
+    while (!found && nth_line(buf, i, out, len)[0]) {
+        found = clen(out) >= k && same(out, prefix, k);
+        i++;
+    }
+    if (!found) out[0] = 0;
+    return out;
+}
+
+/* What stands in s behind head, "0x" and upper-case hexadecimal digits -
+ * or NULL if s does not begin so: for a line with an address the test
+ * cannot know. */
+static const char *behind_hex(const char *s, const char *head)
+{
+    size_t h = clen(head), i;
+    if (clen(s) < h + 3 || !same(s, head, h) || s[h] != '0' || s[h + 1] != 'x') return NULL;
+    i = h + 2;
+    while ((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'A' && s[i] <= 'F')) i++;
+    return i > h + 2 ? s + i : NULL;
+}
+
+/* what stands in s behind lead and a decimal number, or NULL */
+static const char *behind_dec(const char *s, const char *lead)
+{
+    size_t k = clen(lead), i;
+    if (!s || clen(s) < k + 1 || !same(s, lead, k)) return NULL;
+    i = k;
+    while (s[i] >= '0' && s[i] <= '9') i++;
+    return i > k ? s + i : NULL;
+}
+
+/* an action routine that refuses the line number g_refuse_at */
+static unsigned int g_refuse_at, g_lines_seen;
+static unsigned int refuse_line(struct dsc$descriptor *d, void *arg)
+{
+    (void) d;
+    (void) arg;
+    return ++g_lines_seen == g_refuse_at ? LIB$_INVARG : SS$_NORMAL;
+}
+
+/* a variable of the environment set, or with a NULL value removed - by the
+ * call of the platform, as a program would set it */
+static void env_set(const char *name, const char *value)
+{
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, value);
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+
+/* whether a zone made now checks every block on every call - what
+ * VRT_VM_CHECK=full asks for, and what the fifth line of its listing says */
+static int zone_checks_fully(void)
+{
+    static char show[SHOWBUF];
+    char line[512];
+    unsigned int z = 0;
+    int alg = LIB$K_VM_FIRST_FIT, full;
+    lib$create_vm_zone(&z, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 1 }, collect_line, show);
+    full = contains(nth_line(show, 4, line, sizeof line), " (full check on every call)");
+    lib$delete_vm_zone(&z);
+    return full;
+}
+
+#ifdef PROBE_FORK
+/* A block overrun in a zone made under VRT_VM_CHECK=abort, in a child: 1 if
+ * the child ended by abort and what it wrote to its standard error stream
+ * is the one line of the message, with the address of the block the caller
+ * holds and the line end of the platform (under winsim the Windows
+ * branch's: CR LF, through the emulated WriteFile). */
+static int abort_line_ok(void)
+{
+    int fds[2], status = 0;
+    char report[1024];
+    const char *rest;
+    size_t n = 0;
+    ssize_t got = 1;
+    pid_t pid;
+#ifdef _WIN32
+    const char *tail = " damaged\r\n";
+#else
+    const char *tail = " damaged\n";
+#endif
+    fflush(stdout);
+    if (pipe(fds) != 0) return 0;
+    pid = fork();
+    if (pid == 0) {
+        $DESCRIPTOR(name, "ABORT$ZONE");
+        unsigned int z = 0;
+        int alg = LIB$K_VM_FIRST_FIT, k = 40;
+        void *x = NULL;
+        struct rlimit none;                 /* no core file for an end that is the test's own */
+        none.rlim_cur = 0;
+        none.rlim_max = 0;
+        setrlimit(RLIMIT_CORE, &none);
+        close(fds[0]);
+        dup2(fds[1], 2);
+        close(fds[1]);
+        env_set("VRT_VM_CHECK", "abort");
+        lib$create_vm_zone(&z, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &name, NULL, NULL);
+        lib$get_vm(&k, &x, &z);
+        ((char *) x)[40] ^= 0x5A;                          /* one byte behind the block */
+        lib$free_vm(&k, &x, &z);
+        _exit(0);                                          /* it went on: the test fails */
+    }
+    close(fds[1]);
+    while (got > 0 && n + 1 < sizeof report) {
+        got = read(fds[0], report + n, sizeof report - 1 - n);
+        if (got > 0) n += (size_t) got;
+    }
+    report[n] = 0;
+    close(fds[0]);
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    rest = behind_hex(report, "%VRT-F-BADTAGVAL, zone \"ABORT$ZONE\": trailer of block ");
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && rest && same_text(rest, tail);
+}
+#endif
+
+static void test_lines(void)
+{
+    static char show[SHOWBUF];
+    vrt$$line l;
+    char line[512], want[512], before[128];
+    const char *rest;
+    unsigned int z = 0, zq = 0, st;
+    int alg = LIB$K_VM_FIRST_FIT, arg = -5, n = 100, i, had;
+    unsigned int flags = LIB$M_VM_GET_FILL0 | LIB$M_VM_FREE_FILL0, ext = 8;
+    uint64_t mapped = 0, inuse = 0, blocks = 0;
+    void *p = NULL, *q = NULL;
+    $DESCRIPTOR(name, "CORE$LINES");
+
+    printf("== what VMSRT says, it puts together itself\n");
+
+    /* ---- the line: text, numbers, its end ---- */
+    l.n = 0;
+    vrt$$line_text(&l, "a");
+    vrt$$line_num(&l, 0, 10);
+    CHECK(line_is(&l, "a0"), "a line: text, and 0 in decimal");
+    l.n = 0;
+    vrt$$line_num(&l, 18446744073709551615ULL, 10);
+    CHECK(line_is(&l, "18446744073709551615"), "the largest 64-bit number in decimal");
+    l.n = 0;
+    vrt$$line_num(&l, 0, 16);
+    vrt$$line_text(&l, " ");
+    vrt$$line_num(&l, 0xDEADBEEFCAFEF00DULL, 16);
+    CHECK(line_is(&l, "0x0 0xDEADBEEFCAFEF00D"), "hexadecimal: 0x, upper case, no leading zeros");
+    l.n = 0;
+    vrt$$line_hex(&l, 0xA, 2);
+    vrt$$line_text(&l, " ");
+    vrt$$line_hex(&l, 0x1234, 2);
+    vrt$$line_text(&l, " ");
+    vrt$$line_hex(&l, 0, 0);
+    CHECK(line_is(&l, "0A 1234 0"), "hexadecimal digits alone: at least as many as asked for, at least one");
+    l.n = 0;
+    vrt$$line_hex(&l, 1, 100);
+    CHECK(line_is(&l, "000000000000000000000001"),
+          "more digits asked for than there is room: as many as a number can have");
+    l.n = 0;
+    for (i = 0; i < 40; i++) vrt$$line_text(&l, "0123456789");
+    CHECK(l.n == sizeof l.b, "a line that is too long is cut at its size");
+    vrt$$line_num(&l, 12345, 10);
+    vrt$$line_hex(&l, 0xFF, 2);
+    vrt$$line_text(&l, "more");
+    CHECK(l.n == sizeof l.b && l.b[sizeof l.b - 1] == '3', "... and nothing is written behind it");
+
+    /* ---- what the cluster's sources put together with the same routines:
+     * the names of resources (lower-case digits), the columns of the
+     * farm's listing, a text of several lines in a caller's buffer. The
+     * oracle is snprintf with the formats those sources had. ---- */
+    {
+        static const uint64_t v[] = { 0, 9, 0xA, 0xABCDEF, 0xFFFFFFFFull, 0x100000000ull, 0xcbf29ce484222325ull,
+                                      0xFFFFFFFFFFFFFFFFull };
+        int same_x = 1, same_016 = 1;
+        for (i = 0; i < (int) (sizeof v / sizeof v[0]); i++) {
+            l.n = 0;
+            vrt$$line_hex_lower(&l, v[i], 1);
+            snprintf(want, sizeof want, "%llx", (unsigned long long) v[i]);
+            if (!line_is(&l, want)) same_x = 0;
+            l.n = 0;
+            vrt$$line_hex_lower(&l, v[i], 16);
+            snprintf(want, sizeof want, "%016llx", (unsigned long long) v[i]);
+            if (!line_is(&l, want)) same_016 = 0;
+        }
+        CHECK(same_x, "hexadecimal in lower case: what printf writes for %x");
+        CHECK(same_016, "... and with sixteen digits what it writes for %016llx");
+    }
+    l.n = 0;
+    vrt$$line_bytes(&l, "counted text", 7);
+    vrt$$line_bytes(&l, "", 0);
+    CHECK(line_is(&l, "counted"), "a text with a length: that many bytes of it, and none for a length of 0");
+    {
+        static const char *const field[] = { "", "N1", "exactly15bytes!", "sixteen bytes!!!",
+                "a name far wider than its column" };
+        int same_pad = 1;
+        for (i = 0; i < (int) (sizeof field / sizeof field[0]); i++) {
+            size_t at;
+            l.n = 0;
+            vrt$$line_text(&l, "  ");
+            at = l.n;
+            vrt$$line_text(&l, field[i]);
+            vrt$$line_pad(&l, at, 15);
+            vrt$$line_text(&l, "|");
+            snprintf(want, sizeof want, "  %-15s|", field[i]);
+            if (!line_is(&l, want)) same_pad = 0;
+        }
+        CHECK(same_pad, "a column: what printf writes for %-15s - blanks up to its width, a wider field not cut");
+    }
+    l.n = 0;
+    for (i = 0; i < 38; i++) vrt$$line_text(&l, "0123456789");
+    vrt$$line_pad(&l, l.n, 40);
+    CHECK(l.n == sizeof l.b && l.b[380] == ' ' && l.b[sizeof l.b - 1] == ' ',
+          "the blanks of a column end where the line ends");
+    {
+        char out[16];
+        int fits;
+        l.n = 0;
+        vrt$$line_text(&l, "fifteen bytes!!");
+        vrt$$fill(out, '#', sizeof out);
+        fits = vrt$$line_put(&l, out, sizeof out);
+        CHECK(fits == 1 && same(out, "fifteen bytes!!", 16),
+              "a line as a string in a buffer it just fits: its bytes and a NUL");
+        vrt$$line_text(&l, "!");
+        vrt$$fill(out, '#', sizeof out);
+        fits = vrt$$line_put(&l, out, sizeof out);
+        CHECK(fits == 0 && out[0] == 0 && out[1] == '#',
+              "one byte more: not put at all - the buffer holds the empty string, never a cut text");
+        vrt$$fill(out, '#', sizeof out);
+        fits = vrt$$line_put(&l, out, 0);
+        CHECK(fits == 0 && out[0] == '#', "a buffer of no bytes is not written to");
+        l.n = 0;
+        fits = vrt$$line_put(&l, out, 1);
+        CHECK(fits == 1 && out[0] == 0 && out[1] == '#', "an empty line fits a buffer of one byte");
+    }
+
+#ifdef VRT_WINSIM
+    /* ---- Windows: the line to a standard handle, by WriteFile ---- */
+    {
+        static char kept[1024];
+        int stream = 0;
+        size_t k;
+        l.n = 0;
+        vrt$$line_text(&l, "to the stream");
+        winsim_std_keep(kept, sizeof kept);
+        vrt$$line_write(&l, 2);
+        k = winsim_std_taken(&stream);
+        CHECK(k == 15 && same(kept, "to the stream\r\n", 15) && stream == 2,
+              "Windows: a line to the standard error stream, with CR LF, and nothing else");
+        winsim_std_keep(kept, sizeof kept);
+        vrt$$line_write(&l, 1);
+        k = winsim_std_taken(&stream);
+        CHECK(k == 15 && same(kept, "to the stream\r\n", 15) && stream == 1, "Windows: ... and to the standard output");
+        winsim_std_keep(kept, sizeof kept);
+        vrt$$line_write(&l, 7);
+        vrt$$line_write(&l, 0);
+        vrt$$line_write(&l, -1);
+        CHECK(winsim_std_taken(&stream) == 0 && stream == 0,
+              "Windows: any other number is no stream - nothing is written");
+        winsim_std_none(1);
+        vrt$$line_write(&l, 2);
+        vrt$$line_write(&l, 1);
+        winsim_std_none(0);
+        CHECK(winsim_std_taken(&stream) == 0 && stream == 0,
+              "Windows: a process without standard streams (a service) writes nothing, and goes on");
+        winsim_std_chunk(4);
+        vrt$$line_write(&l, 2);
+        winsim_std_chunk(0);
+        k = winsim_std_taken(&stream);
+        CHECK(k == 15 && same(kept, "to the stream\r\n", 15),
+              "Windows: a stream that takes four bytes at a time gets the whole line");
+        l.n = 0;
+        for (i = 0; i < 40; i++) vrt$$line_text(&l, "0123456789");
+        winsim_std_keep(kept, sizeof kept);
+        vrt$$line_write(&l, 2);
+        k = winsim_std_taken(&stream);
+        CHECK(k == sizeof l.b + 2 && kept[k - 3] == '3' && kept[k - 2] == '\r' && kept[k - 1] == '\n',
+              "Windows: a full line goes out whole, with its line end behind it");
+        winsim_std_keep(NULL, 0);
+    }
+#elif defined(_WIN32)
+    l.n = 0;
+    vrt$$line_text(&l, "to no stream");
+    vrt$$line_write(&l, 7);
+    CHECK(1, "Windows: a line to a number that is no stream - the call returns");
+#endif
+
+    /* ---- LIB$SHOW_VM_ZONE, line by line ---- */
+    st = lib$create_vm_zone(&z, &alg, &arg, &flags, &ext, NULL, NULL, NULL, NULL, NULL, &name, NULL, NULL);
+    CHECK(st == SS$_NORMAL, "a zone: first fit with argument -5, two fill flags, 8 pagelets");
+    lib$get_vm(&n, &p, &z);
+    vrt$zone_stats(&z, &mapped, &inuse, &blocks);
+    show[0] = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 1 }, collect_line, show) == SS$_NORMAL, "LIB$SHOW_VM_ZONE, detail 1");
+    snprintf(want, sizeof want, "Zone Id = %u, Zone name = \"%s\" (kernel name %s)", z, "CORE$LINES", "VMS:CORE_LINES");
+    CHECK(same_text(nth_line(show, 0, line, sizeof line), want), "line 1: id, name, kernel name");
+    snprintf(want, sizeof want, "  Algorithm = LIB$K_VM_%s (argument %d), flags = %%X%02X, alignment = %u",
+             "FIRST_FIT", -5, flags, 16u);
+    CHECK(same_text(nth_line(show, 1, line, sizeof line), want),
+          "line 2: algorithm, a negative argument, flags as %X0A, alignment");
+    snprintf(want, sizeof want, "  Extend = %u pagelets, initial = %u, page limit = %u, protection = RW, no execute",
+             8u, 0u, 0u);
+    CHECK(same_text(nth_line(show, 2, line, sizeof line), want), "line 3: the sizes in pagelets");
+    snprintf(want, sizeof want, "  Bytes mapped = %llu, in use = %llu in %llu blocks, gets = %llu, frees = %llu",
+             (unsigned long long) mapped, (unsigned long long) inuse, (unsigned long long) blocks, 1ULL, 0ULL);
+    CHECK(same_text(nth_line(show, 3, line, sizeof line), want), "line 4: bytes and blocks as VRT$ZONE_STATS has them");
+    nth_line(show, 4, line, sizeof line);
+    CHECK(contains(line, "  Block header ") && contains(line, " bytes, trailer 16 bytes, damaged blocks detected = 0"),
+          "line 5: header, trailer, no damage");
+    CHECK(nth_line(show, 5, line, sizeof line)[0] == 0, "detail 1 of a sound zone is these five lines");
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 0 }, collect_line, show);
+    CHECK(nth_line(show, 0, line, sizeof line)[0] == 'Z' && nth_line(show, 1, line, sizeof line)[0] == 0,
+          "detail 0 is the first line alone");
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 2 }, collect_line, show);
+    snprintf(want, sizeof want, ", %llu bytes + guard page", (unsigned long long) mapped);
+    rest = behind_hex(line_with(show, "  Area ", line, sizeof line), "  Area ");
+    CHECK(rest && same_text(rest, want),
+          "detail 2: the area, its address as 0x and upper-case hexadecimal digits, its length");
+    lib$get_vm(&n, &q, &z);
+    lib$free_vm(&n, &p, &z);                  /* a free block in front of one in use */
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 3 }, collect_line, show);
+    rest = behind_dec(behind_hex(line_with(show, "  Free block ", line, sizeof line), "  Free block "), ", ");
+    CHECK(rest && same_text(rest, " bytes"), "detail 3: a free block, its address and its size");
+    ((char *) q)[n] ^= 0x5A;                  /* one byte behind the block in use */
+    show[0] = 0;
+    lib$show_vm_zone(&z, (int[]) { 1 }, collect_line, show);
+    snprintf(want, sizeof want, "  DAMAGED block 0x%llX: trailer overwritten", (unsigned long long) (uintptr_t) q);
+    CHECK(same_text(line_with(show, "  DAMAGED block ", line, sizeof line), want),
+          "a damaged block: the address the caller holds, and what was overwritten");
+    ((char *) q)[n] ^= 0x5A;
+    lib$free_vm(&n, &q, &z);
+    /* a zone made without a name is called by its number */
+    lib$create_vm_zone(&zq, &alg, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    show[0] = 0;
+    lib$show_vm_zone(&zq, (int[]) { 0 }, collect_line, show);
+    snprintf(want, sizeof want, "Zone Id = %u, Zone name = \"ZONE_%u\" (kernel name VMS:ZONE_%u)", zq, zq, zq);
+    CHECK(same_text(nth_line(show, 0, line, sizeof line), want), "a zone without a name is ZONE_<its number>");
+    lib$delete_vm_zone(&zq);
+
+    /* ---- the action routine's answer ---- */
+    g_refuse_at = 2;
+    g_lines_seen = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 3 }, refuse_line, NULL) == LIB$_INVARG && g_lines_seen == 2,
+          "an action routine that refuses the second line: its status is returned, and it is given no third");
+    g_refuse_at = 0;
+    g_lines_seen = 0;
+    CHECK(lib$show_vm_zone(&z, (int[]) { 1 }, refuse_line, NULL) == SS$_NORMAL && g_lines_seen == 5,
+          "one that takes every line: SS$_NORMAL, five lines");
+    lib$delete_vm_zone(&z);
+
+    /* ---- the environment, read without getenv ---- */
+    /* what the test was started with is put back at the end: the tests
+     * behind this one run as they were asked to */
+    {
+        const char *e = getenv("VRT_VM_CHECK");
+        size_t k = e ? clen(e) : 0;
+        had = e != NULL && k < sizeof before;
+        for (i = 0; had && (size_t) i <= k; i++) before[i] = e[i];
+    }
+    env_set("VRT_VM_CHECK", NULL);
+    CHECK(!zone_checks_fully(), "without VRT_VM_CHECK a zone checks a block when it is freed, not all on every call");
+    env_set("VRT_VM_CHECK", "full");
+    CHECK(zone_checks_fully(), "VRT_VM_CHECK=full is found in the environment");
+    env_set("VRT_VM_CHECK", "abort,full");
+    CHECK(zone_checks_fully(), "... and as one word of two");
+    env_set("VRT_VM_CHECK", "");
+    CHECK(!zone_checks_fully(), "an empty value is no setting");
+    /* 63 bytes fit the room VMSRT has for a setting, 64 do not: what does
+     * not fit is no setting, and nothing of it is looked at */
+    {
+        char longv[65];
+        longv[0] = 'f';
+        longv[1] = 'u';
+        longv[2] = 'l';
+        longv[3] = 'l';
+        for (i = 4; i < 64; i++) longv[i] = ',';
+        longv[63] = 0;
+        env_set("VRT_VM_CHECK", longv);
+        CHECK(zone_checks_fully(), "a value of 63 bytes is still read");
+        longv[63] = ',';
+        longv[64] = 0;
+        env_set("VRT_VM_CHECK", longv);
+        CHECK(!zone_checks_fully(), "a value that does not fit VMSRT's room for a setting is none");
+    }
+    env_set("VRT_VM_CHECK", NULL);
+    /* names that only begin or end like it are other variables */
+    env_set("VRT_VM_CHECK_X", "full");
+    env_set("XVRT_VM_CHECK", "full");
+    env_set("VRT_VM_CHEC", "full");
+    CHECK(!zone_checks_fully(), "a variable whose name only begins or ends like it is not taken for it");
+    env_set("VRT_VM_CHECK_X", NULL);
+    env_set("XVRT_VM_CHECK", NULL);
+    env_set("VRT_VM_CHEC", NULL);
+#ifdef PROBE_FORK
+    CHECK(abort_line_ok(), "VRT_VM_CHECK=abort: an overrun ends the process, with one line that names zone and block");
+#endif
+
+    /* ---- a value and a number from the environment (vrt$$env_value,
+     * vrt$$env_number): the settings of the cluster's sources too ---- */
+    {
+        char out[8];
+        uint64_t v = 77;
+        env_set("VRT_TEST_VALUE", NULL);
+        vrt$$fill(out, '#', sizeof out);
+        CHECK(vrt$$env_value("VRT_TEST_VALUE", out, sizeof out) == 0 && out[0] == 0,
+              "no such variable: 0, and the empty string");
+        env_set("VRT_TEST_VALUE", "seven77");
+        CHECK(vrt$$env_value("VRT_TEST_VALUE", out, sizeof out) == 1 && same(out, "seven77", 8),
+              "a value that just fits its room: 1, the value and its NUL");
+        env_set("VRT_TEST_VALUE", "eight888");
+        vrt$$fill(out, '#', sizeof out);
+        CHECK(vrt$$env_value("VRT_TEST_VALUE", out, sizeof out) == -1 && out[0] == 0,
+              "one byte more: -1, told apart from no variable, and nothing of the value");
+        env_set("VRT_TEST_VALUE", "0");
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 10, &v) == 1 && v == 0, "a number: 0");
+        env_set("VRT_TEST_VALUE", "1000000");
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 1000000, &v) == 1 && v == 1000000, "... the largest that is allowed");
+        v = 77;
+        env_set("VRT_TEST_VALUE", "1000001");
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 1000000, &v) == 0 && v == 77,
+              "... one more: no number, and what was there is left");
+        env_set("VRT_TEST_VALUE", "18446744073709551615");
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 0xFFFFFFFFFFFFFFFFull, &v) == 1 && v == 0xFFFFFFFFFFFFFFFFull,
+              "... the largest of 64 bits");
+        v = 77;
+        env_set("VRT_TEST_VALUE", "18446744073709551616");
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 0xFFFFFFFFFFFFFFFFull, &v) == 0 && v == 77,
+              "... one more does not wrap");
+        env_set("VRT_TEST_VALUE", "007");
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 10, &v) == 1 && v == 7, "... zeros in front");
+        {
+            static const char *const no[] = { "", " 5", "5 ", "+5", "-5", "5x", "x", "0x10", "5.0", "1e3",
+                                              "000000000000000000000005" };
+            int none = 1;
+            for (i = 0; i < (int) (sizeof no / sizeof no[0]); i++) {
+                v = 77;
+                env_set("VRT_TEST_VALUE", no[i]);
+                if (vrt$$env_number("VRT_TEST_VALUE", 0xFFFFFFFFFFFFFFFFull, &v) != 0 || v != 77) none = 0;
+            }
+            CHECK(none, "no number: empty, a blank, a sign, a letter, a point, 24 digits - each leaves what was there");
+        }
+        v = 77;
+        env_set("VRT_TEST_VALUE", NULL);
+        CHECK(vrt$$env_number("VRT_TEST_VALUE", 10, &v) == 0 && v == 77, "no such variable: no number");
+    }
+    if (had) env_set("VRT_VM_CHECK", before);
 }
 
 /* ================================================================== */
@@ -1512,6 +2484,12 @@ static void program_error(void)
         str$copy_dx(&d, &dnull);
         break;
     }
+    case 26: {
+        uint64_t count = 0;
+        arr.dsc$b_dimct = 0;
+        vrt$array_count(&arr, &count);
+        break;
+    }
     default: break;
     }
 }
@@ -1632,6 +2610,9 @@ static void test_program_errors(void)
           { "%LIB-F-BADBLOADR, bad block address - VRT$ARRAY_FREE: an array that VRT$ARRAY_ALLOC did not make", NULL } },
         { "a dynamic string with a length and no pointer (it was read as the empty string)",
           { "%SYSTEM-F-ACCVIO, access violation - STR$COPY_DX: a length without a pointer", "class 2", NULL } },
+        { "an array descriptor of no dimensions",
+          { "%SYSTEM-F-BADPARAM, bad parameter value - VRT$ARRAY_COUNT: the number of dimensions is not 1 to 255",
+            NULL } },
     };
     char report[8192], text[300];
     size_t k;
@@ -1675,6 +2656,9 @@ int main(int argc, char **argv)
     test_movc_ways();
     test_move_big();
     test_zones();
+    test_zone_lists();
+    test_array_dimensions();
+    test_lines();
     test_str();
     test_str_answers();
     test_program_errors();

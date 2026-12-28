@@ -820,8 +820,8 @@ installation adds to that:
   state an administrator has to be able to see: the installation's log
   says it, the service is not running, and the server's own log says
   that its random numbers come from Windows.
-- **The daemon is a program by itself**, under its own licence (GNU GPL
-  3, installed beside it); the server's programs do not link it. From
+- **The daemon is a program by itself**; the server's programs do not
+  link it. From
   1.0.1830 the server asks it, through its pipe, with a client of its own
   (`winrnd.c`: the protocol is four bytes there and a status byte and the
   bytes back).
@@ -1044,10 +1044,10 @@ MB, 64 MB a font file); the scan reads every font file at every start.
   also in the hands of a compromised service. (Tried with OpenSSL 3: it
   accepts the certificate for its own names and refuses a certificate
   signed with its key. Windows' chain building checks an issuer the same
-  way - `CERT_TRUST_INVALID_BASIC_CONSTRAINTS` -, which is still to be
-  tried on a Windows machine: `tools\Test-SelfSignedRoot.ps1` does it,
-  see "Residual risks".) Setup knows its own certificates by the
-  name of their key, not by what the registry says, and removes one -
+  way - `CERT_TRUST_INVALID_BASIC_CONSTRAINTS`;
+  `tools\Test-SelfSignedRoot.ps1` shows it on a server, see "Residual
+  risks".) Setup knows its own certificates by the name of their key,
+  not by what the registry says, and removes one -
   certificate, key and trusted-root entry - when another certificate has
   taken its place or with `uninstall --purge`. It never makes one where a
   certificate is bound already for the port or the name, and never
@@ -1062,10 +1062,14 @@ MB, 64 MB a font file); the scan reads every font file at every start.
 - C on vmsrt: strings are descriptors with explicit lengths, built with
   STR$ routines into class D strings whose zone blocks carry guard words
   (an overrun is reported at the next STR$ call instead of corrupting the
-  next string); constants are `$DESCRIPTOR`s. The NUL-terminated UTF-16
-  text the Win32 API needs is also kept in STR$-allocated descriptors, so
-  it gets the same checks. No C library memory/string functions (checked
-  after every build), and nothing else of the C library but a handful of
+  next string); blocks that are free or parked for reuse carry a keyed
+  sum of their own, and the allocator examines an entry of its lists
+  before it follows a link or believes a size (base/vmsrt/README.md, "The
+  free list and the lookaside lists"); constants are `$DESCRIPTOR`s. The
+  NUL-terminated UTF-16 text the Win32 API needs is also kept in
+  STR$-allocated descriptors, so it gets the same checks. No C library
+  memory/string functions (checked after every build), and nothing else
+  of the C library but a handful of
   system calls (base/test/check_calls.py with test/calls-linux.txt and
   test/calls-windows.txt: every function of the C library is forbidden
   except those, each with its reason). Memory a Windows API or
@@ -1167,8 +1171,8 @@ are measured.
 what bounds the entry is the certificate's own constraints. That Windows
 holds them as OpenSSL does is tried by `tools\Test-SelfSignedRoot.ps1`,
 which signs a certificate for another name with the key and has Windows
-build its chain; run it on a server that made its own certificate. The
-result is to be written here.
+build its chain; run it on a server that made its own certificate:
+`PASS` means that Windows refuses the certificate, as it should.
 
 **No rate limit per client.** Every launch costs the server one signed
 CheckFileInfo to the host; the gate bounds conversions, not launches.

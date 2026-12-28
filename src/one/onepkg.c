@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * onepkg.c - the server packaging of a OneNote section ([MS-ONESTORE] 2.7,
  * 2.8; [MS-FSSHTTPB] 2.2.1). onepkg.h says why it exists and what it hands
@@ -2658,8 +2658,8 @@ static int cobalt_envelope(pk *p, size_t *pkg);
  * than 32766 bytes, for one, has its length as a three-byte compact number
  * when that is enough).
  *
- * Not verified here: that SharePoint and OneNote accept the result. The
- * image is read back by the reader above; test on a copy of a notebook. */
+ * The image is read back by the reader above; on a farm, try it on a copy
+ * of a notebook first. */
 
 /* the partitions of one object the writer carries over: [MS-ONESTORE] 2.7.6
  * defines three (1 the property set, 2 the file data, 4 the JCID) */
@@ -5477,9 +5477,10 @@ unsigned int one_cobalt_put_result(const struct dsc64$descriptor *file, uint32_t
  *
  * Identities: one GUID of the request's, numbered (NEW_* below).
  *
- * Not verified here: that SharePoint and OneNote accept the result. The test
- * host applies it as a host does (test/one_pack.py, cobalt_apply) and the
- * section it then holds is read back through cobalt by the reader above. */
+ * The test host applies it as a host does (test/one_pack.py, cobalt_apply)
+ * and the section it then holds is read back through cobalt by the reader
+ * above. That SharePoint and OneNote for Windows take it is tested on the
+ * owner's farm with every sprint (README, "On Windows, with SharePoint"). */
 
 /* the property IDs of a new section's objects ([MS-ONESTORE] 2.7.2;
  * [MS-ONE] 2.1.12, and see above for the two that table does not list) */
@@ -6854,9 +6855,10 @@ static void nset_ascii(nobj *o, uint32_t prid, const struct dsc$descriptor *asci
  *     root space - the model has the same GUID in both.
  *
  * Every new part is numbered under the request's own GUID (as a save's,
- * "the writer" above says why). Not verified here: that SharePoint and
- * OneNote take the result; it is read back by the reader above, and the
- * tests apply it as a host does. */
+ * "the writer" above says why). The result is read back by the reader
+ * above, and the tests apply it as a host does; that SharePoint and OneNote
+ * for Windows take it is tested on the owner's farm with every sprint
+ * (README, "On Windows, with SharePoint"). */
 
 /* properties of a new page, by the names [MS-ONE] 2.1.12 gives them */
 #define PRID_ELEMENT_CHILDREN   0x24001C20u   /* ElementChildNodesOf...: section, title, outline */
@@ -8737,9 +8739,10 @@ done:
  * storage index and the BLOBs first (CH_*), then the objects from CH_OBJ on,
  * each the next number. A new object's references are CompactIDs whose
  * number is the identity's lowest eight bits (nset_done), so the numbers
- * stay below 256: CH_CAP objects at most in one request. Not verified here:
- * that SharePoint and OneNote take the result; it is read back by the
- * reader above, and the tests apply it as a host does. */
+ * stay below 256: CH_CAP objects at most in one request. The result is
+ * read back by the reader above, and the tests apply it as a host does; that
+ * SharePoint and OneNote for Windows take it is tested on the owner's farm
+ * with every sprint (README, "On Windows, with SharePoint"). */
 
 #define OL_PARAS_MAX 200u       /* paragraphs of one outline               */
 #define OL_TEXT_MAX  16000u     /* bytes of one paragraph's UTF-16 text     */
@@ -12739,7 +12742,6 @@ static unsigned int ink_check(const one_ink_spec *spec, const struct dsc$descrip
 * Side effects: Stops the process with a stack dump (blk_fatal) if w is not a
 *               valid pkw, ch is not a valid nchange or spec is not a valid
 *               one_ink_spec.
-*               Changes one_stroke.
 *
 * Change history:
 *
@@ -12865,7 +12867,6 @@ static int ch_ink(pkw *w, nchange *ch, const one_ink_spec *spec, const struct ds
 *               a valid descriptor.
 *               Stops the process with a stack dump (blk_fatal) if spec is not
 *               a valid one_ink_spec.
-*               Through ch_ink: changes one_stroke.
 *
 * Change history:
 *

@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Checks the Visual Studio projects against the sources.
 #
@@ -47,8 +45,11 @@
 #      library - into a folder of its own language; languages.vcxproj
 #      builds it for each language of languages.props; the solution builds
 #      that one, after BuildVersion and before the package;
-#   5. what the package installs: the two programs, the licence and the
-#      icon, and nothing else. Visual Studio's setup project added to the
+#   5. what the package installs: the three programs, the two licences
+#      - the programs', and the one of the VMSRT run-time in them -, the
+#      icon and the farm's PowerShell module, and nothing else; and that
+#      every file of the tree that names a licence names the one of the
+#      place it is in. Visual Studio's setup project added to the
 #      package every DLL it found the programs to import, unless the project
 #      excluded it: 0.2.390 was shipped with the build machine's bcrypt,
 #      ncrypt, crypt32, winhttp and httpapi next to the programs - where
@@ -359,24 +360,64 @@ def main():
     files = dict((e.get("Name"), e.get("Source")) for e in wix.iter(W + "File"))
     want_files = {"wopisvc.exe": "$(var.BinDir)\\wopisvc.exe", "lokworker.exe": "$(var.BinDir)\\lokworker.exe",
                   "entropyd.exe": "$(var.BinDir)\\entropyd.exe",
-                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\COPYING.LESSER",
-                  "COPYING.entropyd.txt": "$(var.RepoRoot)\\base\\entropyd\\COPYING",
+                  "COPYING.txt": "$(var.RepoRoot)\\COPYING",
+                  "COPYING.LESSER.txt": "$(var.RepoRoot)\\base\\vmsrt\\COPYING.LESSER",
                   "systime.ico": "$(var.InstallerDir)\\systime.ico",
                   "WopiFarm.psm1": "$(var.PsModuleDir)\\WopiFarm.psm1", "WopiFarm.psd1": "$(var.PsModuleDir)\\WopiFarm.psd1"}
     check(files == want_files and len(list(wix.iter(W + "File"))) == 8,
           "the package installs the three programs - the service, the worker, the entropy daemon -, the licences "
-          "of the server and of the daemon, the icon and the PowerShell module of the farm, and nothing else - no "
+          "of the programs and of the VMSRT run-time in them, the icon and the PowerShell module of the farm, and "
+          "nothing else - no "
           "DLL of Windows as a copy from the build machine (0.2.390 shipped five) %s" % sorted(files))
-    # The daemon has a licence of its own, and the package says so where
-    # an administrator sees it (the package's properties); the text that
-    # is installed beside the program is that licence.
-    gpl = read("base", "entropyd", "COPYING")
+    # The programs are under the GNU General Public License 3, and the
+    # VMSRT run-time they are linked with is under the Lesser one (README,
+    # "Licence"). The two texts the package installs are looked at where
+    # they are packed from: a text under the other one's name would be
+    # installed, and accepted on the licence page, without anything else
+    # noticing. The three copies of the first - the tree's, the base
+    # library's, the daemon's - are one text. And the package says which
+    # licence is whose where an administrator sees it, in its properties.
+    gpl = read("COPYING")
+    lgpl = read("base", "vmsrt", "COPYING.LESSER")
     packed = [e.get("Comments") for e in wix.iter(W + "Package")]
     check("GNU GENERAL PUBLIC LICENSE" in gpl[:200] and "Version 3" in gpl[:200] and
-          len(packed) == 1 and "LGPL-2.1-or-later" in packed[0] and "entropyd.exe" in packed[0] and
-          "GPL-3.0-only" in packed[0] and "GPL-3.0-only" in read("base", "projects", "entropyd.vcxproj"),
-          "the entropy daemon's licence, the GNU General Public License 3, is installed beside it, and the package "
-          "names both licences %s" % packed)
+          "GNU LESSER GENERAL PUBLIC LICENSE" in lgpl[:200] and "Version 2.1" in lgpl[:200] and
+          gpl == read("base", "COPYING") == read("base", "entropyd", "COPYING") and
+          len(packed) == 1 and "GPL-3.0-only" in packed[0].split(";")[0] and
+          "VMSRT" in packed[0].split(";")[-1] and "LGPL-2.1-or-later" in packed[0].split(";")[-1],
+          "the programs' licence, the GNU General Public License 3, and that of the VMSRT run-time in them, the "
+          "GNU Lesser General Public License 2.1, are the texts installed beside them, and the package names both "
+          "%s" % packed)
+    # Every file that names its licence names the one of the place it is
+    # in: base/vmsrt the Lesser licence, everything else the programs'.
+    # The line is one a person copies with the head of a file - a source
+    # moved into vmsrt, or taken out of it for another module, would keep
+    # the notice of where it came from, and what the tree says of itself
+    # would no longer be one thing. Every C source and header has the
+    # line; what is built into the programs says under which licence.
+    # (The identifier is put together here so that this file, which has to
+    # spell both, is not found by its own search. Not read: what a build
+    # or a run of the tools leaves behind - the build directories, and
+    # Python's compiled copies of the tools, which keep the text of the
+    # tool they were made from until it runs again.)
+    spdx = re.compile("SPDX-License-" + r"Identifier: ([A-Za-z0-9.+-]+)")
+    misnamed, unnamed, named = [], [], 0
+    for at, subs, names_ in os.walk(ROOT):
+        subs[:] = [s for s in subs if s not in (".git", "node_modules", "__pycache__") and not s.startswith("build")]
+        for f in sorted(names_):
+            path = os.path.relpath(os.path.join(at, f), ROOT).replace(os.sep, "/")
+            ids = set(spdx.findall(open(os.path.join(at, f), encoding="utf-8", errors="replace").read()))
+            want = "LGPL-2.1-or-later" if path.startswith("base/vmsrt/") else "GPL-3.0-only"
+            named += bool(ids)
+            if ids - {want}:
+                misnamed.append("%s (%s)" % (path, ", ".join(sorted(ids))))
+            if not ids and f.endswith((".c", ".h")):
+                unnamed.append(path)
+    check(named > 300 and not misnamed and not unnamed,
+          "every file that names a licence names the one of its place - LGPL-2.1-or-later in base/vmsrt, "
+          "GPL-3.0-only everywhere else -, and every C source and header names one (%d files)%s"
+          % (named, (misnamed or unnamed) and " - NOT " + "; ".join(misnamed + ["no licence: " + u for u in unnamed])
+             or ""))
     # the module where Windows PowerShell finds it by its name, packed from
     # the copy the WiX project signs - never from the sources
     dirs = dict((d.get("Id"), d) for d in wix.iter(W + "Directory"))
@@ -438,9 +479,18 @@ def main():
     check(sorted(pictures) == ["WixUIBannerBmp", "WixUIDialogBmp", "WixUILicenseRtf"] and len(taken) == 4 and not gone,
           "the banner, the picture of the first and last page, and the licence of the dialogs are files of "
           "installer/ that exist%s" % (gone and " - NOT " + ", ".join(gone) or ""))
+    # The licence page: Rich Text, the programs' licence, and in front of
+    # it the names the two licences are installed under. The page sends
+    # its reader to those files, so they have to be the files the package
+    # has. (That the page is COPYING line for line is
+    # tools/mk_license.py --check, which make check runs.)
     licence = read("installer", "license.rtf")
-    check("GNU LESSER GENERAL PUBLIC LICENSE" in licence and "Version 2.1" in licence and licence.startswith("{\\rtf1"),
-          "the licence page shows the product's licence, the LGPL 2.1, as RTF")
+    check(licence.startswith("{\\rtf1") and "GNU GENERAL PUBLIC LICENSE\\par" in licence and
+          "Version 3, 29 June 2007\\par" in licence and "LESSER GENERAL PUBLIC LICENSE\\par" not in licence and
+          all(name in licence and (name == "VMSRT" or name in files)
+              for name in ("COPYING.txt", "COPYING.LESSER.txt", "VMSRT")),
+          "the licence page shows the programs' licence, the GPL 3, as RTF, and names the VMSRT run-time's and "
+          "the two files the package installs")
     import struct
     def bmp(name):
         try:

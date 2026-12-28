@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_toc_test.c - verify onetoc.c against a real .onetoc2: list the registers
  * (sections) the notebook index names, in order. Libc harness over a vmsrt zone.

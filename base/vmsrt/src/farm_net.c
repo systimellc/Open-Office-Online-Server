@@ -493,7 +493,7 @@ static sock_t wake_socket(void)
 *       n          size_t           -               IN
 *
 * Side effects: Through vrt$$zalloc: changes g_default_once, g_reg and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -570,7 +570,8 @@ static void nonce_of(uint64_t c, unsigned char nonce[12])
 *       n          size_t           -               IN
 *
 * Side effects: Through queue_raw, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -669,7 +670,8 @@ void vrt$$net_wake(vrt$$farm *f)
 *       len        size_t           -               IN
 *
 * Side effects: Through queue_sealed, vrt$$net_wake: changes g_default_once,
-*               g_reg and t_zstatus; sends on the network; may end the process.
+*               g_reg and t_zstatus; writes files, pipes or devices; sends on
+*               the network; may end the process.
 *
 * Change history:
 *
@@ -704,7 +706,8 @@ int vrt$$net_send(vrt$$farm *f, unsigned int to, const unsigned char *msg, size_
 *       len        size_t           -               IN
 *
 * Side effects: Through queue_sealed, vrt$$net_wake: changes g_default_once,
-*               g_reg and t_zstatus; sends on the network; may end the process.
+*               g_reg and t_zstatus; writes files, pipes or devices; sends on
+*               the network; may end the process.
 *
 * Change history:
 *
@@ -743,8 +746,8 @@ int vrt$$net_join_reply(vrt$$farm *f, void *jl, const unsigned char *msg, size_t
 *       l          farm_link *  -               OUT
 *
 * Side effects: Through vrt$$farm_join_gone, vrt$$farm_vc_down: changes
-*               g_default_once, g_reg and t_zstatus; signals events or other
-*               threads; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; signals events or other threads; may end the process.
 *
 * Change history:
 *
@@ -780,7 +783,8 @@ static void link_kill(vrt$$farm *f, farm_link *l)
 *       id         unsigned int  -               IN
 *
 * Side effects: Through link_kill: changes g_default_once, g_reg and t_zstatus;
-*               signals events or other threads; may end the process.
+*               writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -941,7 +945,7 @@ static size_t plain_frame(const unsigned char *p, size_t n, unsigned char *out)
 *       ah         unsigned char *             const           IN
 *       an         size_t                      -               IN
 *
-* Side effects: Through vrt$$hkdf_sha256: changes buf.
+* Side effects: None.
 *
 * Change history:
 *
@@ -981,7 +985,7 @@ static void derive_keys(farm_link *l, const unsigned char key[FARM_KEYLEN], cons
 *       l          farm_link *  -               IN/OUT
 *
 * Side effects: Through queue_sealed: changes g_default_once, g_reg and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1066,8 +1070,8 @@ static int parse_hello(const unsigned char *h, size_t n, unsigned int *group, un
 *       h          unsigned char *  const           IN
 *       n          size_t           -               IN
 *
-* Side effects: Through derive_keys, queue_raw, send_auth: changes buf,
-*               g_default_once, g_reg and t_zstatus; may end the process.
+* Side effects: Through queue_raw, send_auth: changes g_default_once, g_reg and
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1138,8 +1142,8 @@ static void on_hello_frame(vrt$$farm *f, farm_link *l, const unsigned char *h, s
 *       n          size_t           -               IN
 *
 * Side effects: Through link_kill, vrt$$farm_vc_up: changes g_default_once,
-*               g_reg and t_zstatus; signals events or other threads; may end
-*               the process.
+*               g_reg and t_zstatus; writes files, pipes or devices; signals
+*               events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1183,10 +1187,11 @@ static void on_auth_frame(vrt$$farm *f, farm_link *l, const unsigned char *m, si
 *       n          size_t           -               IN
 *
 * Side effects: Through on_auth_frame, on_hello_frame, vrt$$farm_join_msg,
-*               vrt$$farm_recv, vrt$$zalloc, vrt$$zfree: changes buf,
-*               g_default_once, g_reg and t_zstatus; starts, ends or controls
-*               processes and jobs; sends on the network; signals events or
-*               other threads; may end the process.
+*               vrt$$farm_recv, vrt$$zalloc, vrt$$zfree: changes
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; starts, ends or controls processes and jobs; sends on
+*               the network; signals events or other threads; may end the
+*               process.
 *
 * Change history:
 *
@@ -1248,7 +1253,7 @@ static void on_frame(vrt$$farm *f, farm_link *l, const unsigned char *fr, size_t
 *       state      int           -               IN
 *
 * Side effects: Through vrt$$zalloc: changes g_default_once, g_reg and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1288,8 +1293,8 @@ static farm_link *link_new(vrt$$farm *f, sock_t s, int dialer, unsigned int peer
 *       f          vrt$$farm *  -               IN/OUT
 *       l          farm_link *  -               IN/OUT
 *
-* Side effects: Through vrt$$zfree: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through vrt$$zfree: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1326,10 +1331,10 @@ static void link_free(vrt$$farm *f, farm_link *l)
 *       f          vrt$$farm *  -               IN/OUT
 *       l          farm_link *  -               IN/OUT
 *
-* Side effects: Through on_frame, vrt$$zalloc: changes buf, g_default_once,
-*               g_reg and t_zstatus; starts, ends or controls processes and
-*               jobs; sends on the network; signals events or other threads;
-*               may end the process.
+* Side effects: Through on_frame, vrt$$zalloc: changes g_default_once, g_reg
+*               and t_zstatus; writes files, pipes or devices; starts, ends or
+*               controls processes and jobs; sends on the network; signals
+*               events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1395,8 +1400,8 @@ static void link_read(vrt$$farm *f, farm_link *l)
 *       l          farm_link *  -               IN/OUT
 *
 * Side effects: Sends on the network (send).
-*               Through vrt$$zfree: changes g_default_once and g_reg; may end
-*               the process.
+*               Through vrt$$zfree: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1439,7 +1444,7 @@ static void link_write(vrt$$farm *f, farm_link *l)
 *       l          farm_link *  -               IN/OUT
 *
 * Side effects: Through queue_raw: changes g_default_once, g_reg and t_zstatus;
-*               may end the process.
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1517,10 +1522,10 @@ static int wants_dial(const vrt$$farm *f, unsigned int k, uint64_t now)
 *       arg                   -               IN
 *
 * Side effects: Through connected, dial, link_free, link_kill, link_new,
-*               link_read and 5 more: changes buf, g_default_once, g_reg and
-*               t_zstatus; starts, ends or controls processes and jobs; sends
-*               on the network; signals events or other threads; may end the
-*               process.
+*               link_read and 5 more: changes g_default_once, g_reg and
+*               t_zstatus; writes files, pipes or devices; starts, ends or
+*               controls processes and jobs; sends on the network; signals
+*               events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1690,7 +1695,8 @@ static VRT$THREAD_RTN(net_thread, arg)
 * Side effects: Changes g_net_once.
 *               Through vrt$$thread_start, vrt$$zalloc, vrt$$zfree,
 *               wake_socket: changes g_default_once, g_reg and t_zstatus;
-*               starts threads; sends on the network; may end the process.
+*               writes files, pipes or devices; starts threads; sends on the
+*               network; may end the process.
 *
 * Change history:
 *
@@ -1744,7 +1750,8 @@ unsigned int vrt$$net_start(vrt$$farm *f, const char *listen_addr)
 *       abrupt     int          -               IN
 *
 * Side effects: Through vrt$$net_wake, vrt$$zfree: changes g_default_once and
-*               g_reg; sends on the network; may end the process.
+*               g_reg; writes files, pipes or devices; sends on the network;
+*               may end the process.
 *
 * Change history:
 *
@@ -1927,10 +1934,10 @@ static size_t recv_frame(sock_t s, unsigned char *buf, size_t cap, uint64_t dead
 *       rlen       size_t *                    -               OUT
 *
 * Side effects: Changes g_net_once.
-*               Through derive_keys, dial, send_all, vrt$$named_zone,
-*               vrt$$zalloc, vrt$$zfree: changes buf, g_default_once,
-*               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
-*               t_zstatus; sends on the network; may end the process.
+*               Through dial, send_all, vrt$$named_zone, vrt$$zalloc,
+*               vrt$$zfree: changes g_default_once, g_fatal_entered, g_named,
+*               g_reg, g_strzone_once, g_zones and t_zstatus; writes files,
+*               pipes or devices; sends on the network; may end the process.
 *
 * Change history:
 *

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_edit_test.c - pass three: edit a loaded OneNote section, save it as an
  * appended revision, and check the result three ways:

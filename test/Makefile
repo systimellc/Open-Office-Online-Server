@@ -1,20 +1,18 @@
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Linux test build of the portable WOPI core (not a product build; the
 # product is built with Visual Studio, see WopiServer.sln).
@@ -634,6 +632,10 @@ check-syms: | $(B)
 # function changed without "python3 -I tools/jsheader.py --write" (from the
 # root) afterwards fails here. It reads the scripts with Node.js and acorn,
 # as check_es5.py does, and passes with a word where they are not installed.
+# mk_license.py --check: the licence page of the package's dialogs
+# (installer/license.rtf) is COPYING, line for line, behind the lines that
+# say which part of the programs has another licence. What a person
+# accepts at an installation is then the text the sources carry.
 # mk_web_assets.py --check: the files of the editor's page (web/) are in the
 # program as bytes too (web_assets.h), and the bytes are the files'. A page
 # changed in web/ and not written into the header again would be served by
@@ -670,6 +672,7 @@ entropyd:
 check: all entropyd check-syms check-pe check-loop check-webfont check-one-pkg check-one-new check-one-page check-one-outline check-one-change
 	python3 -I ../tools/mk_selftest_docs.py --check
 	python3 -I ../tools/mk_onetags.py --check
+	python3 -I ../tools/mk_license.py --check
 	python3 -I ../tools/mk_web_assets.py --check
 	python3 -I ../tools/mk_lang.py --check
 	python3 -I check_es5.py

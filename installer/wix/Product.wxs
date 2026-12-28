@@ -77,7 +77,7 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
              Platform="x64" Manufacturer="Systime GmbH"
              Description="Open Office Online Server"
-             Comments="(C) Bruli, 2026. LGPL-2.1-or-later; the entropy daemon (entropyd.exe) GPL-3.0-only." />
+             Comments="(C) Bruli, 2026. GPL-3.0-only; the VMSRT run-time the programs are linked with LGPL-2.1-or-later." />
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of Open Office Online Server is already installed. Remove it first if you really mean to install an older one." />
     <MediaTemplate EmbedCab="yes" />
@@ -152,10 +152,18 @@
          as data.
 
          entropyd.exe is built by the solution like the other two programs
-         (base\projects\entropyd.vcxproj, into the same directory) and has
-         a licence of its own, the GNU General Public License 3, which is
-         installed beside it: the daemon is a program by itself, which the
-         server's programs do not link. -->
+         (base\projects\entropyd.vcxproj, into the same directory): a
+         program by itself, which the server's programs do not link.
+
+         Two licences are installed beside the programs, because the
+         programs are under two: COPYING.txt, the GNU General Public
+         License 3, is the licence of all three, and COPYING.LESSER.txt,
+         the GNU Lesser General Public License 2.1, that of the VMSRT
+         run-time they are linked with (base\vmsrt, the one part of the
+         sources that is not under the first). Each text is packed from
+         where its part of the sources keeps it. The licence page of the
+         dialogs names the two files (license.rtf, which
+         tools\mk_license.py makes of COPYING). -->
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="VendorDir" Name="Systime">
@@ -170,10 +178,10 @@
               <File Id="fil_entropyd" Name="entropyd.exe" KeyPath="yes" Source="$(var.BinDir)\entropyd.exe" />
             </Component>
             <Component Id="c_license" Guid="*" Win64="yes">
-              <File Id="fil_license" Name="COPYING.LESSER.txt" KeyPath="yes" Source="$(var.RepoRoot)\COPYING.LESSER" />
+              <File Id="fil_license" Name="COPYING.txt" KeyPath="yes" Source="$(var.RepoRoot)\COPYING" />
             </Component>
-            <Component Id="c_license_entropyd" Guid="*" Win64="yes">
-              <File Id="fil_license_entropyd" Name="COPYING.entropyd.txt" KeyPath="yes" Source="$(var.RepoRoot)\base\entropyd\COPYING" />
+            <Component Id="c_license_vmsrt" Guid="*" Win64="yes">
+              <File Id="fil_license_vmsrt" Name="COPYING.LESSER.txt" KeyPath="yes" Source="$(var.RepoRoot)\base\vmsrt\COPYING.LESSER" />
             </Component>
             <Component Id="c_icon" Guid="*" Win64="yes">
               <File Id="fil_icon" Name="systime.ico" KeyPath="yes" Source="$(var.InstallerDir)\systime.ico" />
@@ -206,7 +214,7 @@
       <ComponentRef Id="c_lokworker" />
       <ComponentRef Id="c_entropyd" />
       <ComponentRef Id="c_license" />
-      <ComponentRef Id="c_license_entropyd" />
+      <ComponentRef Id="c_license_vmsrt" />
       <ComponentRef Id="c_icon" />
       <ComponentRef Id="c_psm1" />
       <ComponentRef Id="c_psd1" />

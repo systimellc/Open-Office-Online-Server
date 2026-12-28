@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
+/* SPDX-License-Identifier: GPL-3.0-only
  * Probe (not shipped): walk a real .one transaction log and find which CRC-32
  * variant and coverage reproduce the stored sentinel CRCs, so the revision
  * writer can emit a CRC the file's own history validates. Libc harness. */

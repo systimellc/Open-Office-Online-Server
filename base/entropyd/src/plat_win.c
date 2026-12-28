@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -30,16 +28,21 @@
  * first - the wide ones as UTF-16, from the ASCII the daemon's
  * configuration is written in (a byte above 127 is a program error).
  *
- * NOT YET TESTED: this file was written without a Windows build machine
- * at hand. It compiles and links in Visual Studio 2022 (Base.sln, Release
- * x64, 2026-12-17), and has run on one Windows Server (2026-12-23): at a
- * console the daemon started and served; a request got no bytes, and the
+ * TESTED ON WINDOWS BY ITS USE: this file compiles and links in Visual
+ * Studio 2022 (Base.sln, Release x64) and runs on Windows Server 2025 as
+ * the service the Open Office Online Server's package installs, where the
+ * project's owner tests it with every sprint. On 2026-12-23, at a
+ * console, the daemon started and served; a request got no bytes, and the
  * service ended at its start. What was changed on that day - the wait
  * before the pipe is disconnected, the pipe reset after a client that
  * came and went, the settings from the registry, the service's states and
- * its error number, the events - has been through a compiler's type check
- * for Windows and has not run: it must be run through the daemon's tests
- * on Windows before it is relied on (the README says so too).
+ * its error number, the events - went through a compiler's type check for
+ * Windows, and on 2026-12-24 the project's owner saw the result there:
+ * the service starts and serves, a request gets its bytes, and the server
+ * is served (the daemon's README, Status, has the list). The daemon's own
+ * test program (entd_test) is a POSIX program: it tests on Linux what the
+ * two platforms share above this file - the protocol, the requests, the
+ * settings.
  *
  * The context (entd.h): PL_A an ASCII string with its NUL (a host name),
  * PL_W a wide one (a pipe name, a path, a setting's name), PL_LINE a log

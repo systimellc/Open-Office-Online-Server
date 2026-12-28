@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -145,7 +143,11 @@ int utf8_valid_dx64(const struct dsc64$descriptor *s);
  *
  * utf8_to_utf16_dx: s as UTF-16 with a code unit of 0 at its end, in the
  * class D string w16 - what Windows takes (winutil.h, W()). SS$_BADPARAM if
- * s is not well-formed UTF-8, STR$_STRTOOLON beyond 32766 units.
+ * s is not well-formed UTF-8, STR$_STRTOOLON beyond 32766 units. s must not
+ * be w16 and must not lie in w16's memory - w16 gets a new block, and its
+ * old one is free when the text is read the second time: a program error,
+ * which ends the process. (utf16_to_utf8_dx has no such condition: it
+ * converts into a string of its own and copies that.)
  *
  * utf16_to_utf8_dx: the UTF-16 bytes w16 (no end unit is looked for) as
  * UTF-8 in out. A surrogate without its other half: SS$_BADPARAM - or, with

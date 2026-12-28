@@ -570,8 +570,8 @@ static unsigned int movc_core(const struct dsc64$descriptor *source, const char 
 *       Parameter  Datatype            const/volatile  Input/Output/Both
 *       d          dsc64$descriptor *  const           IN
 *
-* Side effects: Through vrt$$fatal: changes g_fatal_entered; may end the
-*               process.
+* Side effects: Through vrt$$fatal: changes g_fatal_entered; writes files,
+*               pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -620,8 +620,8 @@ static void desc64_check(const struct dsc64$descriptor *d)
 *       fill         char *              const           IN
 *       destination  dsc64$descriptor *  const           IN
 *
-* Side effects: Through desc64_check: changes g_fatal_entered; may end the
-*               process.
+* Side effects: Through desc64_check: changes g_fatal_entered; writes files,
+*               pipes or devices; may end the process.
 *
 * Change history:
 *

@@ -375,7 +375,7 @@ void vrt$$hmac_sha256(const void *k, size_t klen, const void *m, size_t mlen, un
 *       out        unsigned char *  -               IN/OUT
 *       olen       size_t           -               IN
 *
-* Side effects: Changes buf.
+* Side effects: None.
 *
 * Change history:
 *

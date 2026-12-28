@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_version_check.py - a page's versions, as the server reads them out of
 a section (onemodel.c, "A page's version history"; onehtml.c,
 one_html_pages and one_html_version; lokworker.c, run_oneversion), checked

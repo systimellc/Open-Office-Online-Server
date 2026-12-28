@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * onenote.js - the script of the OneNote view's section pages where the
  * view edits (app.c, onenote_document; README, "The OneNote view"). The

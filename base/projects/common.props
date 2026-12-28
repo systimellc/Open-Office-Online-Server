@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->
 <!--
   common.props - settings shared by the C projects of the base library
   (Base.sln), taken from the WOPI server's projects/common.props with the

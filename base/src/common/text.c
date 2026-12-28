@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -1184,8 +1182,11 @@ static void u16_store(unsigned char *two, unsigned v)
 *              - the form Windows takes. SS$_BADPARAM if s is not well-formed UTF-8
 *              (utf8_seq), and w16 is as it was; STR$_STRTOOLON if the text
 *              with its end does not fit a string (32766 units and the end do);
-*              else the STR$ status of making the string. w16 and s must not be
-*              the same string.
+*              else the STR$ status of making the string. s must not be w16,
+*              and must not lie in the memory of w16: the string gets a new
+*              block and its old one goes back to the zone before the text is
+*              read a second time. Only the calling code can make that mistake,
+*              so it is a program error and ends the process.
 *
 * Parameters:
 *
@@ -1200,6 +1201,7 @@ static void u16_store(unsigned char *two, unsigned v)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: UTF-8 to UTF-16 without a call into Windows
+*   2026-12-24  Bruli       Claude       Program error when the text is the string to be made, or lies in it
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1211,9 +1213,23 @@ unsigned int utf8_to_utf16_dx(struct dsc$descriptor *w16, const struct dsc$descr
     const unsigned char *p = (const unsigned char *) s->dsc$a_pointer;
     unsigned char *q;
     size_t n = s->dsc$w_length, i, k, units = 0, at = 0, room;
+    size_t wn = w16->dsc$w_length;
+    uintptr_t sa = (uintptr_t) s->dsc$a_pointer, wa = (uintptr_t) w16->dsc$a_pointer;
+    uintptr_t sd = (uintptr_t) s, wd = (uintptr_t) w16;
     unsigned cp = 0;
     unsigned short bytes;
     unsigned int st;
+    /* The text must not be the string that is made, and must not lie in its
+     * memory. STR$GET1_DX below gives w16 a new block and the old one back
+     * to the zone - always, also when the length stays the same -, and the
+     * second pass would then read the text out of a block that is free (or,
+     * with one descriptor for both, out of the new block of blanks). No
+     * input can bring that about, only a call that is wrong: a program
+     * error, which ends the process (coding standard 20) and is not turned
+     * into a status. The places are compared as numbers; a string of no
+     * bytes shares none with anything. */
+    PROGRAM_ERROR_IF(wd == sd || (n != 0 && wn != 0 && sa < wa + wn && wa < sa + n),
+                     "utf8_to_utf16_dx with a text that is the string to be made, or lies in its memory");
     /* first what it takes: a character above U+FFFF is two code units (a
      * surrogate pair), every other is one */
     for (i = 0; i < n; i += k) {

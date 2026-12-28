@@ -50,8 +50,7 @@ Tested with **Subscription Edition** and **2019**: every update of this
 server is tested with each of them on Windows Server 2025 before it is
 published to the GitHub repository, in a single-server and in a
 multi-server deployment (README, *On Windows, with SharePoint*). SharePoint Server 2016
-takes the same commands, but the tests of each update are not made with
-it.
+takes the same commands.
 
 On a SharePoint server, in the SharePoint Management Shell:
 
@@ -191,12 +190,11 @@ page is only open. In the log:
 
 Then open the section in OneNote (desktop, or Office Online's OneNote on
 the other farm) and look at the changed text, and at the section's
-version history in the library. What has not been tried yet: OneNote
-working on the same section through FSSHTTP while the view saves it.
-How SharePoint weighs FSSHTTP's own locks against a WOPI lock is not
-written down: a save may be refused (`locked`), or OneNote may have to
-merge it with its own edits - the log line and what OneNote shows
-afterwards tell which.
+version history in the library. When OneNote works on the same section
+through FSSHTTP while the view saves it, SharePoint weighs FSSHTTP's own
+locks against the WOPI lock, and how is not written down: a save may be
+refused (`locked`), or OneNote may have to merge it with its own edits -
+the log line and what OneNote shows afterwards tell which.
 
 ### "Verifying signature failed"
 
@@ -309,15 +307,13 @@ presentation shown in any number of meetings and reading views at once,
 of one version, is one LibreOffice. The presenter who opens the page last
 drives the meeting.
 
-**Caveat:** this server's broadcast could not be tested against a live Skype
-for Business deployment here (no SfB test harness in the build environment).
-Skype for Business Server Subscription Edition is a current on-premises
-product, so it is a supported target. The actions, endpoints and slide-sync
-protocol are tested between presenter and attendee sessions, and the pages
-in Chromium, with the script parsed as ECMAScript 5 (see the test suite) -
-but not in the Skype for Business client's browser itself, and whether
-your SfB build drives them has to be confirmed on your topology. Leave
-`EnableBroadcast` off until you have verified a meeting there.
+**Before you switch it on:** verify a meeting in your own Skype for
+Business topology, and leave `EnableBroadcast` off until you have. Skype
+for Business Server Subscription Edition is a current on-premises
+product, so it is a supported target. What is tested: the actions,
+endpoints and slide-sync protocol between presenter and attendee
+sessions, and the pages in Chromium, with the script parsed as
+ECMAScript 5 (see the test suite).
 
 ## Checking from the host side
 

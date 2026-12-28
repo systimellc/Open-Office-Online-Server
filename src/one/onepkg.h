@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * onepkg.h - reader and writer for the server packaging of a OneNote
  * section ([MS-ONESTORE] 2.7 and 2.8, over [MS-FSSHTTPB] 2.2.1).
@@ -231,8 +231,8 @@ typedef struct {
  *                      pset_old says;
  *   ONE_E_NOMEM        the zone cannot hold the new image.
  *
- * Not verified here: that SharePoint and OneNote accept the result. It is
- * read back by one_pkg_read; test on a copy of a notebook. */
+ * The result is read back by one_pkg_read; on a farm, try it on a copy of a
+ * notebook first. */
 unsigned int one_pkg_append(unsigned int zone, const struct dsc64$descriptor *file,
                             const struct dsc$descriptor_a *edits, one_rand_fn rnd,
                             struct dsc64$descriptor *out, const struct dsc$descriptor **why);

@@ -23,7 +23,7 @@
 # Not calls the source makes: what the compiler puts into an object by itself - the
 # probe of a large stack frame, the handler of __try/__except, the index of thread-local
 # storage.
-___chkstk_ms                                 app farm_net lokworker onehtml onemodel setup winplat
+___chkstk_ms                                 app descrip farm_net lokworker onehtml onemodel setup winplat
 __C_specific_handler                         lokworker
 _tls_index                                   vm_zone
 
@@ -221,6 +221,9 @@ TerminateJobObject                           editworker sandbox
 # itself. A fault report ends the process with RaiseFailFastException (a crash dump):
 # the product's (dsc) and VMSRT's report of a program error (fatal, vrt$$fatal) -
 # fatal's abort is the fallback behind it, vm_zone's the end of a zone found damaged.
+# The environment of the process is asked for one variable, VRT_VM_CHECK, which
+# switches the checks of VMSRT's zones on (vm_zone, vrt$$env_value): the system's table,
+# not the C runtime's getenv.
 _exit                                        lokworker
 abort                                        fatal vm_zone
 CreateProcessAsUserW                         editworker sandbox
@@ -228,6 +231,7 @@ DeleteProcThreadAttributeList                editworker sandbox
 DuplicateHandle                              lokworker
 GetCurrentProcess                            dsc farm lokworker sandbox
 GetCurrentProcessId                          lokworker
+GetEnvironmentVariableA                      vm_zone
 GetExitCodeProcess                           sandbox
 InitializeProcThreadAttributeList            editworker sandbox
 RaiseFailFastException                       dsc fatal
@@ -289,7 +293,7 @@ GetFileInformationByHandle                   winplat
 GetFileInformationByHandleEx                 uncread
 GetFileSizeEx                                httpsys uncread winplat
 GetFileType                                  uncread winplat
-GetStdHandle                                 dsc lokworker setup winplat
+GetStdHandle                                 dsc fatal lokworker setup winplat
 GetVolumeInformationByHandleW                setup
 MoveFileExW                                  service winplat
 PeekNamedPipe                                editworker
@@ -298,7 +302,7 @@ RemoveDirectoryW                             winplat
 SetFileAttributesW                           winplat
 SHCreateDirectoryExW                         setup
 WriteConsoleW                                winplat
-WriteFile                                    dsc editworker httpclient lokworker setup uncread winplat winrnd
+WriteFile                                    dsc editworker fatal httpclient lokworker setup uncread winplat winrnd
 
 # ---- places ----------------------------------------------------------------
 # Where things are: the program's own path, the Windows directory, the folders for
@@ -411,13 +415,10 @@ PeekMessageW                                 lokworker(by-name)
 PostMessageW                                 lokworker(by-name)
 SetWindowLongPtrW                            lokworker(by-name)
 
-# ---- C runtime -------------------------------------------------------------
-# The C runtime, in vmsrt only (the product's own objects call none of it but _exit:
-# check_calls.py): the text of a diagnostic message - fatal's is the report of a
-# program error -, and the environment variables that switch the checks of the zones.
-__acrt_iob_func                              farm farm_lock fatal vm_zone
-fflush                                       farm
-fprintf                                      farm farm_lock fatal vm_zone
-getenv                                       vm_zone
-snprintf                                     farm vm_zone
-vsnprintf                                    vm_zone
+# (No section "C runtime" any more. Its entries were the C runtime's text routines
+# in vmsrt: fprintf, snprintf, vsnprintf, fflush, getenv and __acrt_iob_func, for
+# the text of a diagnostic message, of the farm's configuration and of its listing.
+# vmsrt's core lost them with 1.0.1910 and the farm's sources with 1.0.1920: every
+# text of vmsrt is put together by its own routines and handed to WriteFile (files,
+# above), and its one setting is read with GetEnvironmentVariableA (processes,
+# above). What vmsrt still calls of the C runtime is abort, the clock and errno.)

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
+/* SPDX-License-Identifier: GPL-3.0-only
  * Probe: dump every property of every object in a .onetoc2 so we can see which
  * property holds a register's display name and which holds its .one filename.
  * Libc harness. */

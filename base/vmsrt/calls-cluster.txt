@@ -1,0 +1,94 @@
+# Copyright (C) Bruli, 2026
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# calls-cluster.txt - every name the cluster's sources of VMSRT take from
+# outside the library on Linux beyond what the core takes (calls.txt), each
+# with its reason
+#
+# The cluster's sources are ast.c (ASTs), enq.c ($ENQ on the Linux DLM),
+# cmode.c (access modes and privileges) and the farm: farm.c, farm_lock.c,
+# farm_net.c, farm_crypto.c. They need what the core does not - threads,
+# signals, the lock manager, sockets - and nothing else: like the core they
+# call no routine of the C library that formats, parses, searches, copies
+# or allocates. "make check-syms" fails for every undefined name of any
+# object of the library that is neither VMSRT's own nor on a list.
+#
+# Up to the server's 1.0.1910 these sources were checked against a list of
+# forbidden names alone, and called snprintf (the name of a resource, the
+# farm's configuration and its listing, a message), fprintf and fflush (a
+# message to the standard error stream) and getenv with strtoul and strtol
+# (VRT_ASTLM, VRT_LOCKSPACE, VRT_SYNCSTS_USEC). 1.0.1920 replaced them with
+# the routines the core has for it (fatal.c, "the lines of text";
+# vm_zone.c, vrt$$env_value and vrt$$env_number).
+#
+# Two names here are services of the system that the C library answers
+# from files and servers, not single system calls: getgrnam (the group
+# database) and getaddrinfo (the names of hosts). There is no system call
+# in their place; what they return is the C library's memory, read and - for
+# getaddrinfo - given back at once.
+#
+# A new call needs a line here, where a review sees it.
+#
+#   name   reason      one name a line; # starts a comment
+
+# ---- threads (vrt_sys.h; ast.c, farm_lock.c, farm_net.c)
+pthread_create               a thread of VMSRT's own: the delivery of ASTs, the farm's dispatch and network threads
+pthread_attr_init            such a thread is started detached - it is never joined
+pthread_attr_setdetachstate  the same
+pthread_attr_destroy         the same
+pthread_sigmask              signals are blocked in VMSRT's threads, so that they stay with the program's; and around a change of mode (cmode.c)
+sigfillset                   the set of all signals, for that
+pthread_cond_init            a condition of the farm, which waits on the monotonic clock
+pthread_condattr_init        the same: the clock is an attribute of the condition
+pthread_condattr_setclock    the same (CLOCK_MONOTONIC: a change of the time of day must not shorten or stretch a wait)
+pthread_condattr_destroy     the same
+pthread_cond_wait            a thread waits for an AST to deliver, for a lock's completion, for an event of the farm
+pthread_cond_timedwait       the same with a limit: the wait of LCK$M_SYNCSTS for a completion that comes at once (enq.c)
+pthread_cond_broadcast       the threads that wait are told
+pthread_cond_signal          one of them is told
+clock_gettime                system call: the monotonic clock of the farm's timers, and the time of day a wait of enq.c ends at
+nanosleep                    system call: a thread of the farm lets a moment pass (vrt$$sleep_ms)
+
+# ---- the lock manager of Linux (enq.c; libdlm)
+dlm_open_lockspace           libdlm: the lock space of the program
+dlm_create_lockspace         libdlm: the same, where it does not exist yet
+dlm_ls_pthread_init          libdlm: its thread that delivers the completions
+dlm_ls_lock                  libdlm: $ENQ - a lock asked for or converted
+dlm_ls_unlock                libdlm: the cancel of a request that still waits (DLM_LKF_CANCEL)
+dlm_ls_unlock_wait           libdlm: $DEQ - the lock is gone when the call returns
+getgid                       system call: the group of the process, which is part of a resource's name (as the UIC group on OpenVMS)
+
+# ---- access modes and privileges (cmode.c)
+geteuid                      system call: root holds every privilege
+getegid                      system call: the group of the process, among those that give a privilege
+getgroups                    system call: its other groups
+getgrnam                     the system's group database: the group "vms_<privilege>" whose members hold that privilege (see above)
+sigaction                    the handler of a fault inside $CMKRNL or $CMEXEC, which returns a status in place of ending the process
+sigemptyset                  the signal sets for that handler and for a change of mode
+sigaddset                    the signals that are blocked while the mode is changed
+__sigsetjmp                  where such a fault returns to (sigsetjmp): a jump, asynchronous by its nature
+siglongjmp                   the return there, out of the handler
+__longjmp_chk                the same through the compiler's check of the stack (_FORTIFY_SOURCE)
+signal                       a fault outside a change of mode: the system's own action is put back ...
+raise                        ... and the signal raised again, so that the process ends as it would have
+
+# ---- the end of a node (farm.c)
+_exit                        system call: a node that was removed from the farm ends at once (CLUEXIT), without the C library's exit handlers
+
+# ---- the farm's circuits (farm_net.c)
+socket                       system call: a circuit to another node, the listening socket, the wake-up socket
+bind                         system call: the address a node listens on
+listen                       system call: the same
+accept                       system call: a circuit another node opens
+connect                      system call: a circuit this node opens
+send                         system call: a message to a node
+recv                         system call: a message from a node
+__recv_chk                   the same call through the compiler's check of the buffer's length (_FORTIFY_SOURCE)
+poll                         system call: the thread waits for all its sockets at once
+__poll_chk                   the same call through the compiler's check of the array's length (_FORTIFY_SOURCE)
+fcntl                        system call: a socket does not block, and is closed on exec
+setsockopt                   system call: no delay of small messages (TCP_NODELAY); the listening address is taken again after a restart
+getsockopt                   system call: whether a connect that was begun has succeeded (SO_ERROR)
+getsockname                  system call: the port the system gave a socket
+getaddrinfo                  the system's resolver: the address of a node from the name or number in the configuration (see above)
+freeaddrinfo                 its list given back, as soon as the socket is made

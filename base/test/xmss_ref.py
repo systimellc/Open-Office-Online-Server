@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # XMSS and XMSS^MT in Python, transliterated from the reference
 # implementation of RFC 8391's authors (xmss-reference: hash.c, wots.c,

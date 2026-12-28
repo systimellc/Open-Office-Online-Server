@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # mkarchive.py - a source archive that builds as a version of its own
 #
@@ -121,7 +119,7 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description="a source archive with version numbers of its own")
     ap.add_argument("--rev", default="HEAD", help="the revision to archive (default: HEAD)")
-    ap.add_argument("--out", help="the zip file to write (default: wopisrv-<version>-<commit>.zip here)")
+    ap.add_argument("--out", help="the zip file to write (default: wopisrv-<version><label>-<commit>.zip here)")
     ap.add_argument("--root", default=os.path.dirname(here), help=argparse.SUPPRESS)
     args = ap.parse_args()
 
@@ -153,6 +151,13 @@ def main():
                  "the minor version (src/common/version.h); archives then count "
                  "from the top again" % (build, PIPELINE_FIRST))
     version = "%s.%s.%d" % (m.group(1), m.group(2), build)
+    # The label of the release (a candidate's "-rc1"; nothing for the
+    # release itself, and nothing in a revision from before there were
+    # labels) is in the tree already, and no stamp writes it: it is read for
+    # the archive's name and for the line printed about it, so that a
+    # candidate's archive says what it is before it is unpacked.
+    labelled = re.search(r'(?m)^#define[ \t]+WOPI_VERSION_LABEL[ \t]+"(-[a-z0-9.]+)"', header)
+    label = labelled.group(1) if labelled else ""
     values = {"{version}": version, "{rc}": "%s,%s,%d,0" % (m.group(1), m.group(2), build),
               "{commit}": commit[:12], "{productcode}": code("product", commit),
               # for the table of an older revision, which stamped the setup
@@ -161,7 +166,7 @@ def main():
     _, script = split_bom(files.get("tools/Set-BuildVersion.ps1", b""))
     stamp(files, edits_of(script.replace("\r\n", "\n")), values)
 
-    out = args.out or "wopisrv-%s-%s.zip" % (version, commit[:7])
+    out = args.out or "wopisrv-%s%s-%s.zip" % (version, label, commit[:7])
     stamp_time = time.gmtime(when)[:6]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         z.comment = commit.encode("ascii")
@@ -171,7 +176,7 @@ def main():
             info.external_attr = (0o100000 | (modes[name] & 0o777)) << 16
             z.writestr(info, files[name])
     print("%s" % out)
-    print("  Open Office Online Server %s (%s), %d files" % (version, commit[:12], len(files)))
+    print("  Open Office Online Server %s%s (%s), %d files" % (version, label, commit[:12], len(files)))
     print("  ProductCode %s" % values["{productcode}"])
 
 

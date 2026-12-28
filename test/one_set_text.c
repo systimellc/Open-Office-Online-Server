@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_set_text.c - change the text of runs of a OneNote section and save it,
  * for trying a saved section in OneNote or on SharePoint by hand. A developer

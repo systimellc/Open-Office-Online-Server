@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->
 <!-- wopisvc.vcxproj - wopisvc.exe, the Windows service (HTTP.sys, WinHTTP, CNG, sandbox, setup) -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">

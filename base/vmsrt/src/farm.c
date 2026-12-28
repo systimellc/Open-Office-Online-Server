@@ -52,7 +52,6 @@
  * until the commit; the lock manager then rebuilds (farm_lock.c).
  */
 #include "vrt_farm.h"
-#include <stdio.h>
 #include <stdlib.h>
 #ifndef _WIN32
 #include <unistd.h>
@@ -519,7 +518,7 @@ static size_t norm_password(const char *in, size_t n, char out[FARM_PWDLEN + 1])
 *       plen       size_t                      -               IN
 *       key        unsigned char[FARM_KEYLEN]  -               IN/OUT
 *
-* Side effects: Through vrt$$hkdf_sha256: changes buf.
+* Side effects: None.
 *
 * Change history:
 *
@@ -564,7 +563,7 @@ typedef struct {
 * Side effects: Changes g_dm.
 *               Through vrt$$named_zone: changes g_default_once,
 *               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
-*               may end the process.
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -876,25 +875,56 @@ static void cfg_balance(farm_cfg *c)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-28  Bruli       Claude       The text put together in lines of VMSRT's own, not by snprintf
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t cfg_write(const farm_cfg *c, char *out, size_t cap)
 {
-    size_t n;
+    /* The text, byte for byte what snprintf made of it - the nodes of a
+     * farm send it to each other, and a node keeps it and reads it again:
+     *
+     *   group=<n>;expected_votes=<n>;recnxinterval=<n>;timvcfail=<n>;version=<n>
+     *   ;node=<id>,<name>,<address>,<votes>        for every node, by its id
+     *
+     * every number in decimal, nothing padded. Each of the two pieces is
+     * put together in a line and added to out whole or not at all; a piece
+     * is far shorter than a line (the longest: a node's, with a name of
+     * FARM_NAMELEN and an address of FARM_ADDRLEN bytes), so no line cuts
+     * one. */
+    vrt$$line l;
+    size_t n = 0;
     unsigned int k;
-    int w = snprintf(out, cap, "group=%u;expected_votes=%u;recnxinterval=%u;timvcfail=%u;version=%u", c->group,
-                     c->expected, c->recnx, c->timvcfail, c->version);
-    if (w < 0 || (size_t) w >= cap) return 0;
-    n = (size_t) w;
-    for (k = 1; k <= FARM_MAXNODE; k++) {
+    int fits;
+    l.n = 0;
+    vrt$$line_text(&l, "group=");
+    vrt$$line_num(&l, c->group, 10);
+    vrt$$line_text(&l, ";expected_votes=");
+    vrt$$line_num(&l, c->expected, 10);
+    vrt$$line_text(&l, ";recnxinterval=");
+    vrt$$line_num(&l, c->recnx, 10);
+    vrt$$line_text(&l, ";timvcfail=");
+    vrt$$line_num(&l, c->timvcfail, 10);
+    vrt$$line_text(&l, ";version=");
+    vrt$$line_num(&l, c->version, 10);
+    fits = vrt$$line_put(&l, out, cap);
+    if (fits) n = l.n;
+    for (k = 1; k <= FARM_MAXNODE && fits; k++) {
         if (!c->node[k].id) continue;
-        w = snprintf(out + n, cap - n, ";node=%u,%s,%s,%u", k, c->node[k].name, c->node[k].addr, c->node[k].votes);
-        if (w < 0 || (size_t) w >= cap - n) return 0;
-        n += (size_t) w;
+        l.n = 0;
+        vrt$$line_text(&l, ";node=");
+        vrt$$line_num(&l, k, 10);
+        vrt$$line_text(&l, ",");
+        vrt$$line_text(&l, c->node[k].name);
+        vrt$$line_text(&l, ",");
+        vrt$$line_text(&l, c->node[k].addr);
+        vrt$$line_text(&l, ",");
+        vrt$$line_num(&l, c->node[k].votes, 10);
+        fits = vrt$$line_put(&l, out + n, cap - n);
+        if (fits) n += l.n;
     }
-    return n;
+    return fits ? n : 0;
 }
 
 /*
@@ -951,7 +981,8 @@ static void cfg_of(const vrt$$farm *f, farm_cfg *c)
 *       cap        size_t       -               IN
 *
 * Side effects: Through vrt$$zalloc, vrt$$zfree: changes g_default_once, g_reg
-*               and t_zstatus; may end the process.
+*               and t_zstatus; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1040,9 +1071,9 @@ static void cfg_apply(vrt$$farm *f, const farm_cfg *c)
 *       n          size_t       -               IN
 *
 * Side effects: Through cfg_apply, vrt$$lock_post_text, vrt$$zalloc,
-*               vrt$$zfree: changes g_default_once, g_reg and t_zstatus; sends
-*               on the network; signals events or other threads; may end the
-*               process.
+*               vrt$$zfree: changes g_default_once, g_reg and t_zstatus; writes
+*               files, pipes or devices; sends on the network; signals events
+*               or other threads; may end the process.
 *
 * Change history:
 *
@@ -1326,22 +1357,29 @@ unsigned int vrt$$farm_dirnode(const vrt$$farm *f, const unsigned char *name, un
 *       node       char *       const           IN
 *
 * Side effects: Through vrt$$lock_post_text: changes g_default_once, g_reg and
-*               t_zstatus; signals events or other threads; may end the
-*               process.
+*               t_zstatus; writes files, pipes or devices; signals events or
+*               other threads; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-28  Bruli       Claude       The message put together in a line of VMSRT's own, not by snprintf
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void console(vrt$$farm *f, const char *text, const char *node)
 {
-    char line[160];
-    int n = snprintf(line, sizeof line, "%%CNXMAN, %s%s", text, node ? node : "");
-    if (n > 0) vrt$$lock_post_text(f, EV_MSG, line, (size_t) n < sizeof line ? (size_t) n : sizeof line - 1);
+    /* a message is at most 159 bytes, as it was in the buffer snprintf
+     * wrote it to: what is longer is cut there */
+    enum { MSG_MAX = 159 };
+    vrt$$line l;
+    l.n = 0;
+    vrt$$line_text(&l, "%CNXMAN, ");
+    vrt$$line_text(&l, text);
+    if (node) vrt$$line_text(&l, node);
+    vrt$$lock_post_text(f, EV_MSG, l.b, l.n < MSG_MAX ? l.n : MSG_MAX);
 }
 
 /*
@@ -1357,8 +1395,8 @@ static void console(vrt$$farm *f, const char *text, const char *node)
 *       state      int          -               IN
 *
 * Side effects: Through vrt$$cond_broadcast, vrt$$lock_post_watch: changes
-*               g_default_once, g_reg and t_zstatus; signals events or other
-*               threads; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; signals events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1428,7 +1466,8 @@ static farm_set reach_self(const vrt$$farm *f, uint64_t now)
 *       incarnation  uint64_t      -               IN
 *
 * Side effects: Through console: changes g_default_once, g_reg and t_zstatus;
-*               signals events or other threads; may end the process.
+*               writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -1463,7 +1502,8 @@ void vrt$$farm_vc_up(vrt$$farm *f, unsigned int id, uint64_t incarnation)
 *       id         unsigned int  -               IN
 *
 * Side effects: Through console: changes g_default_once, g_reg and t_zstatus;
-*               signals events or other threads; may end the process.
+*               writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -1500,7 +1540,8 @@ void vrt$$farm_vc_down(vrt$$farm *f, unsigned int id)
 *       now        uint64_t      -               IN
 *
 * Side effects: Through vrt$$net_send: changes g_default_once, g_reg and
-*               t_zstatus; sends on the network; may end the process.
+*               t_zstatus; writes files, pipes or devices; sends on the
+*               network; may end the process.
 *
 * Change history:
 *
@@ -1547,11 +1588,13 @@ static void send_hello(vrt$$farm *f, unsigned int to, uint64_t now)
 *               _exit).
 *               Calls f->cluexit and f->msg, which the caller passed: what they
 *               do is the caller's.
+*               Through vrt$$line_write: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-28  Bruli       Claude       The last line by vrt$$line_write, not by fprintf and fflush
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1575,8 +1618,14 @@ static void cluexit(vrt$$farm *f)
         d.dsc$a_pointer = (char *) text;
         f->msg(&d, f->prm);
     }
-    fprintf(stderr, "%s\n", text);
-    fflush(stderr);
+    {
+        /* to the standard error stream by the system's write: there is no
+         * stream of the C library to flush before the process ends */
+        vrt$$line l;
+        l.n = 0;
+        vrt$$line_text(&l, text);
+        vrt$$line_write(&l, 2);
+    }
 #ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), SS$_ABORT);
 #else
@@ -1600,8 +1649,9 @@ static void cluexit(vrt$$farm *f)
 *       b          farm_buf *    -               IN/OUT
 *
 * Side effects: Through cluexit, vrt$$net_send: changes g_default_once, g_reg
-*               and t_zstatus; starts, ends or controls processes and jobs;
-*               sends on the network; may end the process.
+*               and t_zstatus; writes files, pipes or devices; starts, ends or
+*               controls processes and jobs; sends on the network; may end the
+*               process.
 *
 * Change history:
 *
@@ -1729,8 +1779,8 @@ static unsigned int lowest(farm_set s)
 *       type       unsigned int  -               IN
 *
 * Side effects: Through vrt$$net_send, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; sends on the network; may
-*               end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; sends on the network; may end the process.
 *
 * Change history:
 *
@@ -1783,8 +1833,8 @@ static void send_proposal(vrt$$farm *f, unsigned int to, unsigned int type)
 *       now        uint64_t      -               IN
 *
 * Side effects: Through vrt$$farm_set_state, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; signals events or other
-*               threads; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; signals events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1835,8 +1885,9 @@ static void accept_local(vrt$$farm *f, uint64_t tn, farm_set s, farm_set keep, c
 *
 * Side effects: Through console, join_answer, vrt$$farm_set_state,
 *               vrt$$lock_drop_all, vrt$$lock_post_text, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; sends on the network;
-*               signals events or other threads; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; sends on the network; signals events or other threads;
+*               may end the process.
 *
 * Change history:
 *
@@ -1892,8 +1943,8 @@ static void left_farm(vrt$$farm *f)
 *
 * Side effects: Through apply_text, console, left_farm, vrt$$farm_set_state,
 *               vrt$$lock_commit, vrt$$zfree: changes g_default_once, g_reg and
-*               t_zstatus; sends on the network; signals events or other
-*               threads; may end the process.
+*               t_zstatus; writes files, pipes or devices; sends on the
+*               network; signals events or other threads; may end the process.
 *
 * Change history:
 *
@@ -1985,7 +2036,8 @@ void vrt$$farm_commit_local(vrt$$farm *f)
 *       n          size_t       -               IN
 *
 * Side effects: Through vrt$$zalloc, vrt$$zfree: changes g_default_once, g_reg
-*               and t_zstatus; may end the process.
+*               and t_zstatus; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -2031,8 +2083,9 @@ static farm_set keep_under(const vrt$$farm *f, farm_set s, const char *t, size_t
 *
 * Side effects: Through accept_local, console, keep_under, send_proposal,
 *               vrt$$farm_commit_local, vrt$$zfree: changes g_default_once,
-*               g_reg and t_zstatus; sends on the network; signals events or
-*               other threads; may end the process.
+*               g_reg and t_zstatus; writes files, pipes or devices; sends on
+*               the network; signals events or other threads; may end the
+*               process.
 *
 * Change history:
 *
@@ -2117,9 +2170,9 @@ static void coordinate(vrt$$farm *f, uint64_t now)
 *       b          farm_buf *    -               IN/OUT
 *
 * Side effects: Through accept_local, keep_under, vrt$$net_send, vrt$$zalloc,
-*               vrt$$zfree: changes g_default_once, g_reg and t_zstatus; sends
-*               on the network; signals events or other threads; may end the
-*               process.
+*               vrt$$zfree: changes g_default_once, g_reg and t_zstatus; writes
+*               files, pipes or devices; sends on the network; signals events
+*               or other threads; may end the process.
 *
 * Change history:
 *
@@ -2174,9 +2227,9 @@ static void on_proposal(vrt$$farm *f, unsigned int from, farm_buf *b)
 *
 * Side effects: Through apply_text, cluexit, vrt$$farm_commit_local,
 *               vrt$$zalloc, vrt$$zfree: changes g_default_once, g_reg and
-*               t_zstatus; starts, ends or controls processes and jobs; sends
-*               on the network; signals events or other threads; may end the
-*               process.
+*               t_zstatus; writes files, pipes or devices; starts, ends or
+*               controls processes and jobs; sends on the network; signals
+*               events or other threads; may end the process.
 *
 * Change history:
 *
@@ -2262,8 +2315,8 @@ static unsigned int find_name(const vrt$$farm *f, const char *name)
 *       n          size_t        -               IN
 *
 * Side effects: Through vrt$$net_join_reply, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; sends on the network; may
-*               end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; sends on the network; may end the process.
 *
 * Change history:
 *
@@ -2307,8 +2360,9 @@ static void join_reply(vrt$$farm *f, void *jl, unsigned int status, unsigned int
 *       id         unsigned int  -               IN
 *
 * Side effects: Through join_reply, vrt$$farm_cfg_text, vrt$$zalloc,
-*               vrt$$zfree: changes g_default_once, g_reg and t_zstatus; sends
-*               on the network; may end the process.
+*               vrt$$zfree: changes g_default_once, g_reg and t_zstatus; writes
+*               files, pipes or devices; sends on the network; may end the
+*               process.
 *
 * Change history:
 *
@@ -2384,7 +2438,8 @@ static unsigned int join_check(const vrt$$farm *f, const char *name, const char 
 *       c          farm_cfg *   -               IN/OUT
 *
 * Side effects: Through vrt$$zalloc, vrt$$zfree: changes g_default_once, g_reg
-*               and t_zstatus; may end the process.
+*               and t_zstatus; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -2428,7 +2483,8 @@ static void cfg_change_set(vrt$$farm *f, farm_cfg *c)
 *       addr       char *       const           IN
 *
 * Side effects: Through cfg_change_set, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -2472,7 +2528,8 @@ static void cfg_change_add(vrt$$farm *f, const char *name, const char *addr)
 *       name       char *       const           IN
 *
 * Side effects: Through cfg_change_set, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg and t_zstatus; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -2517,8 +2574,8 @@ static void cfg_change_remove(vrt$$farm *f, const char *name)
 *       len        size_t           -               IN
 *
 * Side effects: Through join_answer, join_reply, vrt$$zalloc, vrt$$zfree:
-*               changes g_default_once, g_reg and t_zstatus; sends on the
-*               network; may end the process.
+*               changes g_default_once, g_reg and t_zstatus; writes files,
+*               pipes or devices; sends on the network; may end the process.
 *
 * Change history:
 *
@@ -2595,8 +2652,8 @@ void vrt$$farm_join_msg(vrt$$farm *f, void *jl, const unsigned char *msg, size_t
 *       f          vrt$$farm *  -               IN/OUT
 *       jl         void *       -               IN/OUT
 *
-* Side effects: Through vrt$$zfree: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through vrt$$zfree: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2637,7 +2694,8 @@ void vrt$$farm_join_gone(vrt$$farm *f, void *jl)
 *
 * Side effects: Through cfg_change_add, cfg_change_remove, join_answer,
 *               vrt$$net_send, vrt$$zfree: changes g_default_once, g_reg and
-*               t_zstatus; sends on the network; may end the process.
+*               t_zstatus; writes files, pipes or devices; sends on the
+*               network; may end the process.
 *
 * Change history:
 *
@@ -2695,8 +2753,9 @@ static void join_tick(vrt$$farm *f, uint64_t now)
 *
 * Side effects: Through apply_text, cfg_change_add, cfg_change_remove,
 *               vrt$$farm_cfg_text, vrt$$net_send, vrt$$zalloc and 1 more:
-*               changes g_default_once, g_reg and t_zstatus; sends on the
-*               network; signals events or other threads; may end the process.
+*               changes g_default_once, g_reg and t_zstatus; writes files,
+*               pipes or devices; sends on the network; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -2759,8 +2818,9 @@ static void on_cfg(vrt$$farm *f, unsigned int from, farm_buf *b)
 *
 * Side effects: Through on_cfg, on_commit, on_hello, on_proposal,
 *               vrt$$lock_recv: changes g_default_once, g_reg and t_zstatus;
-*               starts, ends or controls processes and jobs; sends on the
-*               network; signals events or other threads; may end the process.
+*               writes files, pipes or devices; starts, ends or controls
+*               processes and jobs; sends on the network; signals events or
+*               other threads; may end the process.
 *
 * Change history:
 *
@@ -2860,8 +2920,9 @@ static unsigned int votes_heard(const vrt$$farm *f, uint64_t now)
 *
 * Side effects: Through console, coordinate, join_tick, send_hello,
 *               vrt$$farm_set_state, vrt$$lock_balance and 3 more: changes
-*               g_default_once, g_reg and t_zstatus; sends on the network;
-*               signals events or other threads; may end the process.
+*               g_default_once, g_reg and t_zstatus; writes files, pipes or
+*               devices; sends on the network; signals events or other threads;
+*               may end the process.
 *
 * Change history:
 *
@@ -2922,7 +2983,7 @@ void vrt$$farm_tick(vrt$$farm *f, uint64_t now)
 *
 * Side effects: Through vrt$$zalloc, zone_get: changes g_default_once, g_dm,
 *               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2962,7 +3023,7 @@ unsigned int vrt$$farm_new(vrt$$farm **out)
 *       f          vrt$$farm *  -               IN/OUT
 *
 * Side effects: Through vrt$$farm_join_gone, vrt$$zfree: changes g_default_once
-*               and g_reg; may end the process.
+*               and g_reg; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2998,8 +3059,9 @@ void vrt$$farm_free(vrt$$farm *f)
 *               Through vrt$$farm_free, vrt$$farm_new,
 *               vrt$$lock_start_dispatch, vrt$$lock_stop_dispatch: changes
 *               g_default_once, g_fatal_entered, g_named, g_reg,
-*               g_strzone_once, g_zones and t_zstatus; starts threads; signals
-*               events or other threads; may end the process.
+*               g_strzone_once, g_zones and t_zstatus; writes files, pipes or
+*               devices; starts threads; signals events or other threads; may
+*               end the process.
 *
 * Change history:
 *
@@ -3065,11 +3127,11 @@ vrt$$farm *vrt$$farm_default(void)
 *       cfglen     size_t       -               IN
 *       password   char *       const           IN
 *
-* Side effects: Through cfg_apply, console, vrt$$farm_key,
-*               vrt$$lock_start_dispatch, vrt$$net_start, vrt$$zalloc and 1
-*               more: changes buf, g_default_once, g_net_once, g_reg and
-*               t_zstatus; starts threads; sends on the network; signals events
-*               or other threads; may end the process.
+* Side effects: Through cfg_apply, console, vrt$$lock_start_dispatch,
+*               vrt$$net_start, vrt$$zalloc, vrt$$zfree: changes
+*               g_default_once, g_net_once, g_reg and t_zstatus; writes files,
+*               pipes or devices; starts threads; sends on the network; signals
+*               events or other threads; may end the process.
 *
 * Change history:
 *
@@ -3131,8 +3193,9 @@ unsigned int vrt$$farm_run(vrt$$farm *f, const char *self_name, const char *cfg,
 *
 * Side effects: Through vrt$$farm_set_state, vrt$$lock_drop_all,
 *               vrt$$lock_stop_dispatch, vrt$$net_stop: changes g_default_once,
-*               g_reg and t_zstatus; sends on the network; signals events or
-*               other threads; may end the process.
+*               g_reg and t_zstatus; writes files, pipes or devices; sends on
+*               the network; signals events or other threads; may end the
+*               process.
 *
 * Change history:
 *
@@ -3202,7 +3265,8 @@ static long dsc_text(const struct dsc$descriptor *d, char *out, size_t cap)
 *       n          size_t            -               IN
 *
 * Side effects: Through str$copy_r: changes g_default_once, g_fatal_entered,
-*               g_reg, g_strzone_once and t_zstatus; may end the process.
+*               g_reg, g_strzone_once and t_zstatus; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -3240,7 +3304,8 @@ static unsigned int put_text(struct dsc$descriptor *d, const char *t, size_t n)
 *
 * Side effects: Through put_text, vrt$$zalloc, vrt$$zfree, zone_get: changes
 *               g_default_once, g_dm, g_fatal_entered, g_named, g_reg,
-*               g_strzone_once, g_zones and t_zstatus; may end the process.
+*               g_strzone_once, g_zones and t_zstatus; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -3326,10 +3391,11 @@ unsigned int vrt$farm_create(const struct dsc$descriptor *node, const struct dsc
 *       password   dsc$descriptor *  const           IN
 *       config     dsc$descriptor *  -               IN/OUT
 *
-* Side effects: Through put_text, vrt$$farm_key, vrt$$net_join, vrt$$zalloc,
-*               vrt$$zfree, zone_get: changes buf, g_default_once, g_dm,
-*               g_fatal_entered, g_named, g_net_once, g_reg, g_strzone_once and
-*               2 more; sends on the network; may end the process.
+* Side effects: Through put_text, vrt$$net_join, vrt$$zalloc, vrt$$zfree,
+*               zone_get: changes g_default_once, g_dm, g_fatal_entered,
+*               g_named, g_net_once, g_reg, g_strzone_once, g_zones and 1 more;
+*               writes files, pipes or devices; sends on the network; may end
+*               the process.
 *
 * Change history:
 *
@@ -3414,10 +3480,11 @@ unsigned int vrt$farm_join(const struct dsc$descriptor *node, const struct dsc$d
 *       config     dsc$descriptor *  const           IN
 *       password   dsc$descriptor *  const           IN
 *
-* Side effects: Through vrt$$farm_key, vrt$$net_join, vrt$$zalloc, vrt$$zfree,
-*               zone_get: changes buf, g_default_once, g_dm, g_fatal_entered,
-*               g_named, g_net_once, g_reg, g_strzone_once and 2 more; sends on
-*               the network; may end the process.
+* Side effects: Through vrt$$net_join, vrt$$zalloc, vrt$$zfree, zone_get:
+*               changes g_default_once, g_dm, g_fatal_entered, g_named,
+*               g_net_once, g_reg, g_strzone_once, g_zones and 1 more; writes
+*               files, pipes or devices; sends on the network; may end the
+*               process.
 *
 * Change history:
 *
@@ -3511,10 +3578,10 @@ unsigned int vrt$farm_leave(const struct dsc$descriptor *node, const struct dsc$
 * Side effects: Changes g_dm.
 *               Through vrt$$farm_free, vrt$$farm_new, vrt$$farm_run,
 *               vrt$$farm_stop_node, vrt$$zalloc, vrt$$zfree and 1 more:
-*               changes buf, g_default_once, g_fatal_entered, g_named,
-*               g_net_once, g_reg, g_strzone_once, g_zones and 1 more; starts
-*               threads; sends on the network; signals events or other threads;
-*               may end the process.
+*               changes g_default_once, g_fatal_entered, g_named, g_net_once,
+*               g_reg, g_strzone_once, g_zones and t_zstatus; writes files,
+*               pipes or devices; starts threads; sends on the network; signals
+*               events or other threads; may end the process.
 *
 * Change history:
 *
@@ -3579,8 +3646,8 @@ unsigned int vrt$farm_start(const struct dsc$descriptor *node, const struct dsc$
 *
 * Side effects: Changes g_dm.
 *               Through vrt$$farm_stop_node: changes g_default_once, g_reg and
-*               t_zstatus; sends on the network; signals events or other
-*               threads; may end the process.
+*               t_zstatus; writes files, pipes or devices; sends on the
+*               network; signals events or other threads; may end the process.
 *
 * Change history:
 *
@@ -3656,26 +3723,68 @@ static const char *state_name(int s)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-28  Bruli       Claude       The lines put together in lines of VMSRT's own, not by snprintf
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static size_t show_text(vrt$$farm *f, char *t, size_t cap)
 {
-    size_t n = 0;
+    /* The lines as snprintf wrote them:
+     *
+     *   Farm: node <name>, <state>, transition <n>, group <n>, EXPECTED_VOTES <n>, QUORUM <n>, votes <n>
+     *     <id> <name>          <address>              votes <n> <MEMBER or -> <circuit>
+     *
+     * a node's id right-aligned in two columns ("%2u"), its name in 15, its
+     * address in 40 and the membership in 6, left-aligned ("%-15s"); what
+     * is wider than its column is not cut. Every line ends with a line
+     * feed. A line that does not fit the caller's text is left out whole,
+     * and so are the lines behind it only if they do not fit either. */
+    vrt$$line l;
+    size_t n = 0, at;
     unsigned int k;
     uint64_t now = vrt$$mono_ms();
-    int w = snprintf(t, cap, "Farm: node %s, %s, transition %llu, group %u, EXPECTED_VOTES %u, QUORUM %u, votes %u\n",
-                     f->node[f->self].name, state_name(f->state), (unsigned long long) f->tn, f->group,
-                     f->expected_votes, vrt$$farm_quorum(f), votes_heard(f, now));
-    if (w > 0 && (size_t) w < cap) n = (size_t) w;
+    l.n = 0;
+    vrt$$line_text(&l, "Farm: node ");
+    vrt$$line_text(&l, f->node[f->self].name);
+    vrt$$line_text(&l, ", ");
+    vrt$$line_text(&l, state_name(f->state));
+    vrt$$line_text(&l, ", transition ");
+    vrt$$line_num(&l, f->tn, 10);
+    vrt$$line_text(&l, ", group ");
+    vrt$$line_num(&l, f->group, 10);
+    vrt$$line_text(&l, ", EXPECTED_VOTES ");
+    vrt$$line_num(&l, f->expected_votes, 10);
+    vrt$$line_text(&l, ", QUORUM ");
+    vrt$$line_num(&l, vrt$$farm_quorum(f), 10);
+    vrt$$line_text(&l, ", votes ");
+    vrt$$line_num(&l, votes_heard(f, now), 10);
+    vrt$$line_text(&l, "\n");
+    if (vrt$$line_put(&l, t, cap)) n = l.n;
     for (k = 1; k <= FARM_MAXNODE && n < cap; k++) {
         const farm_node *d = &f->node[k];
         if (!d->id) continue;
-        w = snprintf(t + n, cap - n, "  %2u %-15s %-40s votes %u %-6s %s\n", k, d->name, d->addr, d->votes,
-                     (f->members & FARM_BIT(k)) ? "MEMBER" : "-",
-                     k == f->self ? "this node" : d->link ? "circuit open" : "no circuit");
-        if (w > 0 && (size_t) w < cap - n) n += (size_t) w;
+        l.n = 0;
+        vrt$$line_text(&l, k < 10 ? "   " : "  ");
+        vrt$$line_num(&l, k, 10);
+        vrt$$line_text(&l, " ");
+        at = l.n;
+        vrt$$line_text(&l, d->name);
+        vrt$$line_pad(&l, at, 15);
+        vrt$$line_text(&l, " ");
+        at = l.n;
+        vrt$$line_text(&l, d->addr);
+        vrt$$line_pad(&l, at, 40);
+        vrt$$line_text(&l, " votes ");
+        vrt$$line_num(&l, d->votes, 10);
+        vrt$$line_text(&l, " ");
+        at = l.n;
+        vrt$$line_text(&l, (f->members & FARM_BIT(k)) ? "MEMBER" : "-");
+        vrt$$line_pad(&l, at, 6);
+        vrt$$line_text(&l, " ");
+        vrt$$line_text(&l, k == f->self ? "this node" : d->link ? "circuit open" : "no circuit");
+        vrt$$line_text(&l, "\n");
+        if (vrt$$line_put(&l, t + n, cap - n)) n += l.n;
     }
     return n;
 }
@@ -3693,8 +3802,9 @@ static size_t show_text(vrt$$farm *f, char *t, size_t cap)
 *
 * Side effects: Through put_text, vrt$$farm_default, vrt$$zalloc, vrt$$zfree:
 *               changes g_default_once, g_dm, g_fatal_entered, g_named, g_reg,
-*               g_strzone_once, g_zones and t_zstatus; starts threads; signals
-*               events or other threads; may end the process.
+*               g_strzone_once, g_zones and t_zstatus; writes files, pipes or
+*               devices; starts threads; signals events or other threads; may
+*               end the process.
 *
 * Change history:
 *
@@ -3742,10 +3852,11 @@ unsigned int vrt$farm_show(struct dsc$descriptor *text)
 *       password   dsc$descriptor *  const           IN
 *       text       dsc$descriptor *  -               IN/OUT
 *
-* Side effects: Through put_text, vrt$$farm_key, vrt$$net_join, vrt$$zalloc,
-*               vrt$$zfree, zone_get: changes buf, g_default_once, g_dm,
-*               g_fatal_entered, g_named, g_net_once, g_reg, g_strzone_once and
-*               2 more; sends on the network; may end the process.
+* Side effects: Through put_text, vrt$$net_join, vrt$$zalloc, vrt$$zfree,
+*               zone_get: changes g_default_once, g_dm, g_fatal_entered,
+*               g_named, g_net_once, g_reg, g_strzone_once, g_zones and 1 more;
+*               writes files, pipes or devices; sends on the network; may end
+*               the process.
 *
 * Change history:
 *
@@ -3827,8 +3938,8 @@ unsigned int vrt$farm_query(const struct dsc$descriptor *node, const struct dsc$
 *
 * Side effects: Through vrt$$farm_default: changes g_default_once, g_dm,
 *               g_fatal_entered, g_named, g_reg, g_strzone_once, g_zones and
-*               t_zstatus; starts threads; signals events or other threads; may
-*               end the process.
+*               t_zstatus; writes files, pipes or devices; starts threads;
+*               signals events or other threads; may end the process.
 *
 * Change history:
 *

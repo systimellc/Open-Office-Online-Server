@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 #
 # one_pack.py - a OneNote section (.one, as the desktop program writes it)
 # re-written in the server packaging that SharePoint keeps

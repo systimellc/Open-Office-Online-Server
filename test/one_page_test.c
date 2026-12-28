@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_page_test.c - a new page through cobalt (onepkg.c, one_pkg_new_page):
  * the Put Changes request that adds one to a section.

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_pkg_edit_test.c - pass three for the server packaging: edit a section
  * kept in SharePoint's form, save it (one_doc_save, which hands a packaged

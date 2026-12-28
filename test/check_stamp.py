@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Checks that every build gets version numbers of its own, as far as that
 # is possible without Windows.
@@ -87,7 +85,7 @@
 #
 #   python3 -I check_stamp.py      (run from the test directory)
 
-import io, os, re, subprocess, sys, tarfile, tempfile, zipfile
+import io, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -464,22 +462,46 @@ def main():
         # what a resource script uses - and the C-only part must be gone
         with open(os.path.join(tmp, "rc.c"), "w") as f:
             f.write('#include <stdio.h>\n#include "version.h"\n'
-                    "#if defined(WOPI_USER_AGENT) || defined(WOPI_VERSION_FULL) || defined(WOPI_WIDE)\n"
+                    "#if defined(WOPI_USER_AGENT) || defined(WOPI_VERSION_FULL) || defined(WOPI_WIDE) || "
+                    "defined(WOPI_VERSION_SHOWN)\n"
                     "#error the C-only part of version.h is visible to the resource compiler\n#endif\n"
                     "int main(void)\n{\n    static const int rc[] = { WOPI_VERSION_RC };\n"
                     '    printf("%s|%d.%d.%d.%d|%s\\n", WOPI_VERSION_STR, rc[0], rc[1], rc[2], rc[3],\n'
                     "           WOPI_PRODUCT_NAME);\n    return 0;\n}\n")
+        # The same header as a release candidate's tree has it: with a label
+        # in the one line no stamp writes. The release itself has none, and
+        # what a label does - and does not do - is to be seen whichever of the
+        # two this tree is.
+        cand = os.path.join(tmp, "candidate")
+        os.mkdir(cand)
+        as_candidate, labels = re.subn(r'(?m)^(#define[ \t]+WOPI_VERSION_LABEL[ \t]+)"[^"]*"', r'\1"-rc9"',
+                                       stamped_header)
+        with open(os.path.join(cand, "version.h"), "w", newline="") as f:
+            f.write(as_candidate)
+        shutil.copy(os.path.join(tmp, "c.c"), os.path.join(cand, "cand.c"))
         out = {}
-        for name, flags in (("c", []), ("rc", ["-DRC_INVOKED"])):
+        for name, at, flags in (("c", tmp, []), ("rc", tmp, ["-DRC_INVOKED"]), ("cand", cand, [])):
             exe = os.path.join(tmp, name)
-            p = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", tmp] + flags +
-                               ["-o", exe, os.path.join(tmp, name + ".c")], capture_output=True, text=True)
+            p = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", at] + flags +
+                               ["-o", exe, os.path.join(at, name + ".c")], capture_output=True, text=True)
             out[name] = (subprocess.run([exe], capture_output=True, text=True).stdout.strip()
                          if p.returncode == 0 else "does not compile: " + p.stderr.strip()[:300])
         dotted = "%s.%s.%s.0" % (major, minor, build)
-        check(out["c"] == "%s|%s|%s|%s (%s)|OpenOfficeOnlineServer/%s|%s" % (version, dotted, commit, version, commit,
-                                                                              version, code),
-              "the stamped version.h compiles and carries the stamped values (%s)" % out["c"])
+        # The label of the release (a candidate's "-rc1"; nothing for the
+        # release itself) is no stamped value: the tree has it, and the stamp
+        # leaves it alone ("the four lines changed, nothing else", above). It
+        # stands beside the number where a person reads the version, and not
+        # in what the server calls itself towards a host.
+        release = re.search(r'(?m)^#define[ \t]+WOPI_VERSION_LABEL[ \t]+"(-[a-z0-9.]+|)"', stamped_header)
+        release = release.group(1) if release else "no WOPI_VERSION_LABEL line"
+        check(out["c"] == "%s|%s|%s|%s%s (%s)|OpenOfficeOnlineServer/%s|%s" % (version, dotted, commit, version, release,
+                                                                                commit, version, code),
+              "the stamped version.h compiles and carries the stamped values, with the release's label beside the "
+              "number in the full version and not in the User-Agent (%s)" % out["c"])
+        check(labels == 1 and out["cand"] == "%s|%s|%s|%s-rc9 (%s)|OpenOfficeOnlineServer/%s|%s"
+              % (version, dotted, commit, version, commit, version, code),
+              "a release candidate's label (\"-rc9\" in that line) stands beside the number in the full version, "
+              "and the numbers and the User-Agent are as without it (%s)" % out["cand"])
         check(out["rc"] == "%s|%s|Open Office Online Server" % (version, dotted),
               "with RC_INVOKED it offers the resource scripts their three names only (%s)" % out["rc"])
 

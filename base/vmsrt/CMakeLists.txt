@@ -71,11 +71,10 @@ elseif(MSVC)
 endif()
 
 if(WIN32)
-    # getenv() is the only "insecure" CRT call the core makes (reading
-    # VRT_VM_CHECK). Its replacement _dupenv_s returns memory from malloc,
-    # which the core must not use, so the deprecation warning is silenced
-    # instead of switching.
-    target_compile_definitions(vmsrt_core PRIVATE _CRT_SECURE_NO_WARNINGS)
+    # No _CRT_SECURE_NO_WARNINGS for the core: it calls none of the C
+    # runtime's routines those warnings are about. VRT_VM_CHECK is read
+    # with GetEnvironmentVariableA (vm_zone.c, vrt$$env_value), not with getenv,
+    # and the lines the core writes go to WriteFile (fatal.c).
     # BCryptGenRandom (zone keys)
     target_link_libraries(vmsrt_core PUBLIC bcrypt)
 else()
@@ -94,7 +93,10 @@ set_target_properties(vmsrt_farm PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
 target_compile_definitions(vmsrt_farm PRIVATE VRT_FARM_DLM)
 target_link_libraries(vmsrt_farm PUBLIC vmsrt_core)
 if(WIN32)
-    target_compile_definitions(vmsrt_farm PRIVATE _CRT_SECURE_NO_WARNINGS)
+    # No _CRT_SECURE_NO_WARNINGS for the farm either: since the server's
+    # 1.0.1920 its sources call none of the C runtime's text routines (the
+    # configuration's text, the listing and the messages are put together
+    # with the core's line routines, fatal.c).
     target_link_libraries(vmsrt_farm PUBLIC ws2_32 bcrypt)
 endif()
 
@@ -102,17 +104,26 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(vrt_core_test test/vrt_core_test.c)
     target_link_libraries(vrt_core_test PRIVATE vmsrt_core)
+    # src: the test takes the internal routines it tests - the byte moves,
+    # the lines VMSRT says itself - from the library's own header
+    # (vrt_int.h), which no program that uses the library sees
+    target_include_directories(vrt_core_test PRIVATE src)
     if(WIN32)
         target_compile_definitions(vrt_core_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()
     add_test(NAME vrt_core COMMAND vrt_core_test)
 
-    # No object of the core may refer to the C library's memory or string
-    # functions. llvm-nm comes with LLVM for Windows (clang-cl).
+    # No object of the core may refer to the C library's memory, string or
+    # text functions. llvm-nm comes with LLVM for Windows (clang-cl).
     find_program(VMSRT_NM NAMES llvm-nm nm)
     if(VMSRT_NM)
         add_test(NAME check-syms
                  COMMAND ${CMAKE_COMMAND} -DNM=${VMSRT_NM} -DLIB=$<TARGET_FILE:vmsrt_core>
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_syms.cmake)
+        # the farm's library is held to the same names: its sources call no
+        # memory, string or text function of the C library either
+        add_test(NAME check-syms-farm
+                 COMMAND ${CMAKE_COMMAND} -DNM=${VMSRT_NM} -DLIB=$<TARGET_FILE:vmsrt_farm>
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_syms.cmake)
     else()
         message(WARNING "llvm-nm not found: check-syms test not registered")

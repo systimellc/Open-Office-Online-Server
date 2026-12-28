@@ -23,6 +23,19 @@
 # zone. A name counts when it ends a line of "nm -u" output and is preceded
 # by a blank or an underscore, which also covers 32-bit COFF names
 # (_memcpy) and DLL imports (__imp_memcpy).
+#
+# The library is the core or the farm (CMakeLists.txt runs this for each),
+# and both format, parse and write their text themselves (fatal.c, "the
+# lines of text"; vm_zone.c, vrt$$env_value): the C runtime's routines for
+# that are forbidden here too - by their own names and by the names the
+# Universal C Runtime's headers turn them into (__stdio_common_*,
+# __acrt_iob_func for stderr and stdout).
+#
+# This is a list of forbidden names, which catches what somebody thought
+# of. The list of everything that is allowed - every function the Windows
+# programs call, object by object, VMSRT's objects among them - is the
+# server's test/os_calls.txt (wincheck.sh); on Linux the core has its own
+# (calls.txt, make check-syms).
 
 if(NOT NM OR NOT LIB)
     message(FATAL_ERROR "usage: cmake -DNM=<nm> -DLIB=<library> -P check_syms.cmake")
@@ -35,6 +48,9 @@ if(NOT rc EQUAL 0)
 endif()
 
 set(forbidden "memcpy|memmove|memset|memcmp|memchr|strcpy|strncpy|strcat|strcmp|strncmp|strlen|strstr|strchr|strdup|malloc|calloc|realloc|free")
+string(APPEND forbidden "|fprintf|vfprintf|sprintf|snprintf|vsnprintf|sscanf|fopen|fgets|fclose|rewind|fflush|getenv")
+string(APPEND forbidden "|strtol|strtoul|strtoll|strtoull|atoi|atol")
+string(APPEND forbidden "|__stdio_common_vfprintf|__stdio_common_vsprintf|__stdio_common_vsscanf|__acrt_iob_func")
 string(REPLACE "\r" "" out "${out}")
 string(REPLACE "\n" ";" lines "${out}")
 set(bad "")
@@ -50,4 +66,4 @@ if(bad)
     string(REPLACE ";" "\n  " bad "${bad}")
     message(FATAL_ERROR "check-syms: forbidden references in ${LIB}:\n  ${bad}")
 endif()
-message(STATUS "check-syms: no C library memory/string functions referenced")
+message(STATUS "check-syms: no C library memory, string or text functions referenced")

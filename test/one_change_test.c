@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_change_test.c - the requests that change a page through cobalt
  * (onepkg.c, "changes to a page"; onepkg.h): made from a section's cobalt

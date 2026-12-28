@@ -60,6 +60,13 @@
  * new block), LIB$VERIFY_VM_ZONE (all blocks), LIB$SHOW_VM_ZONE,
  * VRT$VM_CHECK, and the STR$ routines for dynamic strings. A damaged
  * header or trailer yields LIB$_BADTAGVAL and the block is not touched.
+ * A block that is not allocated - free, or parked on a lookaside list -
+ * keeps the links of its list in its header and carries a keyed sum of
+ * its own. An entry of a list is examined, its place and its sum, before
+ * the allocator takes it, follows its links or merges it with a
+ * neighbour (fnode_ok, la_ok, neighbours_ok); one that does not pass
+ * yields LIB$_BADTAGVAL too, and nothing is read or written where its
+ * links point.
  * VRT_VM_CHECK=full verifies the whole zone on every LIB$GET/FREE_VM,
  * VRT_VM_CHECK=abort aborts the process on the first damaged block.
  *
@@ -89,10 +96,8 @@
  */
 #include "vrt_int.h"
 
-#include <stdio.h>
-#include <stdlib.h>
+#include <stdlib.h>         /* abort */
 #include <errno.h>
-#include <stdarg.h>
 #include <time.h>
 
 #ifdef _WIN32
@@ -101,10 +106,15 @@
 #pragma comment(lib, "bcrypt")       /* MinGW: link with -lbcrypt */
 #endif
 #else
+#include <fcntl.h>          /* open */
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <unistd.h>
 #include <sys/random.h>
+
+/* The environment of the process, as the system hands it to every program
+ * and as the program keeps it (vrt$$env_value below). */
+extern char **environ;
 
 #ifndef PR_SET_VMA
 #define PR_SET_VMA            0x53564d41
@@ -159,8 +169,11 @@ typedef struct blkhdr {
 } blkhdr;
 
 /*
- * A free block reuses its own data area for the list links and ends with a
- * footer (its size), so the next block can find its start when merging.
+ * A free block keeps the links of the free list in its header, where an
+ * allocated block has its requested size and its checksum, and ends with
+ * two words: a keyed sum of its address and its size (FSUM; fnode_ok says
+ * what it is for) and a footer, its size, so the next block can find its
+ * start when merging.
  */
 typedef struct fblk {             /* free block in the first-fit list   */
     size_t       head;
@@ -168,7 +181,7 @@ typedef struct fblk {             /* free block in the first-fit list   */
     uint32_t     magic;
     struct fblk *next;
     struct fblk *prev;
-} fblk;                           /* + size_t footer at the block end    */
+} fblk;                           /* + FSUM and FOOT at the block end    */
 
 /*
  * An area is one mapping. Its control data sits at the start of the mapping
@@ -228,6 +241,14 @@ static size_t          g_pagesize;
 #define HEAD(b)     (((blkhdr *) (b))->head)
 #define BSIZE(b)    (HEAD(b) & ~F_MASK)
 #define FOOT(b, s)  (*(size_t *) ((char *) (b) + (s) - sizeof(size_t)))
+/* The keyed sum of a free block, sixteen bytes before its end: the word in
+ * front of the footer, and aligned in every zone (a block's address and its
+ * size are multiples of the zone's alignment, which is at least 16). Both
+ * words lie where an allocated block has its trailer or the bytes behind
+ * it, never in the bytes a caller was given - what a free fill left there
+ * stays as it is. */
+#define FTAIL       16
+#define FSUM(b, s)  (*(uint64_t *) ((char *) (b) + (s) - FTAIL))
 
 /* ---- header / trailer --------------------------------------------- */
 /*
@@ -349,6 +370,152 @@ static void make_kname(char *out, const char *name)
     out[n] = '\0';
 }
 
+/* The room for the value of a setting VMSRT reads from the environment,
+ * with its NUL. Every one is a word or two ("memfd", "full,abort"); what
+ * does not fit is no setting of VMSRT's. */
+#define ENV_MAX 64
+
+/*
+* Function: vrt$$env_value
+*
+* Description: The value of the environment variable name into out (cap bytes,
+*              at least one; ended by a NUL). 1 if the process has a variable
+*              of that name whose value has at least one byte and fits. 0 if it
+*              has none, or one whose value is empty. -1 if it has one whose
+*              value does not fit: the caller decides what a value means that
+*              is longer than any it knows - no setting at all (the core's two,
+*              ENV_MAX) or a mistake that must not be passed over (the name of
+*              a lock space, enq.c). out is the empty string unless the answer
+*              is 1.
+*
+*              Why not getenv: it is a string search of the C library, and what
+*              VMSRT calls there is the system's interfaces alone (calls.txt).
+*              The environment is one of them.
+*
+*              Linux: "environ", the list of "NAME=value" strings every process
+*              is started with and keeps, gone through entry by entry. An entry
+*              is compared byte by byte up to its own end, never past it; the
+*              first entry of the name is the one, as with getenv. Not
+*              /proc/self/environ: the kernel shows there the memory the
+*              process was started with, and that is not the environment a
+*              program lives by - a server may write its process title over
+*              that memory and give its workers a list of its own.
+*
+*              Windows: GetEnvironmentVariableA, the system's table of the
+*              process - not the copy of it the C runtime makes at the start of
+*              a program, which is what getenv searches there.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       name       char *    const           IN
+*       out        char *    -               IN/OUT
+*       cap        size_t    -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: new, in place of getenv; the value into the caller's buffer
+*   2026-12-28  Bruli       Claude       Windows: GetEnvironmentVariableA
+*   2026-12-28  Bruli       Claude       No longer static (was env_value): ast.c and enq.c read their settings with it
+*   2026-12-28  Bruli       Claude       A value that does not fit is told apart from none (-1), for enq.c
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int vrt$$env_value(const char *name, char *out, size_t cap)
+{
+    size_t k = 0;
+    int answer = 0;
+#ifdef _WIN32
+    /* 0: no such variable, or an empty one. cap or more: the value does not
+     * fit - the system then returns the room it would need, and what out
+     * holds is not the value */
+    DWORD n = GetEnvironmentVariableA(name, out, (DWORD) cap);
+    if (n >= cap) answer = -1;
+    else if (n > 0) k = (size_t) n;
+#else
+    char **e = environ;
+    size_t nl = vrt$$strlen(name);
+    const char *v = NULL;
+    /* environ itself may be NULL: a program can be started with no
+     * environment at all */
+    while (e && *e && !v) {
+        const char *t = *e;
+        size_t i = 0;
+        while (i < nl && t[i] != '\0' && t[i] == name[i]) i++;
+        if (i == nl && t[i] == '=') v = t + i + 1;
+        e++;
+    }
+    if (v) {
+        size_t vl = vrt$$strlen(v);
+        if (vl >= cap) {
+            answer = -1;
+        } else {
+            vrt$$move(out, v, vl);
+            k = vl;
+        }
+    }
+#endif
+    out[k] = '\0';
+    if (k > 0) answer = 1;
+    return answer;
+}
+
+/*
+* Function: vrt$$env_number
+*
+* Description: The value of the environment variable name as a number into *v:
+*              1 if the process has the variable and its value is a decimal
+*              number that is at most max. 0 otherwise, and *v is then left as
+*              it is - the caller keeps what it had, so that a malformed
+*              setting never turns into a number nobody asked for (0 would be
+*              "no limit" for the AST quota).
+*
+*              A number is one to 23 digits and nothing else: no blank, no
+*              sign, no letter behind it. (strtoul and strtol, which read these
+*              settings before, also took blanks and a sign in front - and a
+*              minus sign made a large number of a small one.) The digits are
+*              read here: VMSRT uses no parsing routine of the C library.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       name       char *      const           IN
+*       max        uint64_t    -               IN
+*       v          uint64_t *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       New, in place of getenv with strtoul (ast.c) and strtol (enq.c)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int vrt$$env_number(const char *name, uint64_t max, uint64_t *v)
+{
+    char t[24];
+    uint64_t x = 0;
+    size_t i = 0;
+    int ok = vrt$$env_value(name, t, sizeof t) == 1;
+    while (ok && t[i] != '\0') {
+        /* a byte below '0' wraps to a large number, and is no digit either */
+        unsigned int d = (unsigned int) (unsigned char) t[i] - (unsigned int) '0';
+        /* x * 10 + d <= max, written as a comparison with what is left: the
+         * product cannot wrap */
+        ok = d <= 9 && d <= max && x <= (max - d) / 10;
+        if (ok) x = x * 10 + d;
+        i++;
+    }
+    if (ok) *v = x;
+    return ok;
+}
+
 #ifdef _WIN32
 /*
 * Function: nx_map
@@ -463,18 +630,20 @@ static pthread_once_t g_naming_once = PTHREAD_ONCE_INIT;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the setting read with env_value, not with getenv
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void naming_probe(void)
 {
-    const char *e = getenv("VRT_ZONE_NAMING");
+    char e[ENV_MAX];
+    int set = vrt$$env_value("VRT_ZONE_NAMING", e, sizeof e) == 1;
     size_t ps = pagesize();
     void *m;
     int fd;
-    if (e && vrt$$streq(e, "memfd")) { g_naming = NAME_MEMFD; return; }
-    if (e && vrt$$streq(e, "none")) { g_naming = NAME_NONE; return; }
+    if (set && vrt$$streq(e, "memfd")) { g_naming = NAME_MEMFD; return; }
+    if (set && vrt$$streq(e, "none")) { g_naming = NAME_NONE; return; }
     m = mmap(NULL, ps, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m != MAP_FAILED &&
         prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, (unsigned long) m, ps,
@@ -679,6 +848,52 @@ static void trailer_vals(const zone *z, const char *b, uint64_t n, uint64_t t[2]
 }
 
 /*
+* Function: list_sum
+*
+* Description: The keyed sum of a block that lies in one of zone z's lists: a
+*              free block of the free list (link 0), or a block parked on a
+*              lookaside list (link: what its link holds, the address of the
+*              block parked before it). It is made of the zone's key, the
+*              address of the block, its size and flags - without F_PINUSE,
+*              which the block in front changes - and the link, each in a round
+*              of its own: of two values that are only XORed into one round,
+*              one could be changed against the other so that the sum stayed
+*              the same.
+*
+*              What it is for: an allocated block has the checksum of its
+*              header (hdr_sum). A free or a parked block had none, and what a
+*              write past the end of the block in front of it made of its size
+*              or of its link was believed (fnode_ok has the whole of it). Like
+*              hdr_sum it is no cipher: who can read a sum and knows the
+*              address it belongs to can work the key out. It stops what a
+*              write alone can do.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    const           IN
+*       b          char *    const           IN
+*       link       uint64_t  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       New: a keyed sum for the blocks of the free list and the lookaside lists
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t list_sum(const zone *z, const char *b, uint64_t link)
+{
+    const blkhdr *h = (const blkhdr *) b;
+    uint64_t s = mix64((uint64_t) (uintptr_t) b ^ z->secret ^ 0x4C4953542153554DULL);   /* "LIST!SUM" */
+    s = mix64(s ^ (uint64_t) (h->head & ~F_PINUSE));
+    return mix64(s ^ link);
+}
+
+/*
 * Function: set_tags
 *
 * Description: Writes the header fields and the trailer of the allocated block
@@ -770,11 +985,13 @@ static int tags_bad(const zone *z, const char *b)
 *       kind       int       -               IN
 *
 * Side effects: Ends the process.
+*               Through vrt$$line_write: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the message built in a line of VMSRT's own, not by fprintf
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -784,8 +1001,16 @@ static void report_bad(zone *z, const char *b, int kind)
     z->bad_tags++;
     z->last_bad = (char *) b;
     if (z->check & CHK_ABORT) {
-        fprintf(stderr, "%%VRT-F-BADTAGVAL, zone \"%s\": %s of block %p damaged\n",
-                z->name, kind == 2 ? "trailer" : "header", (void *) (b + z->hdr));
+        /* %VRT-F-BADTAGVAL, zone "NAME": trailer of block 0x7F... damaged -
+         * the address is the one the caller holds (behind the header) */
+        vrt$$line l;
+        l.n = 0;
+        vrt$$line_text(&l, "%VRT-F-BADTAGVAL, zone \"");
+        vrt$$line_text(&l, z->name);
+        vrt$$line_text(&l, kind == 2 ? "\": trailer of block " : "\": header of block ");
+        vrt$$line_num(&l, (uint64_t) (uintptr_t) (b + z->hdr), 16);
+        vrt$$line_text(&l, " damaged");
+        vrt$$line_write(&l, 2);
         abort();
     }
 }
@@ -823,16 +1048,26 @@ static void set_hdr(zone *z, char *b, size_t head)
 }
 
 /*
-* Function: link_free
+* Function: make_free
 *
-* Description: Puts the free block at b at the head of zone z's list of free
-*              blocks.
+* Description: Makes the size bytes at b a free block of zone z and puts it at
+*              the head of the zone's list of free blocks: the header (pin:
+*              F_PINUSE if the block in front of it is in use, else 0), the
+*              keyed sum and the footer at its end (list_sum, FSUM, FOOT), and
+*              the links.
+*
+*              One routine for the three places where a free block comes into
+*              being - a new area, the rest of a block that was split, a block
+*              that is given back - so that none of them can leave the sum out:
+*              a free block without it is one the next LIB$GET_VM refuses.
 *
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       z          zone *    -               IN/OUT
 *       b          char *    -               IN/OUT
+*       size       size_t    -               IN
+*       pin        size_t    -               IN
 *
 * Side effects: None.
 *
@@ -840,13 +1075,17 @@ static void set_hdr(zone *z, char *b, size_t head)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       Was link_free: writes the header, the keyed sum and the footer as well
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static void link_free(zone *z, char *b)
+static void make_free(zone *z, char *b, size_t size, size_t pin)
 {
     fblk *f = (fblk *) b;
+    set_hdr(z, b, size | pin);
+    FSUM(b, size) = list_sum(z, b, 0);
+    FOOT(b, size) = size;
     f->prev = NULL;
     f->next = z->free_head;
     if (z->free_head) z->free_head->prev = f;
@@ -888,7 +1127,7 @@ static void unlink_free(zone *z, char *b)
 * Description: QUICK_FIT rounds the request to multiples of the zone's block
 *              size, so neighbouring sizes share one lookaside list (OpenVMS
 *              semantics). The minimum block must be able to hold the free-list
-*              node and footer once it is freed.
+*              node, its keyed sum and its footer once it is freed.
 *
 * Parameters:
 *
@@ -942,6 +1181,7 @@ static size_t block_size_for(zone *z, uint64_t nbytes)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       The area's one free block made by make_free, with its keyed sum
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -981,12 +1221,10 @@ static area *area_new(zone *z, size_t need)
     a->first = m + ahdr;
     bsz = (want - ahdr - z->hdr) & ~(z->align - 1);
     a->end = a->first + bsz;
-    set_hdr(z, a->first, bsz | F_PINUSE);
-    FOOT(a->first, bsz) = bsz;
     /* the sentinel at the end looks allocated: free() never merges past
      * the end of the area, and the verifier knows where the walk ends   */
     set_hdr(z, a->end, F_CINUSE);                     /* sentinel        */
-    link_free(z, a->first);
+    make_free(z, a->first, bsz, F_PINUSE);
     a->next = z->areas;
     z->areas = a;
     z->mapped += want;
@@ -1063,6 +1301,232 @@ static area *area_of(zone *z, const char *p)
 /* first fit                                                          */
 /* ================================================================== */
 /*
+ * A free block keeps the links of the free list in its header, sixteen
+ * bytes behind its start - where a write that runs past the end of the
+ * allocated block in front of it lands, right after the size. Links
+ * followed and rewritten as they stand would be an attacker's tool: a
+ * block whose two links were written over is taken out of a list with
+ * "prev->next = next; next->prev = prev" - a pointer of the writer's
+ * choosing stored at an address of the writer's choosing, by the next
+ * LIB$GET_VM, which then returns success. A size written over is as good:
+ * believed, it makes the allocator hand out a block that reaches into the
+ * blocks behind it. The header and trailer checks do not see either: they
+ * look at allocated blocks.
+ *
+ * So an entry of a list is examined before anything of it is used:
+ *
+ *   - a free block by fnode_ok: by ff_alloc for every node it comes to on
+ *     its walk, and by neighbours_ok for a free block next to one that is
+ *     being allocated, freed or verified - the blocks ff_free merges with;
+ *   - a parked block by la_ok: by LIB$GET_VM before it takes it from its
+ *     lookaside list;
+ *   - both by LIB$VERIFY_VM_ZONE and LIB$SHOW_VM_ZONE on their walks.
+ *
+ * An entry that does not pass is damage like a header written over: it is
+ * reported (LIB$_BADTAGVAL), counted, and nothing is read from or written
+ * to where its links point. It is examined where it lies, before it is
+ * taken out of its list, so that there is nothing to put back: a block
+ * that was taken and then found to lie next to damage used to be given
+ * back through ff_free, which merged it with the very neighbour that had
+ * not passed.
+ *
+ * Two things are asked of an entry. Its place: an address inside an area
+ * of the zone, a size that ends inside that area, and for a free block
+ * the two nodes it names, which must be free blocks themselves and name
+ * it in return. And its keyed sum (list_sum): the place alone can be
+ * imitated - a size with the matching number where the footer would lie,
+ * a whole node built in a block the writer was given - and the sum, which
+ * holds the zone's key and the block's address, cannot be made by someone
+ * who can only write. (Who can also read a sum can work the key out; that
+ * is said at list_sum.)
+ */
+/*
+* Function: fblk_ok
+*
+* Description: Is the memory at b a free block that zone z made? Its address
+*              first - aligned and inside an area of the zone - so that a link
+*              that points anywhere else is refused without reading what it
+*              points to; then its header (magic, zone, not in use, a size that
+*              is a block's and ends inside the area), the footer that repeats
+*              the size, and the keyed sum of address and size (list_sum). 1 if
+*              all of it holds, else 0. z->mtx held.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       New: a free block by itself, the first half of fnode_ok
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fblk_ok(zone *z, const char *b)
+{
+    const fblk *f = (const fblk *) b;
+    area *a = NULL;
+    size_t fs = 0;
+    int ok = !((uintptr_t) b & (z->align - 1));
+    if (ok) {
+        a = area_of(z, b);
+        ok = a != NULL;
+    }
+    if (ok) {
+        fs = f->head & ~F_MASK;
+        ok = f->magic == BLK_MAGIC && f->zone == z->id && !(f->head & (F_CINUSE | F_LOOKASIDE)) &&
+             fs >= z->minblk && !(fs & (z->align - 1)) && fs <= (size_t) (a->end - b) &&
+             FOOT(b, fs) == fs && FSUM(b, fs) == list_sum(z, b, 0);
+    }
+    return ok;
+}
+
+/*
+* Function: fnode_ok
+*
+* Description: Is f a free block of zone z (fblk_ok), and does the free list
+*              hold it where it says? The node before it must be a free block
+*              and name f as its next, the node behind it must be one and name
+*              f as its previous; the head of the list stands for a node
+*              without a previous. Each neighbour is examined like the node
+*              itself before it is read, so that what unlink_free will write -
+*              the two links that pass f by - goes into the link of a block
+*              this zone made, and nowhere else. 1 if all of it holds, else 0.
+*              z->mtx held.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       f          fblk *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: a node of the free list examined before its links are used
+*   2026-12-28  Bruli       Claude       The node and both neighbours must carry the zone's keyed sum (fblk_ok)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int fnode_ok(zone *z, const fblk *f)
+{
+    int ok = fblk_ok(z, (const char *) f);
+    if (ok && f->prev)
+        ok = fblk_ok(z, (const char *) f->prev) && f->prev->next == f;
+    else if (ok)
+        ok = z->free_head == f;
+    if (ok && f->next)
+        ok = fblk_ok(z, (const char *) f->next) && f->next->prev == f;
+    return ok;
+}
+
+/*
+ * Checking the neighbours on every get and free catches an overrun close
+ * to the call that caused it: an overflow of block A damages the header of
+ * the block after A, which is checked when either is used.
+ *
+ * It is also what makes ff_free safe. ff_free reads the header of the
+ * block behind the one it frees and, if that says "free", takes it out of
+ * the free list to merge with it; it does the same with a free block in
+ * front, which it finds by the size in that block's footer. Each of them
+ * is examined here first, as ff_free is going to use it - the end of the
+ * area as well: its header is what an overflow of the area's last block
+ * reaches, and written over so that it said "free" it was merged with
+ * like a block, through whatever stood where its links would be.
+ */
+/*
+* Function: neighbours_ok
+*
+* Description: The blocks at the two ends of block b of zone z: SS$_NORMAL if
+*              they are what ff_free may merge b with or leave alone,
+*              LIB$_BADTAGVAL (reported and counted) if one of them is not,
+*              LIB$_BADBLOADR if b lies in no area of the zone. b's own size
+*              has been examined by the caller - an allocated block's by its
+*              checksum (block_of), a free or a parked one's by fnode_ok or
+*              la_ok.
+*
+*              Behind b: the end of the area must still be marked as that; an
+*              allocated block must have intact tags (a parked one is not
+*              looked at - nothing merges with it); a free one must be a node
+*              the free list holds (fnode_ok). In front of b, if b's header
+*              says the block there is free: the size in that block's footer is
+*              held against the area before it is used to find the block, and
+*              the block must be a node of the free list of exactly that size.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       b          char *    -               IN/OUT
+*
+* Side effects: Through report_bad: writes files, pipes or devices; may end the
+*               process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: a free neighbour must be a node of the free list (fnode_ok)
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: the footer's size is held against the area at both ends
+*   2026-12-28  Bruli       Claude       The end of the area must still be marked as that: ff_free reads its header
+*   2026-12-28  Bruli       Claude       Stands before ff_alloc, which examines a block before it takes it
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static unsigned int neighbours_ok(zone *z, char *b)
+{
+    char *n = b + BSIZE(b);
+    area *a = area_of(z, b);
+    int k = 0;
+    if (!a) return LIB$_BADBLOADR;
+    if (n == a->end) {
+        /* the end of the area: in use and without a size, as area_new made
+         * it; F_PINUSE alone changes, with the block in front */
+        if (((blkhdr *) n)->magic != BLK_MAGIC || ((blkhdr *) n)->zone != z->id ||
+            (HEAD(n) & ~F_PINUSE) != F_CINUSE)
+            k = 1;
+    } else if (!(HEAD(n) & F_CINUSE)) {
+        /* a block that says it is free - a header written over with zeros
+         * says so too: ff_free would unlink it */
+        if (!fnode_ok(z, (const fblk *) n)) k = 1;
+    } else if (!(HEAD(n) & F_LOOKASIDE)) {
+        k = tags_bad(z, n);
+    }
+    if (k != 0) {
+        report_bad(z, n, k);
+        return LIB$_BADTAGVAL;
+    }
+    if (!(HEAD(b) & F_PINUSE)) {
+        size_t psz = *(size_t *) (b - sizeof(size_t));
+        char *pb;
+        /* The footer's size against the area first: b - psz must not leave
+         * it at either end. A huge psz wraps around to an address above b,
+         * which "pb < a->first" alone let through - and an address formed
+         * outside the area is one C does not define, whatever is done with
+         * it afterwards. */
+        if (psz < z->minblk || psz > (size_t) (b - a->first)) {
+            report_bad(z, b, 1);
+            return LIB$_BADTAGVAL;
+        }
+        pb = b - psz;
+        if (!fnode_ok(z, (const fblk *) pb) || BSIZE(pb) != psz) {
+            report_bad(z, pb, 1);
+            return LIB$_BADTAGVAL;
+        }
+    }
+    return SS$_NORMAL;
+}
+
+/*
 * Function: ff_alloc
 *
 * Description: First fit as LIB$K_VM_FIRST_FIT on OpenVMS. A block is split
@@ -1071,18 +1535,29 @@ static area *area_of(zone *z, const char *p)
 *              never leaves fragments that no request can use.
 *              LIB$M_VM_NO_EXTEND: no new area after the first one.
 *
+*              Every node of the free list is examined before its size or its
+*              links are used (fnode_ok), and the one that fits with the blocks
+*              at its two ends before it is taken out of the list
+*              (neighbours_ok). Damage ends the walk and is reported; NULL is
+*              returned with errno EFAULT, which get_common answers with
+*              LIB$_BADTAGVAL. The list is then as it was.
+*
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       z          zone *    -               IN/OUT
 *       bs         size_t    -               IN
 *
-* Side effects: None.
+* Side effects: Through neighbours_ok, report_bad: writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: every node examined before its size and links are used
+*   2026-12-28  Bruli       Claude       The block that fits examined with its neighbours before it is taken
+*   2026-12-28  Bruli       Claude       The rest of a split block made by make_free; a taken block loses its sum
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1092,19 +1567,36 @@ static char *ff_alloc(zone *z, size_t bs)
     for (;;) {
         fblk *f;
         for (f = z->free_head; f; f = f->next) {
-            size_t fs = f->head & ~F_MASK;
-            size_t pin = f->head & F_PINUSE;
+            size_t fs, pin;
             char *b = (char *) f;
+            /* before its size is believed and its links are followed or
+             * rewritten (see fnode_ok) */
+            if (!fnode_ok(z, f)) {
+                report_bad(z, b, 1);
+                errno = EFAULT;
+                return NULL;
+            }
+            fs = f->head & ~F_MASK;
+            pin = f->head & F_PINUSE;
             if (fs < bs) continue;
+            /* The block that fits, with the blocks at its two ends, while
+             * it still lies in the list: a block next to damage is never
+             * handed out, and one that was not taken does not have to be
+             * put back (neighbours_ok reports what it finds). */
+            if (!VRT$OK(neighbours_ok(z, b))) {
+                errno = EFAULT;
+                return NULL;
+            }
             unlink_free(z, b);
             if (fs - bs >= z->minblk) {
-                char *r = b + bs;
-                size_t rest = fs - bs;
-                set_hdr(z, r, rest | F_PINUSE);
-                FOOT(r, rest) = rest;
-                link_free(z, r);
+                /* the rest gets its sum where the whole block had its own */
+                make_free(z, b + bs, fs - bs, F_PINUSE);
                 set_hdr(z, b, bs | pin | F_CINUSE);
             } else {
+                /* the sum goes with the free block it stood for: left
+                 * behind, it would vouch for a header that was written
+                 * back to "free" */
+                FSUM(b, fs) = 0;
                 set_hdr(z, b, fs | pin | F_CINUSE);
                 HEAD(b + fs) |= F_PINUSE;
             }
@@ -1120,7 +1612,9 @@ static char *ff_alloc(zone *z, size_t bs)
 *
 * Description: Immediate coalescing with both neighbours: two free blocks are
 *              never adjacent. The verifier relies on this invariant (two
-*              adjacent free blocks mean damage).
+*              adjacent free blocks mean damage). The caller has examined both
+*              neighbours (neighbours_ok): what is merged with here is taken
+*              out of the free list by its links.
 *
 * Parameters:
 *
@@ -1134,6 +1628,7 @@ static char *ff_alloc(zone *z, size_t bs)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       The merged block made by make_free; the sum of a block merged in front ends
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1152,14 +1647,16 @@ static void ff_free(zone *z, char *b)
         size_t psz = *(size_t *) (b - sizeof(size_t));
         char *p = b - psz;
         unlink_free(z, p);
+        /* its sum would lie in the middle of the merged block and vouch
+         * for a header at p that was written back to the old size (the sum
+         * of a block merged from behind lies where the new one goes) */
+        FSUM(p, psz) = 0;
         sz += psz;
         pin = HEAD(p) & F_PINUSE;
         b = p;
     }
-    set_hdr(z, b, sz | pin);
-    FOOT(b, sz) = sz;
+    make_free(z, b, sz, pin);
     HEAD(b + sz) &= ~F_PINUSE;
-    link_free(z, b);
 }
 
 /* ================================================================== */
@@ -1214,6 +1711,61 @@ static lalist *la_find(zone *z, size_t bs, int create)
     return NULL;
 }
 
+/*
+* Function: la_ok
+*
+* Description: Is the memory at b a block parked on the lookaside list l of
+*              zone z? Its address first - aligned and inside an area of the
+*              zone - so that a link that points anywhere else is refused
+*              without reading what it points to. (An address that passes has
+*              its header in mapped memory: at the worst a part of it lies in
+*              the header that ends the area.) Then its header: magic, zone, in
+*              use and parked, a size the list holds that ends inside the area.
+*              Then the keyed sum of its address, its size and its link
+*              (list_sum), which release_block wrote when it parked the block.
+*              1 if all of it holds, else 0. z->mtx held.
+*
+*              One routine for the two that follow a lookaside list, LIB$GET_VM
+*              and the verifier: each asked this of a parked block in its own
+*              words, and the two did not ask the same.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       z          zone *    -               IN/OUT
+*       l          lalist *  const           IN
+*       b          char *    const           IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       New: a parked block examined in one place, with its size and keyed sum
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int la_ok(zone *z, const lalist *l, const char *b)
+{
+    const blkhdr *h = (const blkhdr *) b;
+    area *a = NULL;
+    size_t bs = 0;
+    int ok = !((uintptr_t) b & (z->align - 1));
+    if (ok) {
+        a = area_of(z, b);
+        ok = a != NULL;
+    }
+    if (ok) {
+        bs = h->head & ~F_MASK;
+        ok = h->magic == BLK_MAGIC && h->zone == z->id &&
+             (h->head & (F_CINUSE | F_LOOKASIDE)) == (F_CINUSE | F_LOOKASIDE) &&
+             bs >= l->bsize && !(bs & (z->align - 1)) && bs <= (size_t) (a->end - b) &&
+             h->hcheck == list_sum(z, b, (uint64_t) (uintptr_t) *(char *const *) (b + 16));
+    }
+    return ok;
+}
+
 /* ================================================================== */
 /* zone registry                                                      */
 /* ================================================================== */
@@ -1235,8 +1787,8 @@ static vrt$$once_t g_default_once = VRT$ONCE_INIT;
 *
 * Side effects: Changes g_default_zone.
 *               Through lib$create_vm_zone: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and g_zones; may end the
-*               process.
+*               g_fatal_entered, g_reg, g_strzone_once and g_zones; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1311,7 +1863,8 @@ static zone *zone_get(const unsigned int *zone_id, unsigned int *status)
 *       n          size_t            -               IN
 *
 * Side effects: Through str$analyze_sdesc: changes g_default_once,
-*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
+*               g_fatal_entered, g_reg and g_strzone_once; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -1366,13 +1919,16 @@ static void desc_text(const struct dsc$descriptor *d, char *out, size_t n)
 *
 * Side effects: Changes g_reg and g_zones.
 *               Through desc_text: changes g_default_once, g_fatal_entered and
-*               g_strzone_once; may end the process.
+*               g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-08  Bruli       Claude       A guard page behind the control block
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: ZONE_<id> built without snprintf; VRT_VM_CHECK by env_value
+*   2026-12-28  Bruli       Claude       The smallest block holds a free block's keyed sum beside its footer
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1429,11 +1985,21 @@ unsigned int lib$create_vm_zone(unsigned int *zone_id,
         vrt$$mutex_unlock(&g_reg);
         return LIB$_INSVIRMEM;
     }
-    if (!name[0]) snprintf(name, sizeof name, "ZONE_%u", id);
+    if (!name[0]) {
+        /* a zone without a name is called by its number: "ZONE_7" */
+        vrt$$line l;
+        size_t k;
+        l.n = 0;
+        vrt$$line_text(&l, "ZONE_");
+        vrt$$line_num(&l, id, 10);
+        k = l.n < sizeof name - 1 ? l.n : sizeof name - 1;
+        vrt$$move(name, l.b, k);
+        name[k] = '\0';
+    }
     make_kname(kname, name);
     {
-        /* "<kname, at most 70 bytes>:CTL" - assembled with MOVC, not snprintf:
-         * this is a string copy, and every string copy goes through MOVC5 */
+        /* "<kname, at most 70 bytes>:CTL" - assembled with MOVC: this is a
+         * string copy, and every string copy goes through MOVC5 */
         char ckname[81];
         size_t kl = vrt$$strlen(kname);
         if (kl > 70) kl = 70;
@@ -1458,8 +2024,8 @@ unsigned int lib$create_vm_zone(unsigned int *zone_id,
     z->align = align;
     z->hdr = align > HDR_MIN ? align : HDR_MIN;
     z->minblk = VRT$ALIGN_UP(z->hdr + TRAILER_LEN, align);
-    if (z->minblk < VRT$ALIGN_UP(sizeof(fblk) + sizeof(size_t), align))
-        z->minblk = VRT$ALIGN_UP(sizeof(fblk) + sizeof(size_t), align);
+    if (z->minblk < VRT$ALIGN_UP(sizeof(fblk) + FTAIL, align))
+        z->minblk = VRT$ALIGN_UP(sizeof(fblk) + FTAIL, align);
     /* GRND_NONBLOCK: a process must not stall at start-up for this key. If
      * no entropy is available yet (very early boot) or getrandom() is
      * missing or filtered, address and time still make the key differ
@@ -1475,9 +2041,11 @@ unsigned int lib$create_vm_zone(unsigned int *zone_id,
         z->secret = mix64((uint64_t) (uintptr_t) z ^ (uint64_t) time(NULL));
 #endif
     {
-        const char *c = getenv("VRT_VM_CHECK");
-        if (c && vrt$$contains(c, "full")) z->check |= CHK_FULL;
-        if (c && vrt$$contains(c, "abort")) z->check |= CHK_ABORT;
+        char c[ENV_MAX];
+        if (vrt$$env_value("VRT_VM_CHECK", c, sizeof c) == 1) {
+            if (vrt$$contains(c, "full")) z->check |= CHK_FULL;
+            if (vrt$$contains(c, "abort")) z->check |= CHK_ABORT;
+        }
     }
     z->qsize = qs;
     z->extend = (size_t) (extend_size && *extend_size ? *extend_size : 16) * PAGELET;
@@ -1629,62 +2197,14 @@ unsigned int lib$reset_vm_zone(const unsigned int *zone_id)
 static unsigned int verify_locked(zone *z);
 
 /*
- * Checking the neighbours on every get and free catches an overrun close
- * to the call that caused it: an overflow of block A damages the header of
- * the block after A, which is checked when either is used. The free
- * predecessor is checked because ff_free() would merge with it: a damaged
- * footer would otherwise make us merge with a wrong address.
- */
-/*
-* Function: neighbours_ok
-*
-* Description: neighbours of block b: next allocated block must be intact, a
-*              free predecessor must carry a valid header and footer
-*
-* Parameters:
-*
-*       Parameter  Datatype  const/volatile  Input/Output/Both
-*       z          zone *    -               IN/OUT
-*       b          char *    -               IN/OUT
-*
-* Side effects: Through report_bad: may end the process.
-*
-* Change history:
-*
-*   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
-*
-* Copyright: (C) Bruli, 2026
-*
-*/
-static unsigned int neighbours_ok(zone *z, char *b)
-{
-    char *n = b + BSIZE(b);
-    area *a = area_of(z, b);
-    int k;
-    if (!a) return LIB$_BADBLOADR;
-    if (n < a->end && (HEAD(n) & F_CINUSE) && !(HEAD(n) & F_LOOKASIDE) &&
-        (k = tags_bad(z, n)) != 0) {
-        report_bad(z, n, k);
-        return LIB$_BADTAGVAL;
-    }
-    if (!(HEAD(b) & F_PINUSE)) {
-        size_t psz = *(size_t *) (b - sizeof(size_t));
-        char *pb = b - psz;
-        if (pb < a->first || ((blkhdr *) pb)->magic != BLK_MAGIC ||
-            BSIZE(pb) != psz || (HEAD(pb) & F_CINUSE)) {
-            report_bad(z, pb, 1);
-            return LIB$_BADTAGVAL;
-        }
-    }
-    return SS$_NORMAL;
-}
-
-/*
  * The lookaside link is stored in the header (offset 16, the nbytes slot,
  * unused while the block is parked), not in the data: the free fill
  * pattern stays intact, and a write into a freed block's data cannot
- * redirect the list.
+ * redirect the list. Behind the link, where an allocated block has the
+ * checksum of its header, a parked block has the keyed sum of its address,
+ * its size and that link (list_sum): what a write past the end of the block
+ * in front made of the size or of the link is found before the block is
+ * taken (la_ok).
  */
 /*
 * Function: release_block
@@ -1703,6 +2223,7 @@ static unsigned int neighbours_ok(zone *z, char *b)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       A parked block gets the keyed sum of its address, its size and its link
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1713,6 +2234,7 @@ static void release_block(zone *z, char *b)
     if (l) {
         HEAD(b) |= F_LOOKASIDE;
         *(char **) (b + 16) = l->head;
+        ((blkhdr *) b)->hcheck = list_sum(z, b, (uint64_t) (uintptr_t) l->head);
         l->head = b;
         l->count++;
     } else {
@@ -1730,8 +2252,12 @@ static void release_block(zone *z, char *b)
 *              fixed-size zone); with full checking the zone is verified first.
 *              The block comes from a lookaside list where one has it, from the
 *              free list or a new area otherwise, and gets its header and
-*              trailer. SS$_NORMAL or the failure status (LIB$_BADBLOSIZ,
-*              LIB$_INSVIRMEM, the verification's).
+*              trailer. Whichever list it comes from, the entry and the blocks
+*              at its two ends are examined before it is taken (la_ok,
+*              fnode_ok, neighbours_ok): damage is answered with
+*              LIB$_BADTAGVAL, and the lists are then as they were. SS$_NORMAL
+*              or the failure status (LIB$_BADBLOSIZ, LIB$_BADTAGVAL,
+*              LIB$_PAGLIMEXC, LIB$_INSVIRMEM, the verification's).
 *
 * Parameters:
 *
@@ -1740,13 +2266,17 @@ static void release_block(zone *z, char *b)
 *       base       void *          -               IN/OUT
 *       zone_id    unsigned int *  const           IN
 *
-* Side effects: Through neighbours_ok, report_bad, verify_locked, zone_get:
-*               changes g_default_once and g_reg; may end the process.
+* Side effects: Through ff_alloc, neighbours_ok, report_bad, verify_locked,
+*               zone_get: changes g_default_once and g_reg; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: a damaged free list is LIB$_BADTAGVAL, not LIB$_INSVIRMEM
+*   2026-12-28  Bruli       Claude       A block is examined before it is taken, not put back after (ff_free merged)
+*   2026-12-28  Bruli       Claude       A parked block examined by la_ok: its zone, its size and its keyed sum too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1773,17 +2303,23 @@ static unsigned int get_common(uint64_t nbytes, void *base,
     }
     bs = z->alg == LIB$K_VM_FIXED ? z->fixed_bs : block_size_for(z, nbytes);
     l = la_find(z, bs, 0);
+    /* Whichever list the block comes from, it is examined where it lies -
+     * the entry, and the blocks at its two ends - before it is taken: a
+     * damaged entry must not route the allocator to an address of somebody's
+     * choosing, and a block next to damage is never handed out. Nothing is
+     * taken that would have to be put back (ff_alloc does the same for the
+     * free list). */
     if (l && l->head) {
         b = l->head;
-        /* check the parked block before following its link: a damaged list
-         * entry must not route the allocator to an arbitrary address. The
-         * area test comes first, so a wild link is refused without reading
-         * the memory it points to */
-        if (((uintptr_t) b & (z->align - 1)) || !area_of(z, b) ||
-            ((blkhdr *) b)->magic != BLK_MAGIC || !(HEAD(b) & F_LOOKASIDE)) {
+        if (!la_ok(z, l, b)) {
             report_bad(z, b, 1);
+            st = LIB$_BADTAGVAL;
+        } else {
+            st = neighbours_ok(z, b);
+        }
+        if (!VRT$OK(st)) {
             vrt$$mutex_unlock(&z->mtx);
-            return LIB$_BADTAGVAL;
+            return st;
         }
         l->head = *(char **) (b + 16);
         l->count--;
@@ -1791,17 +2327,16 @@ static unsigned int get_common(uint64_t nbytes, void *base,
     } else {
         errno = 0;
         b = ff_alloc(z, bs);
-    }
-    if (!b) {
-        vrt$$mutex_unlock(&z->mtx);
-        return (z->page_limit && errno == ENOSPC) ? LIB$_PAGLIMEXC
-                                                  : LIB$_INSVIRMEM;
-    }
-    /* never hand out a block next to damage: put it back and report */
-    if (!VRT$OK(st = neighbours_ok(z, b))) {
-        release_block(z, b);
-        vrt$$mutex_unlock(&z->mtx);
-        return st;
+        if (!b) {
+            /* EFAULT: ff_alloc came to a node of the free list that is
+             * none, or to a block next to damage - which must not be taken
+             * for a lack of memory: a program would free something and try
+             * again */
+            st = errno == EFAULT ? LIB$_BADTAGVAL
+                 : (z->page_limit && errno == ENOSPC) ? LIB$_PAGLIMEXC : LIB$_INSVIRMEM;
+            vrt$$mutex_unlock(&z->mtx);
+            return st;
+        }
     }
     set_tags(z, b, nbytes);
     z->gets++;
@@ -1833,7 +2368,8 @@ static unsigned int get_common(uint64_t nbytes, void *base,
 *       p          char *    const           IN
 *       pb         char **   -               OUT
 *
-* Side effects: Through report_bad: may end the process.
+* Side effects: Through report_bad: writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1880,7 +2416,8 @@ static unsigned int block_of(zone *z, const char *p, char **pb)
 *       zone_id    unsigned int *  const           IN
 *
 * Side effects: Through block_of, neighbours_ok, verify_locked, zone_get:
-*               changes g_default_once and g_reg; may end the process.
+*               changes g_default_once and g_reg; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -1950,7 +2487,8 @@ static unsigned int free_common(uint64_t nbytes, const void *base,
 *       nbytes        uint64_t        -               IN
 *
 * Side effects: Through block_of, neighbours_ok, zone_get: changes
-*               g_default_once and g_reg; may end the process.
+*               g_default_once and g_reg; writes files, pipes or devices; may
+*               end the process.
 *
 * Change history:
 *
@@ -1994,8 +2532,8 @@ static unsigned int check_common(const void *base_address, const unsigned int *z
 *       base_address  void *          const           IN
 *       zone_id       unsigned int *  const           IN
 *
-* Side effects: Through check_common: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through check_common: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2023,8 +2561,8 @@ unsigned int vrt$vm_check(const void *base_address, const unsigned int *zone_id)
 *       zone_id    unsigned int  -               IN
 *       p          void *        const           IN
 *
-* Side effects: Through vrt$vm_check: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through vrt$vm_check: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2053,8 +2591,8 @@ unsigned int vrt$$zcheck(unsigned int zone_id, const void *p)
 *       p          void *        const           IN
 *       n          uint64_t      -               IN
 *
-* Side effects: Through check_common: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through check_common: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2087,8 +2625,8 @@ unsigned int vrt$$zcheck_len(unsigned int zone_id, const void *p, uint64_t n)
 *       base_address     void *          -               IN/OUT
 *       zone_id          unsigned int *  const           IN
 *
-* Side effects: Through get_common: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through get_common: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2120,8 +2658,8 @@ unsigned int lib$get_vm(const int *number_of_bytes, void *base_address,
 *       base_address     void *          const           IN
 *       zone_id          unsigned int *  const           IN
 *
-* Side effects: Through free_common: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through free_common: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2151,8 +2689,8 @@ unsigned int lib$free_vm(const int *number_of_bytes, const void *base_address,
 *       base_address     void *          -               IN/OUT
 *       zone_id          unsigned int *  const           IN
 *
-* Side effects: Through get_common: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through get_common: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2181,8 +2719,8 @@ unsigned int lib$get_vm_64(const uint64_t *number_of_bytes, void *base_address,
 *       base_address     void *          const           IN
 *       zone_id          unsigned int *  const           IN
 *
-* Side effects: Through free_common: changes g_default_once and g_reg; may end
-*               the process.
+* Side effects: Through free_common: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2324,27 +2862,34 @@ unsigned int lib$free_vm_page(const unsigned int *number_of_pagelets,
 *                no two adjacent free blocks (coalescing is immediate);
 *                a free block's footer equals its size;
 *                the walk ends exactly at the sentinel;
-*                the free list holds as many blocks as the walk found, all in the zone;
-*                lookaside lists hold parked blocks of their size, counts match;
+*                the free list holds as many blocks as the walk found, each a free
+*                block with the zone's keyed sum, linked both ways (fnode_ok);
+*                lookaside lists hold parked blocks of their size with their
+*                keyed sums (la_ok), counts match;
 *                the number of allocated blocks matches the statistics.
 *              Broken structure returns LIB$_BADZONE (the zone cannot be
 *              trusted any more); intact structure with damaged tags returns
-*              LIB$_BADTAGVAL (some block was overrun). The list walks check
-*              every entry against the areas before reading it and stop after
-*              as many entries as the area walk found blocks, so a damaged link
-*              can neither fault nor loop.
+*              LIB$_BADTAGVAL (some block was overrun). The list walks examine
+*              every entry before they read through it - its address first,
+*              then the entry (fnode_ok, la_ok) -, read the link to the next
+*              one only from an entry that passed, and stop after as many
+*              entries as the area walk found blocks, so a damaged link can
+*              neither fault nor loop.
 *
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
 *       z          zone *    -               IN/OUT
 *
-* Side effects: Through report_bad: may end the process.
+* Side effects: Through report_bad: writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: a link is read only from an entry that passed (fault at -O0)
+*   2026-12-28  Bruli       Claude       Free blocks are examined with their keyed sum, parked blocks by la_ok
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2387,19 +2932,31 @@ static unsigned int verify_locked(zone *z)
         if (VRT$OK(st) && (b != a->end || !(HEAD(a->end) & F_CINUSE)))
             st = LIB$_BADZONE;
     }
-    for (f = z->free_head; f && VRT$OK(st); f = f->next) {
-        if (!area_of(z, (char *) f) || (f->head & F_CINUSE) || ++nfree_list > nblocks)
+    /* The free list. An entry is examined in full before anything is read
+     * through it (fnode_ok: its address, its header, footer and sum, and
+     * that both neighbours are free blocks of the zone that link back to
+     * it), and the link to the next entry is read only from one that
+     * passed. The step is not written as the third part of a for statement
+     * for that reason: there it runs after every pass through the body,
+     * also after the pass that found the entry to be no block of this zone
+     * - and read the link of whatever the entry was. */
+    f = z->free_head;
+    while (f && VRT$OK(st)) {
+        if (!fnode_ok(z, f) || ++nfree_list > nblocks)
             st = LIB$_BADZONE;
+        else
+            f = f->next;
     }
+    /* The lookaside lists, by the same rule and with the examination
+     * LIB$GET_VM makes before it takes a parked block (la_ok). */
     for (i = 0; i < MAX_LISTS && VRT$OK(st); i++) {
-        char *b;
+        char *b = z->la[i].head;
         uint64_t n = 0;
-        for (b = z->la[i].head; b; b = *(char **) (b + 16)) {
-            if (!area_of(z, b) || !(HEAD(b) & F_LOOKASIDE) ||
-                BSIZE(b) < z->la[i].bsize || ++n > nblocks) {
+        while (b && VRT$OK(st)) {
+            if (!la_ok(z, &z->la[i], b) || ++n > nblocks)
                 st = LIB$_BADZONE;
-                break;
-            }
+            else
+                b = *(char **) (b + 16);
         }
         if (n != z->la[i].count) st = LIB$_BADZONE;
     }
@@ -2421,7 +2978,7 @@ static unsigned int verify_locked(zone *z)
 *       zone_id    unsigned int *  const           IN
 *
 * Side effects: Through verify_locked, zone_get: changes g_default_once and
-*               g_reg; may end the process.
+*               g_reg; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2483,58 +3040,88 @@ unsigned int lib$find_vm_zone(unsigned int *context, unsigned int *zone_id)
     return SS$_NORMAL;
 }
 
-static unsigned int show_line(lib$vm_action_rtn act, void *arg,
-                              const char *fmt, ...)
-    VRT$PRINTF(3, 4);
+/*
+* Function: show_int
+*
+* Description: Appends the integer v, with its sign, to the line l. (The line's
+*              own routine writes numbers without a sign; an algorithm argument
+*              is an int and is shown as the caller gave it.)
+*
+* Parameters:
+*
+*       Parameter  Datatype     const/volatile  Input/Output/Both
+*       l          vrt$$line *  -               IN/OUT
+*       v          int          -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: new (was %d of vsnprintf)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void show_int(vrt$$line *l, int v)
+{
+    /* the magnitude as an unsigned number: -v has no value for the smallest
+     * int */
+    unsigned int m = v < 0 ? 0u - (unsigned int) v : (unsigned int) v;
+    if (v < 0) vrt$$line_text(l, "-");
+    vrt$$line_num(l, m, 10);
+}
 
 /*
-* Function: show_line
+* Function: show_out
 *
-* Description: One line of LIB$SHOW_VM_ZONE, formatted like printf: to the
-*              action routine act (with arg) as a string, or to the standard
-*              output if there is none. The line is cut to 255 characters.
-*              Returns the action routine's status.
+* Description: One line of LIB$SHOW_VM_ZONE goes where the caller wants it: to
+*              the action routine act (with arg) as a string, or to the
+*              standard output if there is none. The line is then empty, for
+*              the caller's next one.
+*
+*              st is the status of the whole listing so far. A line is handed
+*              out only while it is a success, and the action routine's answer
+*              becomes the new one: after the first line an action routine
+*              refuses, nothing more is given to it.
 *
 * Parameters:
 *
 *       Parameter  Datatype           const/volatile  Input/Output/Both
 *       act        lib$vm_action_rtn  -               IN
 *       arg        void *             -               IN/OUT
-*       fmt        char *             const           IN
-*       ...        ...                -               IN
+*       l          vrt$$line *        -               IN/OUT
+*       st         unsigned int *     -               IN/OUT
 *
 * Side effects: Calls act, which the caller passed: what that does is the
 *               caller's.
+*               Through vrt$$line_write: writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
-*   2026-12-05  Bruli       Claude       Header added
+*   2026-12-05  Bruli       Claude       Header added (as show_line, which formatted the line like printf)
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: takes the finished line (was show_line: vsnprintf, fprintf)
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: keeps the action routine's status, which was dropped
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static unsigned int show_line(lib$vm_action_rtn act, void *arg,
-                              const char *fmt, ...)
+static void show_out(lib$vm_action_rtn act, void *arg, vrt$$line *l, unsigned int *st)
 {
-    char buf[256];
-    va_list ap;
-    struct dsc$descriptor d;
-    int n;
-    va_start(ap, fmt);
-    n = vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    if (n < 0) n = 0;
-    if (n > (int) sizeof buf - 1) n = sizeof buf - 1;
-    if (!act) {
-        fprintf(stdout, "%s\n", buf);
-        return SS$_NORMAL;
+    if (VRT$OK(*st)) {
+        if (!act) {
+            vrt$$line_write(l, 1);
+        } else {
+            struct dsc$descriptor d;
+            d.dsc$w_length = (unsigned short) l->n;
+            d.dsc$b_dtype = DSC$K_DTYPE_T;
+            d.dsc$b_class = DSC$K_CLASS_S;
+            d.dsc$a_pointer = l->b;
+            *st = act(&d, arg);
+        }
     }
-    d.dsc$w_length = (unsigned short) n;
-    d.dsc$b_dtype = DSC$K_DTYPE_T;
-    d.dsc$b_class = DSC$K_CLASS_S;
-    d.dsc$a_pointer = buf;
-    return act(&d, arg);
+    l->n = 0;
 }
 
 /*
@@ -2543,7 +3130,13 @@ static unsigned int show_line(lib$vm_action_rtn act, void *arg,
 * Description: LIB$SHOW_VM_ZONE: describes the zone - its name, algorithm,
 *              sizes and, at higher detail levels, its areas and blocks - line
 *              by line to the action routine act, or to the standard output.
-*              SS$_NORMAL or the action routine's failure status.
+*              SS$_NORMAL or the action routine's failure status: the listing
+*              ends at the first line the action routine refuses.
+*
+*              Each line is put together here from its words and numbers
+*              (vrt_int.h, "a line of text"); addresses are written as 0x and
+*              upper-case hexadecimal digits, as in the report of a program
+*              error.
 *
 * Parameters:
 *
@@ -2553,12 +3146,16 @@ static unsigned int show_line(lib$vm_action_rtn act, void *arg,
 *       act           lib$vm_action_rtn  -               IN
 *       arg           void *             -               IN/OUT
 *
-* Side effects: Through zone_get: changes g_default_once and g_reg.
+* Side effects: Through show_out, zone_get: changes g_default_once and g_reg;
+*               writes files, pipes or devices.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the lines built without vsnprintf
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the action routine's failure status returned; it ends the listing
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.0: free-list entries examined (fnode_ok) before they are listed
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2572,67 +3169,124 @@ unsigned int lib$show_vm_zone(const unsigned int *zone_id,
     unsigned int st = SS$_NORMAL;
     zone *z = zone_get(zone_id, &st);
     int lvl = detail_level ? *detail_level : 1, i;
+    vrt$$line l;
     area *a;
 
     if (!z) return st;
+    l.n = 0;
     vrt$$mutex_lock(&z->mtx);
-    show_line(act, arg, "Zone Id = %u, Zone name = \"%s\" (kernel name %s)",
-              z->id, z->name, z->kname);
+    /* Zone Id = 3, Zone name = "NAME" (kernel name VMS:NAME) */
+    vrt$$line_text(&l, "Zone Id = ");
+    vrt$$line_num(&l, z->id, 10);
+    vrt$$line_text(&l, ", Zone name = \"");
+    vrt$$line_text(&l, z->name);
+    vrt$$line_text(&l, "\" (kernel name ");
+    vrt$$line_text(&l, z->kname);
+    vrt$$line_text(&l, ")");
+    show_out(act, arg, &l, &st);
     if (lvl >= 1) {
-        show_line(act, arg, "  Algorithm = LIB$K_VM_%s (argument %d), "
-                  "flags = %%X%02X, alignment = %zu",
-                  algn[z->alg], z->alg_arg, z->flags, z->align);
-        show_line(act, arg, "  Extend = %zu pagelets, initial = %zu, "
-                  "page limit = %zu, protection = RW, no execute",
-                  z->extend / PAGELET, z->initial / PAGELET,
-                  z->page_limit / PAGELET);
-        show_line(act, arg, "  Bytes mapped = %llu, in use = %llu in %llu blocks, "
-                  "gets = %llu, frees = %llu",
-                  (unsigned long long) z->mapped,
-                  (unsigned long long) z->inuse_bytes,
-                  (unsigned long long) z->inuse_blocks,
-                  (unsigned long long) z->gets, (unsigned long long) z->frees);
-        show_line(act, arg, "  Block header %zu bytes, trailer %d bytes, damaged "
-                  "blocks detected = %llu%s", z->hdr, TRAILER_LEN,
-                  (unsigned long long) z->bad_tags,
-                  (z->check & CHK_FULL) ? " (full check on every call)" : "");
+        /*   Algorithm = LIB$K_VM_FIRST_FIT (argument 0), flags = %X00, alignment = 16 */
+        vrt$$line_text(&l, "  Algorithm = LIB$K_VM_");
+        vrt$$line_text(&l, algn[z->alg]);
+        vrt$$line_text(&l, " (argument ");
+        show_int(&l, z->alg_arg);
+        vrt$$line_text(&l, "), flags = %X");
+        vrt$$line_hex(&l, z->flags, 2);
+        vrt$$line_text(&l, ", alignment = ");
+        vrt$$line_num(&l, z->align, 10);
+        show_out(act, arg, &l, &st);
+        /*   Extend = 16 pagelets, initial = 16, page limit = 0, protection = RW, no execute */
+        vrt$$line_text(&l, "  Extend = ");
+        vrt$$line_num(&l, z->extend / PAGELET, 10);
+        vrt$$line_text(&l, " pagelets, initial = ");
+        vrt$$line_num(&l, z->initial / PAGELET, 10);
+        vrt$$line_text(&l, ", page limit = ");
+        vrt$$line_num(&l, z->page_limit / PAGELET, 10);
+        vrt$$line_text(&l, ", protection = RW, no execute");
+        show_out(act, arg, &l, &st);
+        /*   Bytes mapped = 8192, in use = 100 in 1 blocks, gets = 1, frees = 0 */
+        vrt$$line_text(&l, "  Bytes mapped = ");
+        vrt$$line_num(&l, z->mapped, 10);
+        vrt$$line_text(&l, ", in use = ");
+        vrt$$line_num(&l, z->inuse_bytes, 10);
+        vrt$$line_text(&l, " in ");
+        vrt$$line_num(&l, z->inuse_blocks, 10);
+        vrt$$line_text(&l, " blocks, gets = ");
+        vrt$$line_num(&l, z->gets, 10);
+        vrt$$line_text(&l, ", frees = ");
+        vrt$$line_num(&l, z->frees, 10);
+        show_out(act, arg, &l, &st);
+        /*   Block header 32 bytes, trailer 16 bytes, damaged blocks detected = 0 */
+        vrt$$line_text(&l, "  Block header ");
+        vrt$$line_num(&l, z->hdr, 10);
+        vrt$$line_text(&l, " bytes, trailer ");
+        vrt$$line_num(&l, TRAILER_LEN, 10);
+        vrt$$line_text(&l, " bytes, damaged blocks detected = ");
+        vrt$$line_num(&l, z->bad_tags, 10);
+        if (z->check & CHK_FULL) vrt$$line_text(&l, " (full check on every call)");
+        show_out(act, arg, &l, &st);
         /* the walk trusts a block size only after magic and bounds, so a
          * damaged zone is reported, never walked out of its area */
-        for (a = z->areas; a; a = a->next) {
+        for (a = z->areas; a && VRT$OK(st); a = a->next) {
             char *b;
-            for (b = a->first; b < a->end; b += BSIZE(b)) {
+            for (b = a->first; b < a->end && VRT$OK(st); b += BSIZE(b)) {
                 int k;
                 if (((blkhdr *) b)->magic != BLK_MAGIC || BSIZE(b) < z->minblk ||
                     b + BSIZE(b) > a->end) {
-                    show_line(act, arg, "  DAMAGED structure at %p: walk of this area stopped",
-                              (void *) b);
+                    vrt$$line_text(&l, "  DAMAGED structure at ");
+                    vrt$$line_num(&l, (uint64_t) (uintptr_t) b, 16);
+                    vrt$$line_text(&l, ": walk of this area stopped");
+                    show_out(act, arg, &l, &st);
                     break;
                 }
                 if (!(HEAD(b) & F_CINUSE) || (HEAD(b) & F_LOOKASIDE)) continue;
-                if ((k = tags_bad(z, b)) != 0)
-                    show_line(act, arg, "  DAMAGED block %p: %s", (void *) (b + z->hdr),
-                              k == 2 ? "trailer overwritten" : "header overwritten");
+                if ((k = tags_bad(z, b)) != 0) {
+                    vrt$$line_text(&l, "  DAMAGED block ");
+                    vrt$$line_num(&l, (uint64_t) (uintptr_t) (b + z->hdr), 16);
+                    vrt$$line_text(&l, k == 2 ? ": trailer overwritten" : ": header overwritten");
+                    show_out(act, arg, &l, &st);
+                }
             }
         }
     }
     if (lvl >= 2)
-        for (a = z->areas; a; a = a->next)
-            show_line(act, arg, "  Area %p, %zu bytes%s", (void *) a->map,
-                      a->len, a->user_pages ? " (user get_page)" : " + guard page");
+        for (a = z->areas; a && VRT$OK(st); a = a->next) {
+            vrt$$line_text(&l, "  Area ");
+            vrt$$line_num(&l, (uint64_t) (uintptr_t) a->map, 16);
+            vrt$$line_text(&l, ", ");
+            vrt$$line_num(&l, a->len, 10);
+            vrt$$line_text(&l, a->user_pages ? " bytes (user get_page)" : " bytes + guard page");
+            show_out(act, arg, &l, &st);
+        }
     if (lvl >= 3) {
         /* bounded like the verifier: at most one entry per possible block */
         uint64_t max = z->mapped / z->minblk + 1, n = 0;
         fblk *f;
-        for (f = z->free_head; f && area_of(z, (char *) f) && n++ < max; f = f->next)
-            show_line(act, arg, "  Free block %p, %zu bytes", (void *) f,
-                      (size_t) (f->head & ~F_MASK));
-        for (i = 0; i < MAX_LISTS; i++)
-            if (z->la[i].count)
-                show_line(act, arg, "  Lookaside list %d: block size %zu, %llu blocks",
-                          i, z->la[i].bsize, (unsigned long long) z->la[i].count);
+        /* an entry is listed, and its link followed, only after it passed
+         * the examination the allocator makes (fnode_ok); the list ends at
+         * the first entry that does not */
+        for (f = z->free_head; f && fnode_ok(z, f) && n++ < max && VRT$OK(st); f = f->next) {
+            vrt$$line_text(&l, "  Free block ");
+            vrt$$line_num(&l, (uint64_t) (uintptr_t) f, 16);
+            vrt$$line_text(&l, ", ");
+            vrt$$line_num(&l, f->head & ~F_MASK, 10);
+            vrt$$line_text(&l, " bytes");
+            show_out(act, arg, &l, &st);
+        }
+        for (i = 0; i < MAX_LISTS && VRT$OK(st); i++)
+            if (z->la[i].count) {
+                vrt$$line_text(&l, "  Lookaside list ");
+                show_int(&l, i);
+                vrt$$line_text(&l, ": block size ");
+                vrt$$line_num(&l, z->la[i].bsize, 10);
+                vrt$$line_text(&l, ", ");
+                vrt$$line_num(&l, z->la[i].count, 10);
+                vrt$$line_text(&l, " blocks");
+                show_out(act, arg, &l, &st);
+            }
     }
     vrt$$mutex_unlock(&z->mtx);
-    return SS$_NORMAL;
+    return VRT$OK(st) ? SS$_NORMAL : st;
 }
 
 /*
@@ -2746,24 +3400,193 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
     return (areas == ok) ? SS$_NORMAL : SS$_ABORT;
 }
 #else
+/* ---- the kernel's table of this process's mappings ---------------------- */
+/*
+ * /proc/self/maps, one line a mapping (proc(5)):
+ *
+ *   7f3a5c000000-7f3a5c021000 rw-p 00000000 00:00 0      [anon:VMS:NAME]
+ *
+ * It is read with the system calls - open, read, lseek, close - and taken
+ * apart here: two hexadecimal addresses with '-' between them, a blank,
+ * the permissions. Up to the server's 1.0.1900 this was fopen, fgets and
+ * sscanf: a stream of the C library with a buffer from its heap, and its
+ * parser, in the one library whose business is to do without them.
+ *
+ * What is read at a time lies on the caller's stack, in a block of fixed
+ * size; a line that is longer than the caller's buffer is cut and read to
+ * its end, so the next line starts where it should.
+ */
+typedef struct {
+    int    fd;
+    char   buf[4096];       /* what one read brought                  */
+    size_t have, pos;       /* how much of it, and how far it is used */
+} maps_rd;
+
+/*
+* Function: maps_getline
+*
+* Description: The next line of the table into line (len bytes, at least 1):
+*              without its line end, ended by a NUL, cut if it is longer. 1 if
+*              there was a line, 0 at the end of the table or when it cannot be
+*              read - the caller then finds no mapping, which is a failed check
+*              and never a passed one.
+*
+* Parameters:
+*
+*       Parameter  Datatype   const/volatile  Input/Output/Both
+*       r          maps_rd *  -               IN/OUT
+*       line       char *     -               OUT
+*       len        size_t     -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: new (was fgets on a stream of the C library)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int maps_getline(maps_rd *r, char *line, size_t len)
+{
+    size_t n = 0;
+    int got = 0, end = 0;
+    while (!end) {
+        if (r->pos < r->have) {
+            char c = r->buf[r->pos++];
+            got = 1;
+            if (c == '\n') end = 1;
+            else if (n + 1 < len) line[n++] = c;
+        } else {
+            ssize_t k = read(r->fd, r->buf, sizeof r->buf);
+            if (k > 0) {
+                r->have = (size_t) k;
+                r->pos = 0;
+            } else if (k == 0 || errno != EINTR) {
+                /* the end of the table, or the system refuses to show it;
+                 * a read it only interrupted is made again */
+                end = 1;
+            }
+        }
+    }
+    line[n] = '\0';
+    return got;
+}
+
+/*
+* Function: maps_hex
+*
+* Description: Reads a hexadecimal number at *p into *v and leaves *p behind
+*              its last digit. 1 if there was a number that fits: at least one
+*              digit, and no more than an unsigned long has.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       p          char **          const           IN/OUT
+*       v          unsigned long *  -               OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: new (was %lx of sscanf)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int maps_hex(const char **p, unsigned long *v)
+{
+    const char *s = *p;
+    unsigned long x = 0;
+    int digits = 0, d = 0;
+    while (d >= 0) {
+        char c = *s;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else d = -1;
+        if (d >= 0) {
+            x = (x << 4) | (unsigned long) d;
+            digits++;
+            s++;
+        }
+    }
+    *p = s;
+    *v = x;
+    return digits >= 1 && digits <= 2 * (int) sizeof x;
+}
+
+/*
+* Function: maps_parse
+*
+* Description: Takes a line of the table apart: the start and the end of the
+*              mapping into *lo and *hi, its permissions ("rw-p", "---p" ...)
+*              into perms, which has 8 bytes and is zero behind the characters
+*              found. 1 if the line has the form "lo-hi perms"; a line of
+*              another form is no mapping.
+*
+* Parameters:
+*
+*       Parameter  Datatype         const/volatile  Input/Output/Both
+*       line       char *           const           IN
+*       lo         unsigned long *  -               OUT
+*       hi         unsigned long *  -               OUT
+*       perms      char *           -               IN/OUT
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: new (was sscanf, which left perms unset behind a short word)
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static int maps_parse(const char *line, unsigned long *lo, unsigned long *hi, char *perms)
+{
+    const char *p = line;
+    size_t k = 0;
+    int ok = maps_hex(&p, lo) && *p == '-';
+    if (ok) {
+        p++;
+        ok = maps_hex(&p, hi) && *p == ' ';
+    }
+    /* all eight bytes: the caller looks at the first four whatever was found */
+    vrt$$fill(perms, 0, 8);
+    if (ok) {
+        while (*p == ' ') p++;
+        while (k < 7 && p[k] != '\0' && p[k] != ' ') {
+            perms[k] = p[k];
+            k++;
+        }
+        ok = k > 0;
+    }
+    return ok;
+}
+
 /*
 * Function: maps_line
 *
 * Description: The line of /proc/self/maps whose range holds addr: its start
 *              and end, its permissions ("rw-p", "---p" ...) and the whole line
 *              (for the name at its end). 1 if there is one, 0 if addr is not
-*              mapped.
+*              mapped. The table is read from its first line for every address:
+*              it is the kernel's answer at this moment, not a copy kept here.
 *
 * Parameters:
 *
 *       Parameter  Datatype         const/volatile  Input/Output/Both
-*       f          FILE *           -               IN/OUT
+*       fd         int              -               IN
 *       addr       unsigned long    -               IN
-*       lo         unsigned long *  -               IN/OUT
+*       lo         unsigned long *  -               OUT
 *       hi         unsigned long *  -               IN/OUT
 *       perms      char *           -               IN/OUT
-*       line       char *           -               IN/OUT
-*       len        int              -               IN
+*       line       char *           -               OUT
+*       len        size_t           -               IN
 *
 * Side effects: None.
 *
@@ -2771,19 +3594,24 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the guard checked on Linux too)
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the table read with lseek and read, taken apart by maps_parse
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int maps_line(FILE *f, unsigned long addr, unsigned long *lo, unsigned long *hi,
-                     char *perms, char *line, int len)
+static int maps_line(int fd, unsigned long addr, unsigned long *lo, unsigned long *hi,
+                     char *perms, char *line, size_t len)
 {
-    rewind(f);
-    while (fgets(line, len, f)) {
-        if (sscanf(line, "%lx-%lx %7s", lo, hi, perms) != 3) continue;
-        if (addr >= *lo && addr < *hi) return 1;
+    maps_rd r;
+    int found = 0;
+    r.fd = fd;
+    r.have = 0;
+    r.pos = 0;
+    if (lseek(fd, 0, SEEK_SET) == 0) {
+        while (!found && maps_getline(&r, line, len))
+            found = maps_parse(line, lo, hi, perms) && addr >= *lo && addr < *hi;
     }
-    return 0;
+    return found;
 }
 
 /*
@@ -2800,7 +3628,7 @@ static int maps_line(FILE *f, unsigned long addr, unsigned long *lo, unsigned lo
 * Parameters:
 *
 *       Parameter  Datatype  const/volatile  Input/Output/Both
-*       f          FILE *    -               IN/OUT
+*       fd         int       -               IN
 *       base       char *    const           IN
 *       len        size_t    -               IN
 *       name       char *    const           IN
@@ -2812,22 +3640,23 @@ static int maps_line(FILE *f, unsigned long addr, unsigned long *lo, unsigned lo
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-08  Bruli       Claude       New (the guard checked on Linux too)
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the table by its file descriptor, not by a stream
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static int guarded_rw(FILE *f, const char *base, size_t len, const char *name, int guard)
+static int guarded_rw(int fd, const char *base, size_t len, const char *name, int guard)
 {
     char line[512], perms[8];
     unsigned long lo, hi, end = (unsigned long) base + len;
-    if (!maps_line(f, (unsigned long) base, &lo, &hi, perms, line, sizeof line)) return 0;
+    if (!maps_line(fd, (unsigned long) base, &lo, &hi, perms, line, sizeof line)) return 0;
     if (perms[0] != 'r' || perms[1] != 'w' || perms[2] != '-' || perms[3] != 'p') return 0;
     if (name && !vrt$$contains(line, name)) return 0;
     if (!guard) return 1;
     /* the usable part ends where the guard begins - a read/write mapping
      * that went on past base+len would mean there is no guard at all */
     if (hi != end) return 0;
-    if (!maps_line(f, end, &lo, &hi, perms, line, sizeof line)) return 0;
+    if (!maps_line(fd, end, &lo, &hi, perms, line, sizeof line)) return 0;
     return perms[0] == '-' && perms[1] == '-' && perms[2] == '-' && hi - end >= pagesize();
 }
 
@@ -2843,18 +3672,23 @@ static int guarded_rw(FILE *f, const char *base, size_t len, const char *name, i
 *              "read/write, no execute". Evidence for tests and audits that the
 *              NX and the guard promises hold.
 *
+*              SS$_NORMAL if all of them are; SS$_ABORT if one is not;
+*              SS$_NOPRIV if the kernel's table cannot be opened.
+*
 * Parameters:
 *
 *       Parameter  Datatype        const/volatile  Input/Output/Both
 *       zone_id    unsigned int *  const           IN
 *
-* Side effects: Through zone_get: changes g_default_once and g_reg.
+* Side effects: Opens or creates files (open).
+*               Through zone_get: changes g_default_once and g_reg.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-08  Bruli       Claude       The guard pages and the control block checked too
+*   2026-12-28  Bruli       Claude       VMSRT 0.5.1: the table opened and closed with the system calls (was fopen)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2863,23 +3697,23 @@ unsigned int vrt$zone_check_nx(const unsigned int *zone_id)
 {
     unsigned int st = SS$_NORMAL;
     zone *z = zone_get(zone_id, &st);
-    FILE *f;
     area *a;
-    int areas = 0, ok = 0;
+    int fd, areas = 0, ok = 0;
 
     if (!z) return st;
-    f = fopen("/proc/self/maps", "r");
-    if (!f) return SS$_NOPRIV;
+    /* closed on exec: no program this process starts inherits the table */
+    fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return SS$_NOPRIV;
     vrt$$mutex_lock(&z->mtx);
     /* the control block counts as one more mapping that must pass */
     areas++;
-    if (guarded_rw(f, (const char *) z, z->ctl_len, NULL, 1)) ok++;
+    if (guarded_rw(fd, (const char *) z, z->ctl_len, NULL, 1)) ok++;
     for (a = z->areas; a; a = a->next) {
         areas++;
-        if (guarded_rw(f, a->map, a->len, a->named ? z->kname : NULL, !a->user_pages)) ok++;
+        if (guarded_rw(fd, a->map, a->len, a->named ? z->kname : NULL, !a->user_pages)) ok++;
     }
     vrt$$mutex_unlock(&z->mtx);
-    fclose(f);
+    close(fd);
     return (areas == ok) ? SS$_NORMAL : SS$_ABORT;
 }
 #endif
@@ -2908,8 +3742,8 @@ static vrt$$mutex g_named = VRT$MUTEX_INITIALIZER;
 *
 * Side effects: Changes g_named and g_reg.
 *               Through lib$create_vm_zone: changes g_default_once,
-*               g_fatal_entered, g_strzone_once and g_zones; may end the
-*               process.
+*               g_fatal_entered, g_strzone_once and g_zones; writes files,
+*               pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2991,8 +3825,8 @@ unsigned int vrt$$zstatus(void)
 *       n          size_t        -               IN
 *
 * Side effects: Changes t_zstatus.
-*               Through lib$get_vm_64: changes g_default_once and g_reg; may
-*               end the process.
+*               Through lib$get_vm_64: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -3026,8 +3860,8 @@ void *vrt$$zalloc(unsigned int zone_id, size_t n)
 *       n          size_t        -               IN
 *
 * Side effects: Can give the memory of p back (it is empty then).
-*               Through lib$free_vm_64: changes g_default_once and g_reg; may
-*               end the process.
+*               Through lib$free_vm_64: changes g_default_once and g_reg;
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *

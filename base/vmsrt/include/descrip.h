@@ -122,7 +122,15 @@
 #define DSC$M_FL_COEFF    0x40
 #define DSC$M_FL_BOUNDS   0x80
 
-#define DSC$K_MAX_DIMCT   31
+/* The most dimensions an array descriptor has. OpenVMS names no such
+ * limit: DSC$B_DIMCT is an unsigned byte - "number of dimensions, n" in the
+ * calling standard, unsigned char in <descrip.h> - so 255 is what a
+ * descriptor can say, and any number from 1 to 255 is one that another
+ * language may hand over. (A language stops sooner: BASIC allows an array
+ * 32 dimensions.) The name is VMSRT's own, for the arrays its routines size
+ * by it. It read 31 up to the server's 1.0.1930: one fewer than BASIC
+ * allows, so that an array BASIC can declare ended the process here. */
+#define DSC$K_MAX_DIMCT   255
 
 /* ---- scalar / string descriptor ------------------------------------- */
 struct dsc$descriptor {

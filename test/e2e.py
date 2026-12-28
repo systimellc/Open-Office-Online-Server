@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # End-to-end test of the portable WOPI core (Linux test build):
 # build/testsrv + build/lokworker + the real LibreOffice, against a mock
@@ -905,7 +903,12 @@ class Mock(http.server.BaseHTTPRequestHandler):
 # the version of the build under test: part of the address of every script,
 # style sheet and image (ASSET in app.c)
 with open(os.path.join(HERE, "..", "src", "common", "version.h")) as _f:
-    VER = re.search(r'#define\s+WOPI_VERSION_STR\s+"([^"]+)"', _f.read()).group(1)
+    _VERSION_H = _f.read()
+VER = re.search(r'#define\s+WOPI_VERSION_STR\s+"([^"]+)"', _VERSION_H).group(1)
+# the label of the release the build belongs to (a candidate's "-rc1";
+# nothing for the release itself): beside the number wherever a person
+# reads the version, and in no address
+LABEL = re.search(r'#define\s+WOPI_VERSION_LABEL\s+"([^"]*)"', _VERSION_H).group(1)
 
 HOST_PAGE = """<!DOCTYPE html><html><body>
 <form id="f" target="frame" method="post" action="http://127.0.0.1:%d/oo/view?WOPISrc=%s">
@@ -3958,8 +3961,8 @@ def entropyd_checks(tmp):
 
     The daemon here is the real one, the Linux build of base/entropyd, on a
     socket; the test server asks it with the daemon's protocol, as the
-    service asks the daemon's pipe on Windows (posix_plat.c: what Windows
-    adds, the check of whose pipe it is, is not tested here). When a daemon
+    service asks the daemon's pipe on Windows (posix_plat.c; what Windows
+    adds, the check of whose pipe it is, runs in the service there). When a daemon
     that gave none is asked again - after five seconds, then less and less
     often - is the unit test's to show (t_rnd), which moves the clock; here
     the daemon is started again and the server finds it."""
@@ -12119,8 +12122,21 @@ def book_read_checks(tmp):
             # (15 twips a pixel - which tiles of 7680 twips and 512 pixels
             # are), from the session of the page
             sid = pg.evaluate("document.body.dataset.sid")
-            st, _, b = call("POST", sid, "client?tpx=512&ttw=7680&x=0&y=0&w=15000&h=6000")
-            cj = json.loads(b) if st == 200 else {}
+            # Asked again while the server says "busy" (503 with
+            # Retry-After), as the page asks again: the page's own tiles
+            # are on their way to the same worker, and on a small machine
+            # four requests are all that may wait for one document. In one
+            # full run of 1.0.1930 this call was not answered with 200, and
+            # all the test said was that the answer had no "c" - which
+            # answer it was, it says now.
+            asked = time.time()
+            st, h, b = call("POST", sid, "client?tpx=512&ttw=7680&x=0&y=0&w=15000&h=6000")
+            while st == 503 and h.get("Retry-After") and time.time() - asked < 20:
+                pg.wait_for_timeout(250)
+                st, h, b = call("POST", sid, "client?tpx=512&ttw=7680&x=0&y=0&w=15000&h=6000")
+            if st != 200:
+                raise RuntimeError("the headers of the window were answered with %d %r" % (st, b[:60]))
+            cj = json.loads(b)
 
             def mid(a, label):
                 # [first, start, label, end, label, end, ...]
@@ -13408,8 +13424,8 @@ def viewer_checks():
         vh = f.read()
     ver = re.search(r'#define\s+WOPI_VERSION_STR\s+"([^"]+)"', vh).group(1)
     commit = re.search(r'#define\s+WOPI_BUILD_COMMIT\s+"([^"]+)"', vh).group(1)
-    check(("<footer>Open Office Online Server %s &#183;" % ver).encode() in html,
-          "the footer names the version (%s)" % ver)
+    check(("<footer>Open Office Online Server %s%s &#183;" % (ver, LABEL)).encode() in html,
+          "the footer names the version and the release's label (%s%s)" % (ver, LABEL))
     check(("(%s)" % commit).encode() not in html, "... and not the commit")
     check(b'<form method="get" action="/">' in html and
           b'<script src="/oo/static/%s/start.js" defer>' % VER.encode() in html and
@@ -13905,7 +13921,7 @@ def browser_checks():
         about = fr.evaluate("document.getElementById('about').textContent")
         fr.click("#tab-home")
         check(tabs == (True, False) and zoomed[0] == "110 %" and zoomed[1] >= 2 and 878 <= zoomed[2] <= 882
-              and about == "Open Office Online Server " + VER and shown("#p-home") and not thrown,
+              and about == "Open Office Online Server " + VER + LABEL and shown("#p-home") and not thrown,
               "editor page: the tabs change the row of commands, the zoom the size of the document and its tiles %s %r" % (zoomed, about))
         if SHOTS:
             ed.screenshot(path=os.path.join(SHOTS, "edit-used.png"))

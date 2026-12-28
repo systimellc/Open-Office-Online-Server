@@ -659,7 +659,7 @@ BEGIN
             VALUE "FileDescription",  "Open Office Online Server texts: Basque (Spain)"
             VALUE "FileVersion",      WOPI_VERSION_STR
             VALUE "InternalName",     "wopiui"
-            VALUE "LegalCopyright",   "Copyright (C) Bruli, 2026. LGPL-2.1-or-later"
+            VALUE "LegalCopyright",   "Copyright (C) Bruli, 2026. GPL-3.0-only"
             VALUE "OriginalFilename", "wopiui.dll"
             VALUE "ProductName",      "Open Office Online Server"
             VALUE "ProductVersion",   WOPI_VERSION_STR

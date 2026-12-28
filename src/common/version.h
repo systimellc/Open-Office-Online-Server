@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -76,14 +74,38 @@
  * To change major or minor, edit the two version lines here. The script
  * finds the four lines by their names: keep each a single
  * "#define NAME value" line.
+ *
+ * WOPI_VERSION_LABEL is not a number, and no script writes it. It names
+ * the release the builds belong to - "-rc1" a first release candidate,
+ * "-rc2" a second, the empty string the release itself - and is set here,
+ * by hand, when a release is named. Wherever a person reads the version,
+ * number and label stand together (WOPI_VERSION_SHOWN, below: a candidate
+ * shows "1.0.1880-rc1", the release "1.0.1900"), so that nobody takes a
+ * candidate for the release. Whatever is compared stays the number alone:
+ *   - the versions of the package and of the files. Windows Installer
+ *     replaces a candidate by the release because the release has the
+ *     higher number, never because of a name it cannot read;
+ *   - the address of the pages' files, and what the server calls itself
+ *     towards a host (X-WOPI-ClientVersion, the User-Agent), which a
+ *     host's log identifies the build by;
+ *   - the "FileVersion" and "ProductVersion" strings of the resource
+ *     scripts. They would have to be put together from two strings by the
+ *     resource compiler, which the test suite cannot run.
+ * A label is a hyphen and then lower-case letters, digits and dots: it is
+ * written into pages as it stands, and those characters mean nothing to
+ * HTML (the unit test holds it to that).
  */
 #ifndef WOPI_VERSION_H
 #define WOPI_VERSION_H
 
-#define WOPI_VERSION_STR  "1.0.1841"
-#define WOPI_VERSION_RC   1,0,1841,0
-#define WOPI_BUILD_COMMIT "d4b0b27158f7-local"
-#define WOPI_PRODUCT_CODE "{3BE5D2FC-8E32-4E44-B88B-1B2C2251BEAE}"
+#define WOPI_VERSION_STR  "1.0.1941"
+#define WOPI_VERSION_RC   1,0,1941,0
+#define WOPI_BUILD_COMMIT "50d002c37b29-local"
+#define WOPI_PRODUCT_CODE "{B48F719C-ADE1-4E3D-A827-4FF1FE348E65}"
+
+/* the release these builds belong to: release 1, the release itself - no
+ * label (its candidate had "-rc1") */
+#define WOPI_VERSION_LABEL ""
 
 /* the name users see: start page, embed code - and now also the service
  * (OpenOfficeOnlineServer), the registry key
@@ -97,15 +119,22 @@
  * test suite, so nothing here relies on how it reads such text.) */
 #ifndef RC_INVOKED
 
-/* "0.30.0 (dev)": version and commit, for the places an administrator reads
- * - the start message of the service, "wopisvc status", install.log. Pages
- * that anyone can open show WOPI_VERSION_STR only: enough to tell which
- * build answers, without pointing a stranger at the exact source revision. */
-#define WOPI_VERSION_FULL WOPI_VERSION_STR " (" WOPI_BUILD_COMMIT ")"
+/* "1.0.1900", or "1.0.1880-rc1" for a candidate: the version as a person is
+ * shown it, the number and the label of the release. Pages that anyone can
+ * open show this much - the footer of the start page, the File tab of the
+ * editor: enough to tell which build answers and whether it is a candidate,
+ * without pointing a stranger at the exact source revision. */
+#define WOPI_VERSION_SHOWN WOPI_VERSION_STR WOPI_VERSION_LABEL
+
+/* "1.0.1900 (0123456789ab)": that and the commit, for the places an
+ * administrator reads - the start message of the service, "wopisvc
+ * status", install.log. */
+#define WOPI_VERSION_FULL WOPI_VERSION_SHOWN " (" WOPI_BUILD_COMMIT ")"
 
 /* What the WOPI client calls itself towards the hosts (WinHTTP wants a wide
  * string). Built from WOPI_VERSION_STR, so that the log of a host names the
- * build that sent a request; it used to be a third copy of the number.
+ * build that sent a request; it used to be a third copy of the number. The
+ * number alone, without the release's label: see WOPI_VERSION_LABEL.
  * Two macros because an argument next to ## is not expanded: WOPI_WIDE
  * expands WOPI_VERSION_STR to its literal, WOPI_WIDE2 then puts the L in
  * front of it. */

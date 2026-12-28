@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * onerev.h - the revision-store WRITE side ([MS-ONESTORE] 2.3/2.4): append a
  * new revision to a .one section, so an edit is saved the way OneNote itself
@@ -38,9 +38,9 @@
  *     (node id, size, reference formats, base type) that a node of the same
  *     kind has in those files, as long as the image is under 4 GiB
  *     (test/one_edit_test.c compares the two sets).
- * The appended revision is read back by our own reader. OneNote's ACCEPTANCE
- * of it cannot be checked in this environment and must be tested against a
- * real OneNote, on a copy of a notebook.
+ * The appended revision is read back by our own reader. Whether OneNote
+ * accepts it is OneNote's to say: test it against a real OneNote, on a copy
+ * of a notebook, before this writer is trusted with one.
  */
 #ifndef WOPI_ONEREV_H
 #define WOPI_ONEREV_H

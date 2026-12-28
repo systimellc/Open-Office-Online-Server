@@ -1,20 +1,18 @@
 ﻿# Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # check-syms.ps1 - post-build check of the solutions built on the base
 # library (Base.sln, and the programs' own: WopiServer.sln)
@@ -30,8 +28,9 @@
 # complete check - every function of the C runtime but the few that
 # test/check_calls.py allows, and a program adds with their reasons - runs
 # on the Windows objects in the WOPI server's test/wincheck.sh (dsc.h,
-# "Memory"); it leaves vmsrt out, which formats its diagnostics with
-# snprintf.
+# "Memory"). vmsrt's objects are not in that one: every function they call
+# is in the server's test/os_calls.txt, object by object, and the same
+# script compares it with the objects.
 #
 #   -Nm    llvm-nm.exe (comes with the ClangCL toolset: $(LLVMInstallDir)\bin)
 #   -Path  a .lib, or a directory whose *.obj are checked

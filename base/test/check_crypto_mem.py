@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # check_crypto_mem.py - the model of the cryptography (src/crypto/cr.h)
 # checked on the sources, so that it holds in every change and not only in

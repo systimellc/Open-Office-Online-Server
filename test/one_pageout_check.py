@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_pageout_check.py - what the request that takes a page out of a page
 series it shares with others (onepkg.c, one_pkg_page_out: Delete of the page
 list's menu for a subpage and for a page that has subpages; one_change_test

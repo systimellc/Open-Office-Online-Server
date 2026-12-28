@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -1391,7 +1389,6 @@ static void make_compressed_dir(const struct dsc$descriptor *dir)
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if out is not a
 *               valid descriptor.
-*               Changes buf.
 *
 * Change history:
 *
@@ -1691,7 +1688,6 @@ static const DESCRIPTOR_W(w_entd_events, L"SYSTEM\\CurrentControlSet\\Services\\
 * Side effects: Stops the process with a stack dump (dsc_fatal) if key_w is not
 *               a valid descriptor.
 *               Changes the registry (RegCreateKeyExW, RegDeleteKeyExW).
-*               Through exe_path, set_dw, set_str_t: changes buf.
 *
 * Change history:
 *
@@ -2027,8 +2023,8 @@ static void entd_keep(HKEY k)
 *               valid opts.
 *               Changes services or the service status (StartServiceW).
 *               Through entd_settings, eventlog_source, install_service, say,
-*               say2, set_dw and 1 more: changes buf; writes files, pipes or
-*               devices; changes the registry.
+*               say2, set_dw and 1 more: writes files, pipes or devices;
+*               changes the registry.
 *
 * Change history:
 *
@@ -2882,8 +2878,7 @@ done:
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if err is not a
 *               valid descriptor.
-*               Through exe_path, fw_add, fw_remove: changes buf; changes the
-*               firewall.
+*               Through fw_add, fw_remove: changes the firewall.
 *
 * Change history:
 *
@@ -4681,7 +4676,7 @@ static void selfsigned_retrust(const unsigned char hash[20])
 *
 * Side effects: Changes the registry (RegDeleteValueW).
 *               Through bool_opt, dflt_dw, entropyd_install, eventlog_source,
-*               exe_path, firewall and 27 more: changes buf and g_ilog; writes
+*               firewall, http_cfg_begin and 26 more: changes g_ilog; writes
 *               files, pipes or devices; creates, moves or deletes files and
 *               directories; opens or creates files; changes services or the
 *               service status; changes the HTTP.sys configuration; changes
@@ -5309,12 +5304,11 @@ done:
 *
 * Side effects: Changes the registry (RegDeleteKeyExW).
 *               Through delete_service, entd_keep, eventlog_source, farm_purge,
-*               firewall, http_cfg_begin and 15 more: changes buf, g_ilog and
-*               w_nul; writes files, pipes or devices; creates, moves or
-*               deletes files and directories; opens or creates files; changes
-*               services or the service status; changes the HTTP.sys
-*               configuration; changes certificate stores or keys; changes the
-*               firewall.
+*               firewall, http_cfg_begin and 15 more: changes g_ilog and w_nul;
+*               writes files, pipes or devices; creates, moves or deletes files
+*               and directories; opens or creates files; changes services or
+*               the service status; changes the HTTP.sys configuration; changes
+*               certificate stores or keys; changes the firewall.
 *
 * Change history:
 *

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * uitext_gen.h - the numbers of the texts a browser is shown, the
  * languages they exist in, and the English texts. Made by

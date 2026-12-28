@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -61,6 +59,18 @@
 /* "CRYPTOZN": the key of the head's check value - not a secret, a pattern
  * no zeroed or copied block carries at its own address */
 #define CR$K_HEAD_KEY 0x43525950544F5A4Eu
+
+/* The largest block a context can be: LIB$GET_VM takes its length as a
+ * signed longword, and the head keeps the size in 32 bits. A multiple of
+ * 16, so that rounding an offset up to the next array's boundary cannot
+ * pass it. */
+#define CR$K_CTX_MAX 0x7FFFFFF0u
+
+/* The most elements a dimension of an array can have - the limit a layout
+ * has always had. It is what makes the product of two dimensions and an
+ * element length (1, 4 or 8 bytes, or a descriptor's 24) a number that
+ * array_bytes can hold in 64 bits: 2^16 * 2^16 * 24 is below 2^37. */
+#define CR$K_DIM_MAX 65536u
 
 static unsigned int g_zone;     /* the crypto zone; 0 until cr_init has made it */
 static unsigned int g_hw;       /* 1: AES and GHASH on processor instructions   */
@@ -158,6 +168,43 @@ static struct dsc$descriptor_a *slot_of(const struct dsc$descriptor_a *ctx, size
 }
 
 /*
+* Function: array_bytes
+*
+* Description: The bytes an array of a layout takes: n1 elements of data type
+*              dt, or n1 rows of n2 (n2 == 0: one dimension). Computed in 64
+*              bits, where the product of two dimensions of at most
+*              CR$K_DIM_MAX and an element length cannot wrap, whatever the
+*              width of size_t: on a machine of 32 bits a matrix of 65536 by
+*              65536 quadwords is 2^35 bytes, which as a size_t is 0 - a
+*              context of no memory behind descriptors that claim 32 GB. A
+*              dimension of 0 or beyond CR$K_DIM_MAX is no layout of this
+*              library: a program error.
+*
+* Parameters:
+*
+*       Parameter  Datatype      const/volatile  Input/Output/Both
+*       dt         unsigned int  -               IN
+*       n1         unsigned int  -               IN
+*       n2         unsigned int  -               IN
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-24  Bruli       Claude       New: the size of an array in 64 bits, for cr_ctx_new and make_array
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static uint64_t array_bytes(unsigned int dt, unsigned int n1, unsigned int n2)
+{
+    PROGRAM_ERROR_IF(n1 == 0 || n1 > CR$K_DIM_MAX || n2 > CR$K_DIM_MAX,
+                     "context layout with an array of no elements or of more than 65536 in a dimension");
+    return (uint64_t) elen_of(dt) * n1 * (n2 ? n2 : 1u);
+}
+
+/*
 * Function: make_array
 *
 * Description: Writes into slot f of the context ctx the descriptor of the
@@ -182,6 +229,7 @@ static struct dsc$descriptor_a *slot_of(const struct dsc$descriptor_a *ctx, size
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-16  Bruli       Claude       New: contexts as arrays with descriptors
+*   2026-12-24  Bruli       Claude       The size from array_bytes, held against the block limit before it is stored
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -193,6 +241,12 @@ static void make_array(const struct dsc$descriptor_a *ctx, size_t f, size_t off,
     cr_dsc_a2 *d = (cr_dsc_a2 *) (void *) s;
     char *data = ctx->dsc$a_pointer + off;
     unsigned int e = elen_of(dt);
+    uint64_t bytes = array_bytes(dt, n1, n2);
+    /* cr_ctx_new has held the whole block against this limit before it
+     * asked for the memory. The check stands here as well because the
+     * descriptor's size is a longword, and what is stored into it below
+     * must be the number that was computed, not its low 32 bits. */
+    PROGRAM_ERROR_IF(bytes > CR$K_CTX_MAX, "array of a context larger than a zone block");
     s->dsc$w_length = (unsigned short) e;
     s->dsc$b_dtype = (unsigned char) dt;
     s->dsc$b_class = DSC$K_CLASS_A;
@@ -202,11 +256,11 @@ static void make_array(const struct dsc$descriptor_a *ctx, size_t f, size_t off,
     if (n2 == 0) {
         *(unsigned char *) &s->dsc$b_aflags = 0;
         s->dsc$b_dimct = 1;
-        s->dsc$l_arsize = e * n1;
+        s->dsc$l_arsize = (unsigned int) bytes;
     } else {
         *(unsigned char *) &s->dsc$b_aflags = DSC$M_FL_COEFF | DSC$M_FL_BOUNDS;
         s->dsc$b_dimct = 2;
-        s->dsc$l_arsize = e * n1 * n2;
+        s->dsc$l_arsize = (unsigned int) bytes;
         d->dsc$a_a0 = data;
         d->dsc$l_m[0] = (int) n1;
         d->dsc$l_m[1] = (int) n2;
@@ -270,6 +324,7 @@ int cr_ctx_empty(const struct dsc$descriptor_a *ctx)
 *   Date        Designer    Coder        What was changed
 *   2026-12-16  Bruli       Claude       New: contexts as arrays with descriptors
 *   2026-12-17  Bruli       Claude       Longword matrices, for the polynomials of the lattice schemes
+*   2026-12-24  Bruli       Claude       Array sizes in 64 bits, each held against what is left of the block limit
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -278,6 +333,7 @@ unsigned int cr_ctx_new(struct dsc$descriptor_a *ctx, unsigned int bid, const st
 {
     size_t nl = cr_count1(layout, DSC$K_DTYPE_LU, 4);
     size_t nf, f, off, size, head_off;
+    uint64_t bytes;
     unsigned int dt, n1, n2, st;
     int len;
     void *p = NULL;
@@ -294,14 +350,22 @@ unsigned int cr_ctx_new(struct dsc$descriptor_a *ctx, unsigned int bid, const st
         dt = cr_l(layout, 3 * (f - 1));
         n1 = cr_l(layout, 3 * (f - 1) + 1);
         n2 = cr_l(layout, 3 * (f - 1) + 2);
-        PROGRAM_ERROR_IF(n1 == 0 || n1 > 65536 || n2 > 65536 ||
-                             (n2 != 0 && dt != DSC$K_DTYPE_QU && dt != DSC$K_DTYPE_LU),
-                         "context layout with an array of no elements, too many, or a matrix of another type than "
-                         "quadwords or longwords");
-        off = align16(off) + (size_t) elen_of(dt) * n1 * (n2 ? n2 : 1);
+        PROGRAM_ERROR_IF(n2 != 0 && dt != DSC$K_DTYPE_QU && dt != DSC$K_DTYPE_LU,
+                         "context layout with a matrix of another type than quadwords or longwords");
+        /* The block's size is a sum, and a sum can wrap where size_t has 32
+         * bits. So nothing is added before it is known to fit: off is at
+         * most CR$K_CTX_MAX here - it began far below, and the limit is a
+         * multiple of 16, which rounding up cannot pass -, and the array is
+         * held against what is left of the limit (coding standard 13). */
+        off = align16(off);
+        bytes = array_bytes(dt, n1, n2);
+        PROGRAM_ERROR_IF(bytes > CR$K_CTX_MAX - off, "context layout whose arrays do not fit a zone block");
+        off += (size_t) bytes;
     }
     size = align16(off);
-    PROGRAM_ERROR_IF(size > 0x7FFFFFF0u, "context larger than a zone block");
+    /* true by the loop; said again where the size becomes a signed
+     * longword, the form LIB$GET_VM takes it in */
+    PROGRAM_ERROR_IF(size > CR$K_CTX_MAX, "context larger than a zone block");
     len = (int) size;
     st = lib$get_vm(&len, &p, &g_zone);
     if ($VMS_STATUS_SUCCESS(st)) {
@@ -326,7 +390,7 @@ unsigned int cr_ctx_new(struct dsc$descriptor_a *ctx, unsigned int bid, const st
             n2 = cr_l(layout, 3 * (f - 1) + 2);
             off = align16(off);
             make_array(ctx, f, off, dt, n1, n2);
-            off += (size_t) elen_of(dt) * n1 * (n2 ? n2 : 1);
+            off += (size_t) array_bytes(dt, n1, n2);        /* fits: the first pass added the same */
         }
         s = slot_of(ctx, 0);
         cr_qs(s, 0, (uint64_t) bid | ((uint64_t) nf << 16) | ((uint64_t) size << 32));

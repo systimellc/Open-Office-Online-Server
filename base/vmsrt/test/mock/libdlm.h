@@ -54,5 +54,12 @@ int dlm_ls_unlock_wait(dlm_lshandle_t lockspace, uint32_t lkid,
 /* test helpers */
 int dlm_mock_resource_count(void);
 extern volatile int dlm_mock_lock_delay_ms;
+/* the mock's alone (dlm_mock.c), not the farm's shim: what the lock manager
+ * was handed - the name of the last new request's resource, the name of
+ * the lock space asked for last and how often one was asked for */
+extern char dlm_mock_last_name[];
+extern unsigned int dlm_mock_last_namelen;
+extern char dlm_mock_lockspace[];
+extern int dlm_mock_lockspace_asked;
 
 #endif

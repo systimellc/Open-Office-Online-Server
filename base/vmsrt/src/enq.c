@@ -78,8 +78,6 @@
 #include "vrt_dlm.h"
 #include <pthread.h>
 #include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -323,7 +321,8 @@ static int lk_unused(const vlock *v)
 *       v          vlock *   -               IN/OUT
 *
 * Side effects: Through vrt$$acb_release, vrt$$zfree: changes g_astcnt,
-*               g_default_once and g_reg; may end the process.
+*               g_default_once and g_reg; writes files, pipes or devices; may
+*               end the process.
 *
 * Change history:
 *
@@ -472,29 +471,42 @@ static uint32_t map_flags(unsigned int f)
 * Side effects: Changes g_ls, g_ls_status, g_sync_usec and g_zone.
 *               Through vrt$$named_zone: changes g_default_once,
 *               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
-*               may end the process.
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       The settings read with vrt$$env_value and vrt$$env_number, not with getenv
+*   2026-12-28  Bruli       Claude       A VRT_LOCKSPACE too long for a lock space: SS$_NOSUCHDEV, the DLM not asked
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void ls_init(void)
 {
-    const char *name = g_lsname[0] ? g_lsname : getenv("VRT_LOCKSPACE");
-    const char *su = getenv("VRT_SYNCSTS_USEC");
-    if (!name || !*name) name = "VMSRT";
-    if (su && *su) {
-        /* 0..1 s; anything else would break the timespec arithmetic in
-         * enq_req (negative) or stall SYNCSTS callers, and is ignored */
-        char *end;
-        long v = strtol(su, &end, 10);
-        if (*end == '\0' && v >= 0 && v <= 1000000L) g_sync_usec = v;
+    /* the name of the lock space: the one the program set, else the one of
+     * the environment, else VMSRT's own */
+    char env_name[DLM_LOCKSPACE_LEN + 1];
+    const char *name = g_lsname;
+    uint64_t usec = 0;
+    int have = 0;
+    if (!g_lsname[0]) {
+        have = vrt$$env_value("VRT_LOCKSPACE", env_name, sizeof env_name);
+        name = have == 1 ? env_name : "VMSRT";
     }
+    /* 0..1 s; anything else would break the timespec arithmetic in enq_req
+     * or stall SYNCSTS callers, and is ignored */
+    if (vrt$$env_number("VRT_SYNCSTS_USEC", 1000000u, &usec)) g_sync_usec = (long) usec;
     g_zone = vrt$$named_zone("VRT$LOCK_ZONE", LIB$K_VM_FIXED, (int) sizeof(vlock), 64);
+    if (have < 0) {
+        /* A name in the environment that is longer than a lock space's can
+         * be: no such lock space, as the DLM answered when it was handed the
+         * name. Never VMSRT's own in its place - the program would share its
+         * locks with processes it was told to keep apart from. */
+        g_ls_status = SS$_NOSUCHDEV;
+        return;
+    }
     g_ls = dlm_open_lockspace(name);
     if (!g_ls) g_ls = dlm_create_lockspace(name, 0600);
     if (!g_ls) {
@@ -524,7 +536,8 @@ static void ls_init(void)
 *
 * Side effects: Changes g_lsname.
 *               Through str$analyze_sdesc: changes g_default_once,
-*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
+*               g_fatal_entered, g_reg and g_strzone_once; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -639,7 +652,8 @@ static void bast_release(vlock *v)
 * Side effects: Signals events or other threads (pthread_cond_broadcast).
 *               Through bast_release, lk_register, sys$setef, vl_free,
 *               vrt$$acb_queue: changes g_astcnt, g_default_once, g_ef, g_reg,
-*               g_tab and g_tail; may end the process.
+*               g_tab and g_tail; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -803,7 +817,8 @@ static void blk_ast(void *arg)
 *               Through bast_release, lk_register, str$analyze_sdesc,
 *               sys$clref, sys$setef, vl_free and 3 more: changes g_astcnt,
 *               g_default_once, g_ef, g_fatal_entered, g_reg, g_strzone_once,
-*               g_tab, g_tail and 1 more; may end the process.
+*               g_tab, g_tail and 1 more; writes files, pipes or devices; may
+*               end the process.
 *
 * Change history:
 *
@@ -978,20 +993,43 @@ static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
          * The prefixes keep the name spaces disjoint; the longest qualified
          * name (group, domain, mode, 31 characters) is 54 bytes, within the
          * DLM's 64.
+         *
+         * The qualification, letter for letter what snprintf made of it
+         * (the processes of a lock space, and the nodes of a farm, know a
+         * resource by this name):
+         *
+         *   a sub-lock      P<hash of the parent's name, 16 digits>/M<mode>/
+         *   system-wide     S[/D<domain>]/M<mode>/
+         *   by group        G<gid>[/D<domain>]/M<mode>/
+         *
+         * hash, domain and gid in hexadecimal, lower case (%016llx, %x), the
+         * mode in decimal (%u). At most 23 bytes: one letter, two numbers of
+         * eight digits with "/D" between them, "/M", the mode's one digit
+         * and a slash - or the letter, sixteen digits, "/M", the digit and
+         * the slash.
          */
-        if (par)
-            n = (size_t) snprintf(v->rname, sizeof v->rname, "P%016llx/M%u/",
-                                  (unsigned long long) fnv64(par->rname, par->rlen),
-                                  v->rmode);
-        else if (flags & LCK$M_SYSTEM)
-            n = rsdm_id ? (size_t) snprintf(v->rname, sizeof v->rname, "S/D%x/M%u/",
-                                            rsdm_id, v->rmode)
-                        : (size_t) snprintf(v->rname, sizeof v->rname, "S/M%u/", v->rmode);
-        else
-            n = rsdm_id ? (size_t) snprintf(v->rname, sizeof v->rname, "G%x/D%x/M%u/",
-                                            (unsigned int) getgid(), rsdm_id, v->rmode)
-                        : (size_t) snprintf(v->rname, sizeof v->rname, "G%x/M%u/",
-                                            (unsigned int) getgid(), v->rmode);
+        {
+            vrt$$line q;
+            q.n = 0;
+            if (par) {
+                vrt$$line_text(&q, "P");
+                vrt$$line_hex_lower(&q, fnv64(par->rname, par->rlen), 16);
+            } else if (flags & LCK$M_SYSTEM) {
+                vrt$$line_text(&q, "S");
+            } else {
+                vrt$$line_text(&q, "G");
+                vrt$$line_hex_lower(&q, (unsigned int) getgid(), 1);
+            }
+            if (!par && rsdm_id) {
+                vrt$$line_text(&q, "/D");
+                vrt$$line_hex_lower(&q, rsdm_id, 1);
+            }
+            vrt$$line_text(&q, "/M");
+            vrt$$line_num(&q, v->rmode, 10);
+            vrt$$line_text(&q, "/");
+            n = q.n;
+            vrt$$move(v->rname, q.b, n);
+        }
         vrt$$move(v->rname + n, rn, rl);
         v->rlen = (unsigned char) (n + rl);
         if (par) par->nsub++;
@@ -1128,8 +1166,9 @@ static unsigned int enq_req(int wait, unsigned int efn, unsigned int lkmode,
 *
 * Side effects: Through enq_req, vrt$$acb_alloc, vrt$$acb_release: changes
 *               g_astcnt, g_default_once, g_ef, g_fatal_entered, g_reg,
-*               g_strzone_once, g_tab, g_tail and 1 more; signals events or
-*               other threads; may end the process.
+*               g_strzone_once, g_tab, g_tail and 1 more; writes files, pipes
+*               or devices; signals events or other threads; may end the
+*               process.
 *
 * Change history:
 *
@@ -1199,7 +1238,8 @@ static unsigned int enq_common(int wait, unsigned int efn, unsigned int lkmode,
 *
 * Side effects: Through enq_common: changes g_astcnt, g_default_once, g_ef,
 *               g_fatal_entered, g_reg, g_strzone_once, g_tab, g_tail and 1
-*               more; signals events or other threads; may end the process.
+*               more; writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -1242,7 +1282,8 @@ unsigned int sys$enq(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
 *
 * Side effects: Through enq_common: changes g_astcnt, g_default_once, g_ef,
 *               g_fatal_entered, g_reg, g_strzone_once, g_tab, g_tail and 1
-*               more; signals events or other threads; may end the process.
+*               more; writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -1291,7 +1332,7 @@ unsigned int sys$enqw(unsigned int efn, unsigned int lkmode, struct _lksb *lksb,
 *
 * Side effects: Signals events or other threads (pthread_cond_broadcast).
 *               Through vl_free: changes g_astcnt, g_default_once and g_reg;
-*               may end the process.
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1425,7 +1466,8 @@ static int is_descendant(vlock *v, uint32_t root)
 *       mode       unsigned int  -               IN
 *
 * Side effects: Through deq_one: changes g_astcnt, g_default_once and g_reg;
-*               signals events or other threads; may end the process.
+*               writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *
@@ -1520,7 +1562,8 @@ static unsigned int deq_cancel(uint32_t lkid, unsigned int mode)
 *       flags      unsigned int  -               IN
 *
 * Side effects: Through deq_all, deq_one: changes g_astcnt, g_default_once and
-*               g_reg; signals events or other threads; may end the process.
+*               g_reg; writes files, pipes or devices; signals events or other
+*               threads; may end the process.
 *
 * Change history:
 *

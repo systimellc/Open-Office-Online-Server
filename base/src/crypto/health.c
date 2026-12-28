@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -217,7 +215,10 @@ unsigned int health_new(struct dsc$descriptor_a *ctx, unsigned int hq)
 *              counted over the window - itself included - fails when the count
 *              reaches the cutoff; the next sample after the window starts the
 *              next one. During the start-up test the count of samples to pass
-*              goes down. SS$_NORMAL or CR$_NOISEFAIL.
+*              goes down. SS$_NORMAL or CR$_NOISEFAIL. A sample above 255 is a
+*              program error: the cutoffs are those of 8-bit samples, and a
+*              caller that hands over more has not cut its measurement down to
+*              the bits it credits.
 *
 * Parameters:
 *
@@ -231,6 +232,7 @@ unsigned int health_new(struct dsc$descriptor_a *ctx, unsigned int hq)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-17  Bruli       Claude       New: SP 800-90B health tests
+*   2026-12-24  Bruli       Claude       A sample of more than eight bits is a program error, not cut in silence
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -238,7 +240,14 @@ unsigned int health_new(struct dsc$descriptor_a *ctx, unsigned int hq)
 unsigned int health_sample(const struct dsc$descriptor_a *ctx, unsigned int sample)
 {
     unsigned int st = SS$_NORMAL;
-    uint64_t s = sample & 0xFFu;
+    uint64_t s = sample;
+    /* The tests are those of 8-bit samples (health.h: the cutoffs follow
+     * from H bits in a sample of eight). A wider value used to be cut to
+     * its low byte here, in silence - and a caller that passed a whole
+     * timer difference would have had its samples tested as something they
+     * were not, with nobody told. The one caller cuts the sample itself
+     * (noise.c: d & 0xFF); anything else is a mistake in the calling code. */
+    PROGRAM_ERROR_IF(sample > 0xFFu, "health test sample of more than eight bits");
     if (hv(ctx, HV_FAIL) == 0) {
         if (hv(ctx, HV_RUN) > 0 && s == hv(ctx, HV_LAST)) {
             hs(ctx, HV_RUN, hv(ctx, HV_RUN) + 1);

@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -2231,6 +2229,9 @@ static void t_version(void)
 {
     static const int rc[] = { WOPI_VERSION_RC };
     static const wchar_t ua[] = WOPI_USER_AGENT;
+    static const char label[] = WOPI_VERSION_LABEL;
+    size_t i, n = sizeof label - 1;
+    int plain;
     char want[64];
     wchar_t wwant[96];
     printf("== version numbers\n");
@@ -2242,8 +2243,18 @@ static void t_version(void)
     /* %s in a wide format takes a char string */
     swprintf(wwant, sizeof wwant / sizeof wwant[0], L"OpenOfficeOnlineServer/%s", WOPI_VERSION_STR);
     CHECK(wcscmp(ua, wwant) == 0, "version.h: the User-Agent is built from the same version");
-    CHECK(strcmp(WOPI_VERSION_FULL, WOPI_VERSION_STR " (" WOPI_BUILD_COMMIT ")") == 0 && strlen(WOPI_BUILD_COMMIT) > 0,
-          "version.h: the full version names the commit");
+    CHECK(strcmp(WOPI_VERSION_FULL, WOPI_VERSION_STR WOPI_VERSION_LABEL " (" WOPI_BUILD_COMMIT ")") == 0 &&
+          strcmp(WOPI_VERSION_SHOWN, WOPI_VERSION_STR WOPI_VERSION_LABEL) == 0 && strlen(WOPI_BUILD_COMMIT) > 0,
+          "version.h: a person is shown the number with the release's label, the full version names the commit too");
+    /* The label is written into pages and log lines as it stands: a hyphen
+     * and then lower-case letters, digits and dots mean nothing to HTML and
+     * cannot be read as a part of the number. The empty label is the
+     * release itself. */
+    plain = n == 0 || (n >= 2 && n <= 16 && label[0] == '-');
+    for (i = 1; i < n; i++)
+        plain = plain && ((label[i] >= 'a' && label[i] <= 'z') || (label[i] >= '0' && label[i] <= '9') ||
+                          label[i] == '.');
+    CHECK(plain, "version.h: the release's label is empty, or a hyphen and lower-case letters, digits and dots");
 }
 
 /* http_get_init() is what keeps a caller that sets only some fields from
@@ -2931,17 +2942,17 @@ static void t_diag(void)
     str$free1_dx(&big);
 }
 
-/* The report a child process writes when it hands checked_fn an invalid
- * descriptor, into out (NUL-terminated, cut to cap - 1 bytes); the signal
- * that ended the child, 0 if it ended otherwise (it must not survive). */
-static int fault_child(void (*checked_fn)(void), char *out, size_t cap)
+/* A child process that calls checked_fn - which hands a function of the
+ * program something only wrong code can - with its standard error in a
+ * pipe: the child's id, and the end of the pipe to read its report from in
+ * *fd; -1 if no child could be started. In two steps (fault_end is the
+ * second), so that children whose end takes time can run side by side. */
+static pid_t fault_start(void (*checked_fn)(void), int *fd)
 {
-    int fds[2], status = 0;
-    size_t have = 0;
+    int fds[2];
     pid_t pid;
-    if (pipe(fds) != 0) return 0;
+    if (pipe(fds) != 0) return -1;
     pid = fork();
-    if (pid < 0) return 0;
     if (pid == 0) {
         /* no core file for a fault that is the test's own */
         struct rlimit none;
@@ -2954,16 +2965,40 @@ static int fault_child(void (*checked_fn)(void), char *out, size_t cap)
         _exit(0);                          /* reached only if nothing stopped it */
     }
     close(fds[1]);
+    if (pid < 0) close(fds[0]);
+    *fd = pid < 0 ? -1 : fds[0];
+    return pid;
+}
+
+/* The report the child pid wrote, into out (NUL-terminated, cut to cap - 1
+ * bytes); the signal that ended it, 0 if it ended otherwise (it must not
+ * survive). */
+static int fault_end(pid_t pid, int fd, char *out, size_t cap)
+{
+    int status = 0;
+    size_t have = 0;
     for (;;) {
-        ssize_t k = read(fds[0], out + have, cap - 1 - have);
+        ssize_t k = read(fd, out + have, cap - 1 - have);
         if (k <= 0) break;
         have += (size_t) k;
         if (have == cap - 1) break;
     }
     out[have] = 0;
-    close(fds[0]);
+    close(fd);
     waitpid(pid, &status, 0);
     return WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+}
+
+/* both steps for one child: its report into out, the signal that ended it */
+static int fault_child(void (*checked_fn)(void), char *out, size_t cap)
+{
+    int fd = -1;
+    pid_t pid = fault_start(checked_fn, &fd);
+    if (pid < 0) {
+        out[0] = 0;
+        return 0;
+    }
+    return fault_end(pid, fd, out, cap);
 }
 
 static void bad_class(void)
@@ -3190,6 +3225,73 @@ static void t_segv_report(void)
 #else
     sig = fault_child(stuck_report, report, sizeof report);
     CHECK(sig == SIGALRM, "a report that hangs (its output waits for ever) still ends the process, by SIGALRM");
+#endif
+}
+
+/* The reports of program errors have the same ten seconds (dsc.c,
+ * report_begin): an invalid descriptor, an invalid control block, a check of
+ * the code itself (PROGRAM_ERROR_IF) and a program error VMSRT found, each
+ * with an output that never returns. A process that has found itself in a
+ * state its code cannot be in must not go on running in it because its
+ * report waits. */
+#ifndef UNIT_TSAN
+static void stuck_bad_class(void)
+{
+    dsc_set_fatal_output(stuck_output);
+    bad_class();
+}
+
+static void stuck_blk(void)
+{
+    dsc_set_fatal_output(stuck_output);
+    blk_never_made();
+}
+
+static void stuck_bugcheck(void)
+{
+    volatile int never = 1;            /* the condition of a check that cannot hold */
+    dsc_set_fatal_output(stuck_output);
+    PROGRAM_ERROR_IF(never, "the test's own program error");
+}
+
+static void stuck_vrt(void)
+{
+    dsc_set_fatal_output(stuck_output);
+    vrt_forged(1);
+}
+#endif
+
+static void t_report_limit(void)
+{
+    char report[8192];
+    int sig;
+    printf("== a fault report has ten seconds (dsc.c, report_begin)\n");
+    dsc_set_fatal_output(NULL);
+    sig = fault_child(bad_class, report, sizeof report);
+    CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BADDSC") != NULL &&
+              strstr(report, "-DSC-I-FRAME, #") != NULL && strstr(report, "%DSC-F-NOREPORT") == NULL,
+          "a report that is written to its end says nothing of a time limit");
+#ifdef UNIT_TSAN
+    printf("  --   reports of program errors that hang end the process after ten seconds: not under "
+           "ThreadSanitizer (see unit.c)\n");
+#else
+    {
+        /* the four at the same time: the test waits ten seconds, not forty */
+        static void (*const stuck[4])(void) = { stuck_bad_class, stuck_blk, stuck_bugcheck, stuck_vrt };
+        static const char *const what[4] = {
+            "an invalid descriptor whose report hangs: after ten seconds %DSC-F-NOREPORT, and the process stops",
+            "... an invalid control block: the same",
+            "... a program error of the code itself (PROGRAM_ERROR_IF): the same",
+            "... a program error VMSRT found: the same"
+        };
+        pid_t pid[4];
+        int fd[4], i;
+        for (i = 0; i < 4; i++) pid[i] = fault_start(stuck[i], &fd[i]);
+        for (i = 0; i < 4; i++) {
+            sig = pid[i] < 0 ? 0 : fault_end(pid[i], fd[i], report, sizeof report);
+            CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-NOREPORT, ") != NULL, what[i]);
+        }
+    }
 #endif
 }
 
@@ -3562,6 +3664,35 @@ static size_t ref_utf16(unsigned cp, unsigned char *o)
     return 4;
 }
 
+/* utf8_to_utf16_dx given a text that is the string to be made, or lies in
+ * its memory (text.c): three calls no input can cause, only wrong code.
+ * Each runs in a child process, which must not survive it. */
+static void utf16_into_itself(void)
+{
+    $DESCRIPTOR_D(w);
+    if (tset(&w, "abc")) (void) utf8_to_utf16_dx(&w, &w);
+}
+
+static void utf16_from_its_own_bytes(void)
+{
+    /* another descriptor and the same memory: a view of the middle of the
+     * string, as dsc_part makes one */
+    $DESCRIPTOR_D(w);
+    struct dsc$descriptor part;
+    if (tset(&w, "abcdef")) {
+        dsc_part(&part, &w, 2, 3);
+        (void) utf8_to_utf16_dx(&w, &part);
+    }
+}
+
+static void utf16_empty_into_itself(void)
+{
+    /* no byte is shared - there is none -, and it is still one string for
+     * the text and for the result */
+    $DESCRIPTOR_D(w);
+    (void) utf8_to_utf16_dx(&w, &w);
+}
+
 static void t_utf16(void)
 {
     /* 4096 characters at a time: at most 16384 bytes in either encoding.
@@ -3599,6 +3730,27 @@ static void t_utf16(void)
     CHECK(bad8 == 0, "utf8_to_utf16_dx: each of the 1 112 064 characters becomes the code units of the reference, "
                      "with a unit of 0 at the end");
     CHECK(bad16 == 0, "utf16_to_utf8_dx: ... and each comes back as the bytes it was (the UTF-16 at an odd address)");
+
+    {
+        /* the text in the string that is made: the process ends with a
+         * report that says so, and converts nothing */
+        static const char k_why[] = "utf8_to_utf16_dx with a text that is the string to be made, or lies in its memory";
+        char report[8192];
+        int sig;
+        dsc_set_fatal_output(NULL);
+        sig = fault_child(utf16_into_itself, report, sizeof report);
+        CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BUGCHECK, program error at ") != NULL &&
+                  strstr(report, "text.c:") != NULL && strstr(report, k_why) != NULL,
+              "utf8_to_utf16_dx with one string as text and as result: a program error, the process stops");
+        sig = fault_child(utf16_from_its_own_bytes, report, sizeof report);
+        CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BUGCHECK") != NULL &&
+                  strstr(report, k_why) != NULL,
+              "... with a text that is a part of the result's own memory: the same");
+        sig = fault_child(utf16_empty_into_itself, report, sizeof report);
+        CHECK((sig == SIGILL || sig == SIGTRAP) && strstr(report, "%DSC-F-BUGCHECK") != NULL &&
+                  strstr(report, k_why) != NULL,
+              "... and with one empty string for both: the same");
+    }
 
     {
         /* what is not UTF-8 is refused, and the destination keeps what it had */
@@ -3850,6 +4002,7 @@ int main(void)
     t_url();
     t_warm_size();
     t_blk();
+    t_report_limit();
     t_policy();
     t_proof();
     t_viewer();

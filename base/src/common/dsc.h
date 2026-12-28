@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -497,13 +495,36 @@ void  zfree(unsigned int zone, void *p);
 int dsc_ok(const struct dsc$descriptor *d);
 int dsc64_ok(const struct dsc64$descriptor *d);
 
-/* where the lines of a report go; NULL: the standard error stream */
+/* where the lines of a report go; NULL: the standard error stream.
+ *
+ * What a function that is set here has to bear in mind. It is called by the
+ * code that found the fault, in that thread, with whatever the thread held
+ * at that moment - for a segmentation fault from the handler of the signal
+ * or of the exception (dsc_fault_init). So:
+ *   - A lock the faulting thread may hold is tried and never waited for.
+ *     The service's output only tries the lock of its log (winplat.c,
+ *     fatal_to_log); a worker's takes none (lokworker.c, fatal_to_note).
+ *   - It may use the program's strings and zones - a worker's builds its
+ *     note with STR$ -, knowing that the fault may be in that very memory.
+ *     A fault found while a report is written is not reported again: the
+ *     process stops at once (report_begin in dsc.c).
+ *   - It has to return. A report has ten seconds. The report of a program
+ *     error that is still being written then is given up:
+ *     "%DSC-F-NOREPORT, a fault report was not written within ten seconds
+ *     ..." goes to the standard error stream - not to the output, which is
+ *     what did not return -, and the process is ended without the rest of
+ *     the report. (The report of a segmentation fault ends after the same
+ *     time, without a line of its own: below.) A process that has found
+ *     itself in a state its code cannot be in does not go on running in
+ *     that state for the sake of its report. */
 typedef void (*dsc_fatal_fn)(const struct dsc$descriptor *line);
 void dsc_set_fatal_output(dsc_fatal_fn out);
 
 /* The report and the end of the process. where: "file:line: parameter",
  * a constant the macros below make; d: the descriptor as it was passed;
- * bits: 32 or 64, the form the function expected. Does not return. */
+ * bits: 32 or 64, the form the function expected. Does not return. As
+ * every report of a program error - this one, dsc_bugcheck, blk_fatal,
+ * VMSRT's own - it has ten seconds from its first line on (above). */
 DSC_NORETURN void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits);
 
 /* A segmentation fault gets the same kind of report: SIGSEGV or SIGBUS

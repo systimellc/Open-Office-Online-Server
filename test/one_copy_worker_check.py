@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_copy_worker_check.py - a page copied into a section, as the service
 has the worker do it (lokworker.c, run_onecopy; app.c, h_onenote_copy): the
 parameters beside the profile, the section the page goes to as the host's

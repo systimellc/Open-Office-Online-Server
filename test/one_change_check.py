@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_change_check.py - what a request that changes a page (onepkg.c,
 "changes to a page"; one_change_test writes it) makes of a section, checked
 as a host would see it: the request is applied to the section as a host

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_model_test.c - developer check for onemodel.c: build the model from a
  * .one with one_doc_open (over a real vmsrt zone) and dump the page tree.

@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -1964,6 +1962,7 @@ static void frame_page(rq *r, const session *s)
 *   2026-12-10  Bruli       Claude       Presentations: their own page (web/deck.html)
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
 *   2026-12-20  Bruli       Claude       The bar has the circles of who else is editing (people) before the status
+*   2026-12-25  Bruli       Claude       The File tab's product line carries the release's label, if it has one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2016,7 +2015,7 @@ static void edit_frame_page(rq *r, const session *s)
     static const $DESCRIPTOR(h_read_class, " read");
     static const $DESCRIPTOR(h_slides_class, " slides");
     static const $DESCRIPTOR(h_slides, "\" data-kind=\"slides");
-    static const $DESCRIPTOR(h_data, "\" data-product=\"" WOPI_PRODUCT_NAME " " WOPI_VERSION_STR "\" data-sid=\"");
+    static const $DESCRIPTOR(h_data, "\" data-product=\"" WOPI_PRODUCT_NAME " " WOPI_VERSION_SHOWN "\" data-sid=\"");
     static const $DESCRIPTOR(h_sheet, "\" data-kind=\"sheet");
     static const $DESCRIPTOR(h_deck, "\" data-kind=\"deck");
     static const $DESCRIPTOR(h_read, "\" data-mode=\"read");
@@ -2926,6 +2925,7 @@ static void copy_button(buf *b, int lang, const struct dsc$descriptor *field)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       Viewer off and the form are two branches; no jump to the foot
+*   2026-12-25  Bruli       Claude       The footer shows the release's label beside the number, if it has one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -2975,8 +2975,9 @@ static void h_start(rq *r)
     /* The version, so that "is the new build running?" is answered by
      * looking at the server: a redeployed package that Windows Installer
      * did not accept left the old build in service without any sign of it.
-     * The version only, not the commit: this page is public (version.h). */
-    static const $DESCRIPTOR(x_footer, "</main>\n<footer>" WOPI_PRODUCT_NAME " " WOPI_VERSION_STR " &#183; ");
+     * The version with the release's label (a candidate says that it is
+     * one: "1.0.1880-rc1"), not the commit: this page is public (version.h). */
+    static const $DESCRIPTOR(x_footer, "</main>\n<footer>" WOPI_PRODUCT_NAME " " WOPI_VERSION_SHOWN " &#183; ");
     static const $DESCRIPTOR(x_footer_link, " &#183; <a href=\"/hosting/discovery\">");
     static const $DESCRIPTOR(x_footer_end, "</a></footer>\n");
     /* the texts of start.js (Copied), as data it reads: see edit_frame_page */

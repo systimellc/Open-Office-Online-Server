@@ -62,7 +62,7 @@ static vrt$$once_t g_strzone_once = VRT$ONCE_INIT;
 * Side effects: Changes g_strzone.
 *               Through vrt$$named_zone: changes g_default_once,
 *               g_fatal_entered, g_named, g_reg, g_strzone_once and g_zones;
-*               may end the process.
+*               writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -124,7 +124,8 @@ typedef struct {
 *       cap        size_t    -               IN
 *
 * Side effects: Through strzone, vrt$$zalloc: changes g_default_once, g_reg,
-*               g_strzone_once and t_zstatus; may end the process.
+*               g_strzone_once and t_zstatus; writes files, pipes or devices;
+*               may end the process.
 *
 * Change history:
 *
@@ -157,8 +158,8 @@ static int tb_init(tbuf *t, size_t cap)
 *       n          size_t    -               IN
 *
 * Side effects: Through strzone, vrt$$zalloc, vrt$$zfree: changes
-*               g_default_once, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_default_once, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -197,7 +198,8 @@ static int tb_put(tbuf *t, const char *s, size_t n)
 *       t          tbuf *    -               IN/OUT
 *
 * Side effects: Through strzone, vrt$$zfree: changes g_default_once, g_reg and
-*               g_strzone_once; may end the process.
+*               g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -382,7 +384,8 @@ static void vs_set_curlen(char *vs, unsigned short n)
 *       why        char **           const           OUT
 *
 * Side effects: Through strzone, vrt$$zcheck_len: changes g_default_once, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -541,7 +544,8 @@ static unsigned int str_check(const struct dsc$descriptor *d, int reading, const
 *       n          size_t *          -               OUT
 *
 * Side effects: Through str_check, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
+*               g_fatal_entered, g_reg and g_strzone_once; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -574,7 +578,8 @@ static void src_of(const char *routine, const struct dsc$descriptor *d, const ch
 *       d          dsc$descriptor *  const           IN
 *
 * Side effects: Through str_check, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
+*               g_fatal_entered, g_reg and g_strzone_once; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -611,7 +616,8 @@ static void dst_check(const char *routine, const struct dsc$descriptor *d)
 *       d          dsc$descriptor *  const           IN
 *
 * Side effects: Through str_check: changes g_default_once, g_reg and
-*               g_strzone_once; may end the process.
+*               g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -658,7 +664,7 @@ unsigned int vrt$str_check(const struct dsc$descriptor *d)
 *
 * Side effects: Through dst_check, strzone, vrt$$zalloc, vrt$$zfree: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -747,8 +753,8 @@ static unsigned int dst_store(const char *routine, struct dsc$descriptor *d, con
 *       st         unsigned int      -               IN
 *
 * Side effects: Through dst_store, tb_free: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -828,7 +834,8 @@ static int up1(int c)
 *       ptr        char **           -               OUT
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -893,8 +900,8 @@ unsigned int str$analyze_sdesc(const struct dsc$descriptor *in,
 *       ptr        void **             -               OUT
 *       dtype      unsigned short *    -               OUT
 *
-* Side effects: Through vrt$$fatal: changes g_fatal_entered; may end the
-*               process.
+* Side effects: Through vrt$$fatal: changes g_fatal_entered; writes files,
+*               pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -951,7 +958,8 @@ unsigned int str$analyze_sdesc_64(const struct dsc64$descriptor *in,
 *       d          dsc$descriptor *  const           IN
 *
 * Side effects: Through src_of, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
+*               g_fatal_entered, g_reg and g_strzone_once; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -988,7 +996,8 @@ static void dyn_check(const char *routine, const struct dsc$descriptor *d)
 *
 * Side effects: Through dyn_check, strzone, vrt$$fatal, vrt$$zalloc,
 *               vrt$$zfree: changes g_default_once, g_fatal_entered, g_reg,
-*               g_strzone_once and t_zstatus; may end the process.
+*               g_strzone_once and t_zstatus; writes files, pipes or devices;
+*               may end the process.
 *
 * Change history:
 *
@@ -1034,7 +1043,8 @@ unsigned int str$get1_dx(const unsigned short *len, struct dsc$descriptor *d)
 *       d          dsc$descriptor *  -               IN/OUT
 *
 * Side effects: Through dyn_check, strzone, vrt$$zfree: changes g_default_once,
-*               g_fatal_entered, g_reg and g_strzone_once; may end the process.
+*               g_fatal_entered, g_reg and g_strzone_once; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -1074,7 +1084,7 @@ unsigned int str$free1_dx(struct dsc$descriptor *d)
 *
 * Side effects: Through src_of, store_tb, tb_init, tb_put: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1112,7 +1122,7 @@ unsigned int str$copy_dx(struct dsc$descriptor *dst,
 *
 * Side effects: Through store_tb, tb_init, tb_put, vrt$$fatal: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1151,7 +1161,7 @@ unsigned int str$copy_r(struct dsc$descriptor *dst, const unsigned short *len,
 *
 * Side effects: Through src_of, store_tb, tb_init, tb_put: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1191,7 +1201,8 @@ static unsigned int join(const char *routine, struct dsc$descriptor *dst,
 *       src        dsc$descriptor *  const           IN
 *
 * Side effects: Through join: changes g_default_once, g_fatal_entered, g_reg,
-*               g_strzone_once and t_zstatus; may end the process.
+*               g_strzone_once and t_zstatus; writes files, pipes or devices;
+*               may end the process.
 *
 * Change history:
 *
@@ -1222,7 +1233,8 @@ unsigned int str$append(struct dsc$descriptor *dst,
 *       src        dsc$descriptor *  const           IN
 *
 * Side effects: Through join: changes g_default_once, g_fatal_entered, g_reg,
-*               g_strzone_once and t_zstatus; may end the process.
+*               g_strzone_once and t_zstatus; writes files, pipes or devices;
+*               may end the process.
 *
 * Change history:
 *
@@ -1256,7 +1268,8 @@ unsigned int str$prefix(struct dsc$descriptor *dst,
 *
 * Side effects: Through src_of, store_tb, tb_free, tb_init, tb_put, vrt$$fatal:
 *               changes g_default_once, g_fatal_entered, g_reg, g_strzone_once
-*               and t_zstatus; may end the process.
+*               and t_zstatus; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1369,7 +1382,7 @@ unsigned int str$concat(struct dsc$descriptor *dst,
 *
 * Side effects: Through store_tb, tb_free, tb_init, tb_put: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1414,8 +1427,8 @@ static unsigned int store_part(const char *routine, struct dsc$descriptor *dst, 
 *       end        int64_t           -               IN
 *
 * Side effects: Through src_of, store_part: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1466,8 +1479,8 @@ static unsigned int extract(const char *routine, struct dsc$descriptor *dst,
 *       end        int *             const           IN
 *
 * Side effects: Through extract, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1501,8 +1514,8 @@ unsigned int str$left(struct dsc$descriptor *dst,
 *       start      int *             const           IN
 *
 * Side effects: Through src_of, store_part, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1560,8 +1573,8 @@ unsigned int str$right(struct dsc$descriptor *dst,
 *       end        int *             const           IN
 *
 * Side effects: Through extract, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1599,8 +1612,8 @@ unsigned int str$pos_extr(struct dsc$descriptor *dst,
 *       len        int *             const           IN
 *
 * Side effects: Through src_of, store_part, vrt$$fatal: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1669,7 +1682,8 @@ unsigned int str$len_extr(struct dsc$descriptor *dst,
 *       start      int *             const           IN
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1750,7 +1764,8 @@ static int in_set(int c, const char *set, size_t m)
 *       set        dsc$descriptor *  const           IN
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1792,7 +1807,8 @@ int str$find_first_in_set(const struct dsc$descriptor *src,
 *       set        dsc$descriptor *  const           IN
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1847,7 +1863,7 @@ int str$find_first_not_in_set(const struct dsc$descriptor *src,
 *
 * Side effects: Through src_of, store_tb, tb_init, tb_put: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1888,7 +1904,7 @@ unsigned int str$upcase(struct dsc$descriptor *dst,
 *
 * Side effects: Through src_of, store_tb, tb_init, tb_put: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -1938,7 +1954,8 @@ unsigned int str$trim(struct dsc$descriptor *dst,
 *       blind      int               -               IN
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -1984,7 +2001,8 @@ static int cmp_pad(const char *routine, const struct dsc$descriptor *a,
 *       b          dsc$descriptor *  const           IN
 *
 * Side effects: Through cmp_pad: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -2014,7 +2032,8 @@ int str$compare(const struct dsc$descriptor *a, const struct dsc$descriptor *b)
 *       b          dsc$descriptor *  const           IN
 *
 * Side effects: Through cmp_pad: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -2045,7 +2064,8 @@ int str$case_blind_compare(const struct dsc$descriptor *a,
 *       b          dsc$descriptor *  const           IN
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -2083,8 +2103,8 @@ int str$compare_eql(const struct dsc$descriptor *a,
 *       ch         char *            const           IN
 *
 * Side effects: Through store_tb, tb_init: changes g_default_once,
-*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; may end
-*               the process.
+*               g_fatal_entered, g_reg, g_strzone_once and t_zstatus; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2132,7 +2152,8 @@ unsigned int str$dupl_char(struct dsc$descriptor *dst, const int *count,
 *
 * Side effects: Through src_of, store_tb, tb_free, tb_init, tb_put, vrt$$fatal:
 *               changes g_default_once, g_fatal_entered, g_reg, g_strzone_once
-*               and t_zstatus; may end the process.
+*               and t_zstatus; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *
@@ -2208,7 +2229,7 @@ unsigned int str$replace(struct dsc$descriptor *dst,
 *
 * Side effects: Through src_of, store_tb, tb_init, tb_put, vrt$$fatal: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2272,7 +2293,7 @@ unsigned int str$element(struct dsc$descriptor *dst, const int *num,
 *
 * Side effects: Through src_of, store_tb, tb_init, tb_put: changes
 *               g_default_once, g_fatal_entered, g_reg, g_strzone_once and
-*               t_zstatus; may end the process.
+*               t_zstatus; writes files, pipes or devices; may end the process.
 *
 * Change history:
 *
@@ -2363,7 +2384,8 @@ static int wild(const char *c, size_t cn, const char *p, size_t pn)
 *       pat        dsc$descriptor *  const           IN
 *
 * Side effects: Through src_of: changes g_default_once, g_fatal_entered, g_reg
-*               and g_strzone_once; may end the process.
+*               and g_strzone_once; writes files, pipes or devices; may end the
+*               process.
 *
 * Change history:
 *

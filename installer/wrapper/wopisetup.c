@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * wopisetup.c - the branded front end for the Open Office Online Server
  * installer.
@@ -1420,6 +1420,7 @@ static void exe_name(wchar_t *out, size_t cch)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-06  Bruli       Claude       Written: /? explains every property of the package
+*   2026-12-25  Bruli       Claude       The first line names the release's label beside the number, if it has one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1430,7 +1431,13 @@ static void help_text(textbuf *b, const wchar_t *problem)
     int i, page = 0;
     exe_name(me, MAX_PATH);
     if (problem) tb_put(b, L"%ls\r\n\r\n", problem);
-    tb_put(b, L"Open Office Online Server Setup %ls\r\n\r\n", WOPI_WIDE(WOPI_VERSION_STR));
+    /* The number and the release's label (a candidate's "-rc1"; nothing for
+     * the release), each made wide by itself: WOPI_WIDE puts its L in front
+     * of the first string only, and a wide string beside a narrow one is one
+     * string to C99 and not to every compiler; two wide ones are one to all
+     * of them. */
+    tb_put(b, L"Open Office Online Server Setup %ls\r\n\r\n",
+           WOPI_WIDE(WOPI_VERSION_STR) WOPI_WIDE(WOPI_VERSION_LABEL));
     tb_put(b, L"  %ls\r\n      the setup wizard\r\n", me);
     tb_put(b, L"  %ls /extract <file>\r\n      saves the installer package as <file>\r\n", me);
     tb_put(b, L"  %ls /?\r\n      this text\r\n\r\n", me);

@@ -78,13 +78,37 @@ NOBUILTIN = -fno-builtin $(shell $(CC) -Werror -fno-tree-loop-distribute-pattern
 src/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
 
-# No object of the library may call the C library's memory or string
-# functions: every copy goes through LIB$MOVC5 or LIB$MOVC5_64 (movc.c), every allocation
-# through a zone. The objects are built into test/syms/ against the mock
-# <libdlm.h>, with the same flags as the library, so the check also runs
-# where libdlm is not installed and does not touch the real objects.
-SYMS_OBJS = $(SRCS:src/%.c=test/syms/%.o) $(FARM_SRCS:src/%.c=test/syms/%.o)
-SYMS_BAD  = memcpy|memmove|memset|memcmp|memchr|strcpy|strncpy|strcat|strcmp|strncmp|strlen|strstr|strchr|strdup|malloc|calloc|realloc|free
+# check-syms: what VMSRT takes from outside itself.
+#
+# The operating system's interfaces, each on a list with its reason, what
+# the compiler and the linker add (toolchain.txt), and nothing else. Every
+# copy goes through LIB$MOVC5 or LIB$MOVC5_64 (movc.c), every allocation
+# through a zone, every text VMSRT writes is put together by its own
+# routines (fatal.c) - so no memory, string, formatting or parsing routine
+# of the C library is called, and none is on a list.
+#
+# Two lists, because the core is what every program links and must not
+# grow by what only the cluster needs:
+#
+#   calls.txt           the core (CORE_SRCS)
+#   calls-cluster.txt   what the cluster's sources take beyond it: threads,
+#                       signals, the lock manager, sockets
+#
+# The check takes every undefined name of the objects that is not defined
+# by one of them, and fails for each that no list names - first for the
+# core's objects and the core's list, then for all objects and both. A
+# list of what is allowed: one of forbidden names only catches what
+# somebody thought of. (The check used to look for eighteen forbidden
+# names - memcpy, strlen, malloc and their kin - and missed the routines
+# of stdio, getenv and strtol that VMSRT did call.)
+#
+# The objects are built into test/syms/ against the mock <libdlm.h>, with
+# the same flags as the library, so the check also runs where libdlm is
+# not installed and does not touch the real objects.
+SYMS_OBJS  = $(SRCS:src/%.c=test/syms/%.o) $(FARM_SRCS:src/%.c=test/syms/%.o)
+CORE_SYMS  = $(CORE_SRCS:src/%.c=test/syms/%.o)
+CORE_LISTS = calls.txt toolchain.txt
+SYMS_LISTS = $(CORE_LISTS) calls-cluster.txt
 test/syms/%.o: src/%.c src/vrt_int.h src/vrt_plat.h include/*.h
 	@mkdir -p test/syms
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Itest/mock -c -o $@ $<
@@ -95,10 +119,28 @@ test/syms/movc.o: src/movc.c src/vrt_int.h src/vrt_plat.h include/*.h
 	@mkdir -p test/syms
 	$(CC) $(CFLAGS) $(NOBUILTIN) $(CPPFLAGS) -c -o $@ $<
 
-check-syms: $(SYMS_OBJS)
-	@bad=$$(nm -u $(SYMS_OBJS) | grep -E ' ($(SYMS_BAD))$$' | sort -u); \
-	if [ -n "$$bad" ]; then echo "check-syms: forbidden references:"; echo "$$bad"; exit 1; fi; \
-	echo "check-syms: no C library memory/string functions referenced"
+# $(1): the objects, $(2): the lists they are held to, $(3): what they are
+# called in the messages
+define SYMS_CHECK
+	@sed 's/#.*//' $(2) | awk 'NF >= 2 { print $$1 }' | sort -u > test/syms/allowed
+	@nm --defined-only $(1) | awk 'NF == 3 { print $$3 }' | sort -u > test/syms/own
+	@nm -u $(1) | awk 'NF == 2 { sub(/@.*/, "", $$2); print $$2 }' | sort -u > test/syms/undefined
+	@[ -s test/syms/allowed ] && [ -s test/syms/own ] && [ -s test/syms/undefined ] \
+	    || { echo "check-syms: a list is empty - the check would pass for the wrong reason"; exit 1; }
+	@comm -23 test/syms/undefined test/syms/own > test/syms/outside
+	@bad=$$(comm -23 test/syms/outside test/syms/allowed); \
+	if [ -n "$$bad" ]; then \
+	    echo "check-syms: $(3) takes from outside itself what no list names ($(2)):"; \
+	    echo "$$bad" | sed 's/^/    /'; exit 1; \
+	fi; \
+	echo "check-syms: $(3) takes $$(wc -l < test/syms/outside) names from outside VMSRT, each on a list with its reason; no other"
+endef
+
+check-syms: $(SYMS_OBJS) $(SYMS_LISTS)
+	@noreason=$$(sed 's/#.*//' $(SYMS_LISTS) | awk 'NF == 1 { print $$1 }'); \
+	if [ -n "$$noreason" ]; then echo "check-syms: listed without a reason:" $$noreason; exit 1; fi
+	$(call SYMS_CHECK,$(CORE_SYMS),$(CORE_LISTS),the core)
+	$(call SYMS_CHECK,$(SYMS_OBJS),$(SYMS_LISTS),VMSRT with the cluster's sources)
 
 # ---- tests: DLM mock instead of libdlm, with sanitizers -------------------
 # -fno-sanitize-recover: what the undefined-behaviour sanitizer finds ends

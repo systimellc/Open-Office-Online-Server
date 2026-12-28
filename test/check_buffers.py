@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 #
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 #
 # check_buffers.py - README, "Coding standards", rule 21: no pointer
 # arithmetic and no indexing outside the accessors of dscacc.h.

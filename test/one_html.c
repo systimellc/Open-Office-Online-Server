@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_html.c - render OneNote sections to an HTML reading view, to prove
  * pass one end to end (positioned text + embedded images).

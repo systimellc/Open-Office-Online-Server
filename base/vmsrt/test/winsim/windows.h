@@ -23,8 +23,9 @@
  * core uses, so that its _WIN32 code paths can be compiled and run on
  * Linux (make test/vrt_core_test_winsim).
  *
- * What this is for: the Windows branches of vm_zone.c and vrt_plat.h
- * would otherwise only be compiled, never executed, on the build machine.
+ * What this is for: the Windows branches of vm_zone.c, fatal.c and
+ * vrt_plat.h would otherwise only be compiled, never executed, on the
+ * build machine.
  * The emulation follows the documented rules of each call closely enough
  * to catch wrong use - above all VirtualFree(MEM_RELEASE), which on
  * Windows accepts only the base address of a reservation and a size of 0.
@@ -144,8 +145,36 @@ BOOL   WINAPI CloseHandle(HANDLE h);
  * record and the context are not used by VMSRT, which passes NULL) */
 void   WINAPI RaiseFailFastException(void *pExceptionRecord, void *pContextRecord, DWORD dwFlags);
 
+/* processenv.h, fileapi.h: the standard streams of the process and a
+ * write to one - the lines VMSRT says itself (fatal.c, vrt$$line_write) -
+ * and the environment, where VRT_VM_CHECK is read (vm_zone.c, env_value).
+ * SetEnvironmentVariableA is the test's: VMSRT sets no variable. */
+typedef DWORD      *LPDWORD;
+typedef const char *LPCSTR;
+typedef char       *LPSTR;
+#define STD_OUTPUT_HANDLE     ((DWORD) -11)
+#define STD_ERROR_HANDLE      ((DWORD) -12)
+#define INVALID_HANDLE_VALUE  ((HANDLE) (intptr_t) -1)
+#define ERROR_ENVVAR_NOT_FOUND 203u
+HANDLE WINAPI GetStdHandle(DWORD nStdHandle);
+BOOL   WINAPI WriteFile(HANDLE hFile, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
+                        LPDWORD lpNumberOfBytesWritten, void *lpOverlapped);
+DWORD  WINAPI GetEnvironmentVariableA(LPCSTR lpName, LPSTR lpBuffer, DWORD nSize);
+BOOL   WINAPI SetEnvironmentVariableA(LPCSTR lpName, LPCSTR lpValue);
+
 /* ---- emulation bookkeeping (not Windows API) --------------------------- */
 int winsim_errors(void);         /* calls that broke a documented rule      */
 int winsim_reservations(void);   /* VirtualAlloc reservations still alive   */
+/* The standard streams, for a test of what is written to them. With a
+ * buffer given, WriteFile keeps the bytes there (as many as fit) in place
+ * of writing them, and winsim_std_taken says how many there are and which
+ * stream the last write went to (1 or 2; 0: none yet); NULL ends that.
+ * winsim_std_none(1): the process has no standard streams, as a service
+ * has none - GetStdHandle returns NULL. winsim_std_chunk(n): one WriteFile
+ * takes at most n bytes, as a pipe may (0: all of them). */
+void   winsim_std_keep(char *buf, size_t cap);
+size_t winsim_std_taken(int *stream);
+void   winsim_std_none(int none);
+void   winsim_std_chunk(DWORD most);
 
 #endif

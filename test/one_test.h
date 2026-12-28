@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_test.h - what the OneNote test programs share for printing. The
  * library reports a failure's reason as a pointer to a constant descriptor

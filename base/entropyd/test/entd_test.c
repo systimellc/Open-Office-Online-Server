@@ -299,6 +299,21 @@ static int logged(const char *text)
     return strstr(buf, text) != NULL;
 }
 
+/* 1 once the log has the text, 0 if it has not within two seconds. The
+ * daemon writes the line of a request after it has answered it, so a client
+ * is ahead of the log by that much; on a busy machine that was enough for
+ * the checks below to read the log one line short. */
+static int logged_soon(const char *text)
+{
+    const struct timespec tenth = { 0, 100 * 1000 * 1000 };
+    int i, there = logged(text);
+    for (i = 0; i < 20 && !there; i++) {
+        nanosleep(&tenth, NULL);
+        there = logged(text);
+    }
+    return there;
+}
+
 /* one raw request to the daemon: the status byte of its answer, -1 if
  * none came */
 static int raw_request(const unsigned char *req, size_t n)
@@ -474,7 +489,9 @@ static void program(const char *prog)
                raw_request((const unsigned char *) "E\1\x10\1", 4) == PROTO_BADREQ);
     check_true("daemon: a request cut short gets no answer", raw_request((const unsigned char *) "E\1", 2) == -1);
     check_true("daemon: serves on after them", entc_get(sock, T64(g_a, 64)) == SS$_NORMAL);
-    /* its log is read before the next program run makes the file anew */
+    /* its log is read before the next program run makes the file anew - and
+     * not before the line of the request just made is in it (logged_soon) */
+    (void) logged_soon("entropyd: request served: 64 bytes");
     check_true("daemon: its log says what it runs with and where each value came from",
                logged("starting: credit 4 quarter bits per sample (default), RDSEED ") &&
                    logged(" (default), reseed every 1 (default)\n") && logged("entropyd: endpoint /tmp/entd_test.") &&

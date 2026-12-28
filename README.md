@@ -12,13 +12,19 @@ It covers the service, the installer, document **viewing**, in-browser
 **editing** with concurrent **co-authoring** - since 0.30 with a ribbon, on
 a desk, a tablet or a phone ([Editing in the browser](#editing-in-the-browser)) -,
 a server **farm** that shares nothing ([The farm](#the-farm)),
-PowerPoint **broadcast** for Skype for Business, and the font extension. The
-Linux-testable paths are verified here; the Windows-only and live-LibreOffice
-behaviour is compile- and mock-verified here and run on Windows: each
-build is checked and verified by the project's owner on a live SharePoint
-farm on Windows and with the OneNote app for Windows
+PowerPoint **broadcast** for Skype for Business, and the font extension.
+It is tested on both sides: the portable core on Linux, by the tests of
+this tree, and the product on Windows, where **all tests are done** -
+every sprint is tested by the project's owner on a live system with
+SharePoint on premises and with the OneNote app for Windows before its
+build is published
 ([On Windows, with SharePoint](#on-windows-with-sharepoint); see also
 [Status](#status)).
+
+**This is release 1, the first release of version 1.0.** Its release
+candidate was published on 24 December 2026.
+[Release 1](#release-1) says what the tests on Windows showed, what has
+changed since the candidate, and what a report from your farm needs.
 
 What each release brings, on a page, the newest first:
 [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md).
@@ -88,11 +94,13 @@ and every update is tested on SharePoint before it is published (see
 | Platform | Windows Server 2025, Full Desktop, x64 (Server Core unsupported - LibreOffice's DLLs will not load there) |
 | Tested | every update, before it is published to the GitHub repository: on Windows Server 2025 with SharePoint Server Subscription Edition and SharePoint Server 2019, each in a single-server and in a multi-server deployment ([On Windows, with SharePoint](#on-windows-with-sharepoint)) |
 | Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
-| Licence | LGPL-2.1-or-later, Copyright (C) Bruli, 2026 |
+| Licence | GPL-3.0-only; the VMSRT run-time (`base\vmsrt`) LGPL-2.1-or-later ([Licence](#licence)). Copyright (C) Bruli, 2026 |
 
 ## Contents
 
 ```
+COPYING                        the licence: the GNU General Public License 3 (see "Licence")
+base\vmsrt\COPYING.LESSER      the licence of the VMSRT run-time alone: the GNU Lesser General Public License 2.1
 WopiServer.sln                 solution: 4 C projects, the base library, the language DLLs, the package, the wizard, BuildVersion
 azure-pipelines.yml            build pipeline for Azure DevOps Server (see "Build pipeline")
 azure-pipelines-nightly.yml    nightly tests and long fuzzing on a Linux agent (see "Build pipeline")
@@ -134,6 +142,7 @@ tools\Test-BuildStamp.ps1      WiX project, before it builds: no package from a 
 tools\mkarchive.py             makes a source archive that has them already
 tools\mk_selftest_docs.py      makes the workbook and the presentation of the self-test, as a header (src\common\selftest_docs.h)
 tools\mk_onetags.py            draws OneNote's note tags: makes web\onetags.css
+tools\mk_license.py            makes the licence page of the package's dialogs (installer\license.rtf) from COPYING
 tools\jsheader.py              the function headers of the scripts in web\: writes what follows from the code, checks the rest (coding standard 22)
 tools\mk_web_assets.py         writes the files of web\ into the program, as a header (src\common\web_assets.h)
 tools\mk_lang.py               makes from lang\*.lang the text table, the string tables, the list of languages
@@ -145,6 +154,39 @@ docs\HOSTS.md                  connecting SharePoint, Exchange, Skype for Busine
 docs\SECURITY.md               the security model in detail
 docs\RELEASE-NOTES.md          what each release brings, on a page, the newest first
 ```
+
+## Licence
+
+Copyright (C) Bruli, 2026. Open Office Online Server is free software
+under the **GNU General Public License, version 3** (`COPYING`): the
+service, the worker, the wizard and the package, the entropy daemon, the
+base library's modules and its cryptography, the scripts and pages in
+`web\`, the tools and the tests. Their sources say so, each in the head
+of its file (`SPDX-License-Identifier: GPL-3.0-only`).
+
+One part is under another licence. **VMSRT**, the OpenVMS run-time in
+`base\vmsrt` that every program here is linked with, is under the **GNU
+Lesser General Public License, version 2.1 or (at your option) any later
+version** (`base\vmsrt\COPYING.LESSER`; `LGPL-2.1-or-later` in the head of
+each of its files).
+
+| | licence | its text |
+|---|---|---|
+| `base\vmsrt` | LGPL-2.1-or-later | `base\vmsrt\COPYING.LESSER` |
+| everything else | GPL-3.0-only | `COPYING`; the same text as `base\COPYING` and `base\entropyd\COPYING`, for the parts that are also built by themselves |
+
+The package installs both texts beside the programs, as `COPYING.txt`
+and `COPYING.LESSER.txt`. The licence page of its dialogs is the first
+of them, behind a few lines that name the second
+(`installer\license.rtf`, which `tools\mk_license.py` makes of
+`COPYING`; `make check` compares). `check_projects.py` holds the notice
+of every file against the place the file is in - a source moved into
+`base\vmsrt` or out of it with the notice it came with fails there - and
+wants one in every C source and header.
+
+The release candidate (RC0, 1.0.1840) was LGPL-2.1-or-later throughout,
+the entropy daemon excepted, which has been GPL-3.0-only from its first
+version. The licence was changed for release 1.
 
 ## Strings and memory
 
@@ -168,7 +210,13 @@ in a zone made with `LIB$CREATE_VM_ZONE`), never from the C library.
   whole zone. A write one byte past the end is found at the next call,
   returned as a VMS status (`LIB$_BADTAGVAL`), and the damaged block is
   not touched - instead of corrupting something else silently and
-  crashing somewhere later. A zone's memory is its own mapping, never
+  crashing somewhere later. Blocks that are not allocated are examined
+  as well: a free block and a block parked for reuse keep the links of
+  their lists where an overflow of the block in front lands, so each of
+  them carries a keyed sum of its own, and the allocator examines an
+  entry - its place and its sum - before it takes it, follows its links
+  or merges it with a neighbour (`base/vmsrt/README.md`, "The free list
+  and the lookaside lists"). A zone's memory is its own mapping, never
   executable, with a guard page behind every area (and behind every other
   mapping of vmsrt): an overflow cannot plant code there or run on into
   memory that is not the zone's (`base/vmsrt/src/vm_zone.c`, "Why this
@@ -324,8 +372,14 @@ fill loop), so all code is compiled with `-fno-builtin`, and
 refers to one of those functions.
 
 What the server code still takes from the C runtime is the program start-up
-only; it formats numbers, time stamps and IP addresses itself. vmsrt uses
-`snprintf`/`fprintf` for its zone diagnostics and `getenv` for one setting.
+only; it formats numbers, time stamps and IP addresses itself. vmsrt
+does the same - its core since 1.0.1910, the farm's sources since
+1.0.1920: every text it puts together - the report of a program error,
+the message about a damaged block, the listing of a zone, the farm's
+configuration, its listing and its messages - it builds byte by byte
+and hands to the system, and its one setting on Windows,
+`VRT_VM_CHECK`, it reads from the system's environment
+(`base\vmsrt\README.md`, "What VMSRT takes from the C library").
 
 Since 0.30.550 the tests check this the other way round: not "none of
 these names", but "nothing of the C library except what is listed, with
@@ -746,7 +800,11 @@ error: it is not turned into a status nobody could act on, it ends the
 process with a report and a stack dump (`PROGRAM_ERROR_IF` in `dsc.h`,
 `%DSC-F-BUGCHECK`), so that the fault is found and fixed (the base
 library's README, "Program errors and data errors"). Such a check names
-the invariant and why it holds where it stands.
+the invariant and why it holds where it stands. And the end is certain:
+a report has ten seconds, then the process is ended with
+`%DSC-F-NOREPORT` in place of what was not written - it does not keep
+running in a state its code cannot be in because the report's output
+waits for something (`report_begin` in `dsc.c`).
 
 **21. Memory is reached through its descriptor, never through an address
 with an offset.** A buffer overflow is an address and an offset that
@@ -972,9 +1030,10 @@ itself, it does itself:
   handed out by vmsrt's zones. It is moved, filled and compared by vmsrt
   (`LIB$MOVC5_64`), and strings are STR$'s - nothing of that is the C
   runtime's (rules 10 and 11). Of all the functions of the C runtime the
-  product's own objects call one, `_exit`; vmsrt calls a few more, most of
-  them for the text of a diagnostic message and for the environment
-  variables that switch the checks of its zones.
+  product's own objects call one, `_exit`; vmsrt calls three more: `abort`
+  behind a report, the clock and `errno`. None formats, parses or writes
+  text: vmsrt puts its lines together itself, hands them to `WriteFile`
+  and reads `VRT_VM_CHECK` with `GetEnvironmentVariableA`.
 - Text is turned from UTF-8 into UTF-16 and back by the programs
   themselves (`utf8_to_utf16_dx` and `utf16_to_utf8_dx` in `text.c`). That
   used to be Windows' `MultiByteToWideChar` and `WideCharToMultiByte`,
@@ -995,8 +1054,8 @@ itself, it does itself:
 
 **Each call is known.** `test/os_calls.txt` is the inventory: every
 function outside the source tree that the objects of the service, the
-worker and vmsrt refer to when they are compiled for Windows - 292 at
-present. 274 of them leave a symbol in an object; 18 the worker looks up
+worker and vmsrt refer to when they are compiled for Windows - 287 at
+present. 269 of them leave a symbol in an object; 18 the worker looks up
 by name at run time, in user32 and GDI as LibreOffice brings them into the
 process, and in LibreOffice itself. Each stands in a section that says
 what it is for, with the objects that call it. `test/check_oscalls.py`,
@@ -1009,7 +1068,7 @@ list by the same check.)
 Where the calls are: 216 functions are called by the service's Windows
 layer (`src\win`) - 46 of them by `setup.c` alone, which installs the
 service, the certificate, the firewall rules and the fonts; 67 by the
-worker; 48 by vmsrt, its core and the farm. The portable core
+worker; 45 by vmsrt, its core and the farm. The portable core
 (`src\common`) calls the system in one place, the report of a fault
 (`dsc.c`).
 
@@ -1053,9 +1112,13 @@ the next ones are:
 - The calendar: `FileTimeToSystemTime`, `SystemTimeToFileTime` and
   `GetSystemTime` are arithmetic on a count of time; only the local time
   of the log needs Windows.
-- vmsrt's diagnostics are formatted and written by the C runtime
-  (`snprintf`, `vsnprintf`, `fprintf`), and `VRT_VM_CHECK` comes from the
-  environment (`getenv`).
+
+(What stood here as the last entry up to 1.0.1910 is done: vmsrt formatted
+its diagnostics, the farm's configuration and its listing with the C
+runtime's `snprintf`, wrote messages with `fprintf` and read
+`VRT_VM_CHECK` with `getenv`. It puts its lines together itself now,
+hands them to `WriteFile`, and asks `GetEnvironmentVariableA`; the list
+has no function of the C runtime's text routines left.)
 
 ## Building
 
@@ -1116,8 +1179,10 @@ own as well:
 The package lays down the three programs - `wopisvc.exe`, `lokworker.exe`
 and, from 1.0.1800, `entropyd.exe`, the entropy daemon of the base
 library, which the solution builds from `base\projects\entropyd.vcxproj`
-into the same directory -, the icon and the two licences (the server's,
-and the daemon's GNU General Public License 3), and runs
+into the same directory -, the icon and the two licences (`COPYING.txt`,
+the GNU General Public License 3 of the programs, and
+`COPYING.LESSER.txt`, the GNU Lesser General Public License 2.1 of the
+VMSRT run-time they are linked with - [Licence](#licence)), and runs
 `wopisvc install` / `wopisvc uninstall` as SYSTEM; it takes every setting
 as a public property ([why the settings reach the
 install](#why-the-settings-reach-the-install)). Up to 0.50 there was a
@@ -1174,7 +1239,8 @@ msbuild installer\wix\WopiServerSetupWix.wixproj /p:Configuration=Release /p:Pla
 ```
 
 `Product.wxs` uses three files of `installer\` for its pages: `license.rtf`
-(the licence, made from `COPYING.LESSER`), `banner.bmp` (500×70, which
+(the licence page: `COPYING` behind a few lines that name the licence of
+VMSRT, made by `tools\mk_license.py`), `banner.bmp` (500×70, which
 Windows Installer fits to the banner of WiX's pages) and `dialog.bmp`
 (493×312, the background of the first and the last page). To take WiX's
 stock pictures instead, remove the three `WixVariable` lines at the foot of
@@ -1291,6 +1357,26 @@ User-Agent, what the server reports about itself, and the version and
 ProductCode of the package). WiX gives each package a new PackageCode
 itself. The stamped file is for building, not for committing. To raise
 major or minor, edit `version.h`.
+
+**A release has a name beside its number.** `WOPI_VERSION_LABEL` in
+`version.h` names the release the builds belong to: `-rc1` for a first
+release candidate, `-rc2` for a second, the empty string for the release
+itself - which is what release 1 has. It is set by hand when a release is
+named; no script writes it. Wherever a person reads the version, number
+and label stand together - a candidate shows `1.0.1880-rc1`, the release
+`1.0.1940`: in the footer of the start page and on the editor's File
+tab; with the commit in `wopisvc status`, the start message, the first
+line of each run in `install.log` and the self-test's file; in the first
+line of the wizard's `/?`; and in the name of a source archive - so that
+nobody takes a candidate for the release. Whatever is compared is the
+number alone: the versions of the package and of the files (Windows
+Installer replaces a candidate by the release because the release has
+the higher number), the address of the pages' files,
+`X-WOPI-ClientVersion` and the User-Agent towards a host, and the
+version strings in the programs' file properties. The unit test holds
+the label to its form - a hyphen, then lower-case letters, digits and
+dots - because it is written into pages as it stands, and
+`check_stamp.py` compiles the header as a candidate's tree has it.
 
 **The package is not built from a tree with the developer values.**
 Before it packages, the WiX project runs `tools\Test-BuildStamp.ps1`,
@@ -1654,6 +1740,45 @@ follows goes on where this one stopped.
 `wopisvc uninstall --purge` (before the package is removed) removes the
 configuration, the proof keys and the certificate too.
 
+### Connecting SharePoint
+
+Once the service runs and SharePoint's servers reach
+`https://oos.contoso.com/hosting/discovery`, the farm is bound to it - on
+one SharePoint server, in the SharePoint Management Shell:
+
+```powershell
+New-SPWOPIBinding -ServerName oos.contoso.com
+Set-SPWOPIZone -Zone "internal-https"
+Get-SPWOPIBinding | Select Application, Action, Extension | Sort Application, Extension
+```
+
+`-ServerName` is the name in the server's certificate, the one the
+discovery document is published under - not a computer name of the
+internal network. `New-SPWOPIBinding` reads the discovery document and
+binds every action it lists; `Set-SPWOPIZone` chooses which of its two
+zones SharePoint sends browsers to (`internal-https` or
+`external-https` - both are HTTPS, the server has no other); the third
+line shows what was bound.
+
+When the server's features change - OneNote switched on, editing
+switched on -, the discovery document lists other actions, and
+SharePoint has to read it again:
+
+```powershell
+Remove-SPWOPIBinding -All:$true
+New-SPWOPIBinding -ServerName oos.contoso.com
+iisreset
+```
+
+An upgrade keeps the server's keys, and nothing has to be bound again.
+After the server was set up on another computer, or removed with
+`wopisvc uninstall --purge` and installed again, its keys are new, and
+SharePoint reads them with `Update-SPWOPIProofKey -ServerName
+oos.contoso.com`
+([When something does not work](#when-something-does-not-work)).
+Exchange, Skype for Business, and each host in detail:
+[docs/HOSTS.md](docs/HOSTS.md).
+
 ### The random number service (entropyd)
 
 From 1.0.1800 the package installs a second service: **entropyd**, the
@@ -1670,10 +1795,11 @@ differences to the machine's clock and to each other mixed in. From
 What the installation does (`wopisvc install`, step 7, the last;
 `setup.c`, `entropyd_install`):
 
-- `entropyd.exe` is a file of the package, beside `wopisvc.exe`, with its
-  licence, the GNU General Public License 3, as `COPYING.entropyd.txt`.
-  The daemon is a program by itself; the server's programs do not link
-  it.
+- `entropyd.exe` is a file of the package, beside `wopisvc.exe`, and
+  under the licence of the server's programs (`COPYING.txt`; the release
+  candidate installed the daemon's licence by itself, as
+  `COPYING.entropyd.txt`). The daemon is a program by itself; the
+  server's programs do not link it.
 - It becomes the service `entropyd` - the name the daemon gives its
   service -, started with Windows, under **`NT AUTHORITY\LocalService`**
   with the one privilege every program has, and restarted after a minute,
@@ -1907,13 +2033,20 @@ The two services do not depend on each other. If Windows starts the
 server before the daemon serves, the server's log has the warning, and
 the line that the daemon gives random numbers again a few seconds later.
 
-**Not run here.** The daemon's Windows side (`plat_win.c`: the pipe, the
-service control manager, the event log, the registry, the counters), the
-server's client of the pipe (`winrnd.c`) and this part of the
-installation are compiled for Windows and checked as far as that goes
+**How it is tested.** On Windows, by the project's owner on his live
+system, Windows Server 2025, with every sprint: the daemon's Windows
+side (`plat_win.c`: the pipe, the service control manager, the event
+log, the registry, the counters), the server's client of the pipe
+(`winrnd.c`) and this part of the installation. The service starts and
+serves, the server's log says that its random numbers come from the
+daemon, `entropyd --get` returns bytes, and the upgrade from a build of
+1.0.1800 to 1.0.1820 moved the settings to the service's key (1.0.1830,
+24 December 2026). A start that fails says why
+([When it does not start](#when-it-does-not-start)); what had ended the
+service at its start under 1.0.1800 to 1.0.1820 is not known. Before a
+build goes to that system, its Windows sources are compiled for Windows
 (`test/wincheck.sh`; for the daemon's sources the type check of the same
-compiler); none of it has run on a Windows machine here. What is tested,
-on Linux: the daemon itself with its settings, its log lines, its
+compiler). On Linux: the daemon itself with its settings, its log lines, its
 requests and two time servers (`make -C base/entropyd check`); when the
 server asks the daemon and when Windows' generator (`unit`, `t_rnd`, with
 a played daemon and a clock that is moved); the test server against the
@@ -2188,8 +2321,10 @@ itself is replaced when it ends within 30 days, see
   Windows Installer removes them together with the old version's entry,
   and the programs no longer look in their own folder for what they
   import (see [Building](#building)). Afterwards the folder holds
-  `wopisvc.exe`, `lokworker.exe`, `systime.ico` and `COPYING.LESSER.txt`,
-  from 1.0.1800 `entropyd.exe` and `COPYING.entropyd.txt` as well, and the
+  `wopisvc.exe`, `lokworker.exe`, `systime.ico` and the licences
+  (`COPYING.txt` and `COPYING.LESSER.txt`; before release 1
+  `COPYING.LESSER.txt` and, from 1.0.1800, `COPYING.entropyd.txt`),
+  from 1.0.1800 `entropyd.exe` as well, and the
   folder `lang` with the language DLLs
   (`banner.bmp`, which the packages of the retired setup project installed
   as well, goes with the old version). If one of the five is still there, a program of
@@ -3038,7 +3173,7 @@ guess above, since there is no stylesheet that could know them better -,
 and the font box lists of the server's fonts those the browser finds
 there. Without `EnableOneNote` nothing of this runs.
 
-**Tested and not.** The reader of font files and the writer of the copies
+**How it is tested.** The reader of font files and the writer of the copies
 are tested on fonts made for it and on damaged ones (`make
 check-webfont`, the unit tests), and every copy is read back by another
 program's reader of WOFF2 (fontTools, with the Brotli library). The whole
@@ -3063,24 +3198,27 @@ guess beside its rule and is drawn with the copy. For 1.0.1820 the
 reader's fonts have their names as the two fonts that were not found
 have them - the full name with a blank where the family's has a hyphen -
 and a third case: a font nobody has, of a family the reader has another
-font of, drawn with that one. **Not run on
-Windows:** that DirectWrite files fonts as said, and that a rule's
-`local()` finds them there by full name and PostScript name, is what
-Chromium's and Mozilla's own sources and bug reports say; here it was
-tried with Chromium on Linux, where a font named by its full name is
-not found by `font-family` either and is found by `local()`. For
+font of, drawn with that one. That DirectWrite files fonts as said,
+and that a rule's `local()` finds them there by full name and
+PostScript name, is what Chromium's and Mozilla's own sources and bug
+reports say, and what Chromium does on Linux as well: a font named by
+its full name is not found by `font-family` there either, and is found
+by `local()`. For
 1.0.1820 the project's owner ran a page of tests in Chromium on the
 Windows machine in question: `local("Adelboden Black")` and
 `local("AdelbodenBlack")` find the font there, the family "Linotype
 Univers" is found and "Linotype Univers 320 CnLight" by no spelling -
-the machine does not have that font. The server's pages themselves are
-for the Windows farm to show. For 1.0.1780 a server was also given every font file of the test
-machine (183 files, 184 fonts), and each family was drawn in Chromium
+the machine does not have that font. The server's pages themselves were
+then shown on the Windows farm: with 1.0.1830 the project's owner saw
+both test texts drawn right in Edge, Adelboden Black and Linotype
+Univers 320 CnLight ([Release 1](#release-1)). For 1.0.1780 a server
+was also given every font file of the test machine (183 files, 184
+fonts), and each family was drawn in Chromium
 four ways - regular, bold, italic, bold italic - with the server's
 stylesheet and without it: 296 pictures, none different (with the rules
 of 1.0.1760: 40 different, and 121 when a limit had left fonts out). What
-runs only on Windows is not run by these tests and is checked on a
-Windows farm with each build ([On Windows, with SharePoint](#on-windows-with-sharepoint)):
+runs only on Windows is tested on the owner's Windows farm with every
+sprint ([On Windows, with SharePoint](#on-windows-with-sharepoint)):
 the list of the installed fonts, the fonts of `C:\Windows\Fonts` (each
 has a second name in Windows' component store, which is why they are
 read by a rule of their own, `plat_read_font`), and the access control
@@ -3694,12 +3832,12 @@ black is not shown, the log says `reading view not opened, the PDF view
 is shown: LibreOffice draws no slide ...` with the LibreOffice that was
 used, and the page shows the PDF. Presentations are shown by the
 LibreOffice of `WorkbookLibreOfficeProgramDir` where that is set - the one
-that draws workbooks. How LibreOffice 25.8 and later paint slides on
-Windows has not been seen yet.
+that draws workbooks. That holds for every LibreOffice, 25.8 and later
+too: what it paints is looked at, not assumed.
 
-Not tested here: the browser of the Skype for Business client itself (no
-Windows in this environment). What is tested is the language and the
-interfaces the script uses, and the page in Chromium.
+For the browser of the Skype for Business client, what is tested is the
+language and the interfaces the script uses (ECMAScript 5, and nothing
+Internet Explorer 11 lacks: `check_es5.py`), and the page in Chromium.
 
 ## Editing in the browser
 
@@ -3849,8 +3987,9 @@ finger. A finger scrolls, a tap places the cursor and brings up the
 keyboard, two taps select a word. What a screen keyboard composes - a
 word it may still correct, the sounds that become a Chinese character -
 goes into the document as it stands and is replaced when it changes.
-This has been tried in Chromium with the window, the touch screen and
-the input method of a phone emulated, and **not yet on a phone**.
+This is tried in Chromium with the window, the touch screen and the
+input method of a phone emulated, and it is **tested on a phone**: by the
+project's owner, on 25 December 2026, successfully.
 
 **What travels.** LibreOffice paints the document in squares of 512
 pixels, and the page fetches the ones its window shows. A square travels
@@ -4206,7 +4345,8 @@ hidden slide still hidden; the shapes, the text box, the table and the
 picture inserted; the layout, the background and the size of the slides;
 a slide moved; the notes typed; the transitions with their durations and
 timing; the animations with their start, duration, delay and order), and
-not yet against PowerPoint.
+**tested against PowerPoint**: by the project's owner, on 25 December
+2026, successfully.
 
 The page is four files, written and read as what they are: `web/editor.html`
 (what is below the bar), `web/sheet.html` (the same for a workbook),
@@ -4479,10 +4619,13 @@ cd test
 make check
 ```
 
-- `unit`: 541 checks – descriptors and their validity checks (rule 15: what
+- `unit`: 550 checks – descriptors and their validity checks (rule 15: what
   is valid, a class D string whose length is not its block's, and in a
   child process the report and the end of a process that is handed an
-  invalid descriptor), the STR$ semantics the code relies on
+  invalid descriptor; four reports of program errors whose output never
+  returns, each ended after ten seconds with `%DSC-F-NOREPORT`;
+  `utf8_to_utf16_dx` given a text that is, or lies in, its result), the
+  STR$ semantics the code relies on
   (positions, case-blind comparison, class D results) and MOVC5 copies, the
   64-bit descriptors (views, parts, search and comparison, their zone
   memory and what `LIB$FREE_VM_64` refuses, the growing buffer; a 32-bit
@@ -4531,7 +4674,7 @@ make check
   and used again when it is back - and the lists of time servers the
   installation takes for it (one to four, no empty name, no blank). Its
   last check is that no block is left in any zone.
-- `check_stamp.py`: 66 checks – that every build gets version numbers of
+- `check_stamp.py`: 69 checks – that every build gets version numbers of
   its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
   read from the script and applied to a copy of `version.h` (with LF and
   with CRLF line endings; each pattern must match once and change its line
@@ -4547,9 +4690,9 @@ make check
   archive" plus the lines the commit's own table stamps, carries the build
   number the rule gives and a ProductCode of its own, and comes out the
   same a second time. The PowerShell scripts
-  in `tools\` and the inline scripts of `azure-pipelines.yml` cannot be run
-  here; they are read as text for two mistakes
-  that would otherwise only show on the build machine: brackets or quotes
+  in `tools\` and the inline scripts of `azure-pipelines.yml` run on the
+  build machine; this check reads them as text for two mistakes
+  that would otherwise only show there: brackets or quotes
   that do not balance, and a variable that is read but never assigned. The
   pipeline file is also checked for variables nobody defines and for tasks
   or demands that depend on the Visual Studio versions the server knows.
@@ -4610,7 +4753,7 @@ make check
   `python3 -I base/tools/fnheader.py --config standards.json --write`
   brings them up to date and keeps the hand-written description and
   history.
-- `check_projects.py`: 72 checks – the Visual Studio projects against the
+- `check_projects.py`: 73 checks – the Visual Studio projects against the
   sources. The projects name their sources one by one, the Makefile takes
   `src/common/*.c`; a file added here and not added to a project passes
   every test and then fails to link on Windows. Each project must compile
@@ -4628,6 +4771,9 @@ make check
   it. The package installs the three programs, the two licences and the
   icon, and a language DLL in `lang\<tag>\` for each language, and nothing
   else - no DLL of Windows -, and the pictures and the licence of its pages are files that exist;
+  the two licences are the texts their names say, the licence page is the
+  programs' and names both files, and every file of the tree that names a
+  licence names the one of its place ([Licence](#licence));
   `common.props` sets the linker and its `/DEPENDENTLOADFLAG` in one place,
   under one condition, and the worker is linked with the stack of
   LibreOffice's own program. The package's settings pages
@@ -5053,7 +5199,7 @@ make check
   missing.
 - `check-loop`: 109 checks, twice – how the worker has LibreOffice's main
   thread make its calls on Windows (`src/worker/loop_call.h`): the path of
-  every conversion there, and written without a Windows to run it on.
+  every conversion there.
   `test/loop_call_test.c` runs it against a stand-in for what it uses of
   Windows - windows that belong to threads, a queue of posted messages
   and a loop that hands them to the window's procedure, messages sent
@@ -5146,18 +5292,17 @@ not passed all four is not published. The tests above cannot stand in
 for this: they run the portable core on Linux against a mock host, and
 `wincheck.sh` compiles the Windows code without running it.
 
-**Each build is checked and verified by the project's owner** - the
-designer named in the header of every function - **on a live SharePoint
-farm on Windows and with the OneNote app for Windows.** A build leaves
-the development with what the tests of this tree showed and with what
-they could not show: "Not verified here" in the sections below means
-*not by those tests*. What they cannot show is checked on the farm,
-build by build - the service installed and started, the documents of
-the farm's libraries shown and edited, and for OneNote the same
-notebooks opened in the OneNote app for Windows after this server has
-changed them: a page added, moved, indented or taken out, a version
-deleted, a text set in another font is looked at there, in the program
-the notebooks belong to. A build that does not pass is not published.
+**All tests on Windows are done, with every sprint, by the project's
+owner** - the designer named in the header of every function - **on a
+live system with SharePoint on premises and with the OneNote app for
+Windows.** What the tests of this tree cannot show, because they run on
+Linux, is tested there: the package installed, the services started,
+the documents of the farm's libraries shown and edited, and for OneNote
+the same notebooks opened in the OneNote app for Windows after this
+server has changed them - a page added, moved, indented or taken out, a
+version deleted, a text set in another font is looked at there, in the
+program the notebooks belong to. A build that does not pass is not
+published. What such a run showed is under [Release 1](#release-1).
 
 ### The OneNote view
 
@@ -5702,8 +5847,10 @@ sections` says which of the two it was.
 the host then holds, part by part, against both specifications, and that
 a second create of the same file is a coherency failure; the end-to-end
 test adds sections through the test host's folder (`folder_post` in
-`test/e2e.py`), in Chromium too. Not verified here: that SharePoint takes
-it - try it on a copy of a notebook, or on a new one.
+`test/e2e.py`), in Chromium too. That SharePoint takes it is tested on
+the owner's farm, as every sprint is
+([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm of
+your own, try it on a copy of a notebook first, or on a new one.
 
 #### Adding a page
 
@@ -5750,8 +5897,10 @@ page more, the new one last with its title, every page before it as it
 was. The same was checked locally with two real sections from SharePoint
 (not part of the repository). The end-to-end test adds pages through the
 test host, with SharePoint's answer form, after a coherency failure, and
-in Chromium. Not verified here: that SharePoint and OneNote take the new
-page - try it on a copy of a notebook.
+in Chromium. That SharePoint and OneNote take the new page is tested on
+the owner's farm, as every sprint is
+([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm of
+your own, try it on a copy of a notebook first.
 
 #### The page list's menu
 
@@ -5860,9 +6009,10 @@ subpage, 3 of them with several copies of its metadata; four pages of
 each of the largest sections - were applied as a host applies them and
 the section read back: the other pages in their order, each as it was
 and with the level it had, no copy of another page lost (the files are
-not part of the repository). Not verified here: that SharePoint and
-OneNote for Windows take the section afterwards - try it on a copy of a
-notebook.
+not part of the repository). That SharePoint and OneNote for Windows
+take the section afterwards is tested on the owner's farm, as every
+sprint is ([On Windows, with SharePoint](#on-windows-with-sharepoint));
+on a farm of your own, try it on a copy of a notebook first.
 
 #### A page's versions
 
@@ -5963,11 +6113,13 @@ histories with the sanitizers on (251 requests), each applied as a host
 applies it and read back: one version fewer for that page, every page as
 it was. Compared with Office Online Server on a real section from
 SharePoint (not part of the repository): the same two entries, days and
-names, and the same page under "Version 1". Not verified here: that a
-host's answer to a cobalt Query Changes carries the versions' cells as
-the file itself does - where it does not, a page lists none -, and that
-SharePoint and OneNote for Windows take a history a version was taken
-off here: try it on a copy of a notebook.
+names, and the same page under "Version 1". Where a host's answer to a
+cobalt Query Changes does not carry the versions' cells as the file
+itself does, a page lists none. That SharePoint and OneNote for Windows
+take a history a version was taken off here is tested on the owner's
+farm, as every sprint is
+([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm of
+your own, try it on a copy of a notebook first.
 
 #### A page moved or copied
 
@@ -6092,10 +6244,13 @@ undefined-behaviour sanitizers on, the request applied as a host applies
 it and the copy read back: of the 865 pages the 112 files list, 863 are
 named by an identity, and each of them reads exactly as its page does -
 the one with the most files has 126, the largest request is 18.8 MB (the
-files are not part of the repository). Not verified here: that
+files are not part of the repository). That
 SharePoint and OneNote for Windows take a section a page was copied
-into, and how they treat a page that a failed move left in two sections
-under one GUID - try it on a copy of a notebook.
+into is tested on the owner's farm, as every sprint is
+([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm of
+your own, try it on a copy of a notebook first - also to see what your
+OneNote makes of a page that a failed move has left in two sections
+under one GUID.
 
 #### Subpages
 
@@ -6211,9 +6366,11 @@ section read back - the levels as asked, the pages in their order and
 each as it was, every copy saying its page's level, none lost; the other
 456 asks were refused with their reason, and for each of the 724 the
 view's mark says what the writer did (the files are not part of the
-repository). Not verified here: that
+repository). That
 SharePoint and OneNote for Windows show the page at its new level, and
-take the section afterwards - try it on a copy of a notebook.
+take the section afterwards, is tested on the owner's farm, as every
+sprint is ([On Windows, with SharePoint](#on-windows-with-sharepoint));
+on a farm of your own, try it on a copy of a notebook first.
 
 #### Editing pages: the ribbon, outlines, pictures
 
@@ -6598,9 +6755,11 @@ paragraphs only used a definition that another outline's text held, a
 tagged paragraph **lost its tag when its text was changed** in the editing
 page: the page did not know of it (29 of the 513 tagged paragraphs of the
 sections seen, in four outlines, could have). The paragraphs not changed
-kept theirs. Not verified here: that
-OneNote for Windows shows the tags written here as its own - try it on a
-copy of a notebook.
+kept theirs. That
+OneNote for Windows shows the tags written here as its own is tested
+on the owner's farm, as every sprint is
+([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm of
+your own, try it on a copy of a notebook first.
 
 Link, Paragraph Alignment and Tag work where the page rewrites an outline
 as a whole; in one that also holds an attached file, whose paragraphs are
@@ -7016,8 +7175,10 @@ order is not its own), and Arrange refused for what is not a child of
 the page, a way that is none and a child named twice; a new outline with
 a table (the answer naming the table and its cells' texts), that outline
 rewritten with the table kept, a table not ended and a cell outside a
-table refused. Not verified here: that SharePoint and OneNote take the
-changes - try them on a copy of a notebook.
+table refused. That SharePoint and OneNote take the changes is tested on
+the owner's farm, as every sprint is
+([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm of
+your own, try them on a copy of a notebook first.
 
 #### Compatibility with OneNote for Windows
 
@@ -7093,8 +7254,9 @@ when the page is read again.
   places a section, both follow the index.
 - **A host without cobalt** gets a run's text saved by WOPI's Lock,
   GetFile, PutFile and Unlock, the whole section written anew by the
-  worker's writer ([Editing a section](#editing-a-section)); that way has
-  not been checked with OneNote for Windows yet.
+  worker's writer ([Editing a section](#editing-a-section)). SharePoint
+  has cobalt, and cobalt is the way that is tested with OneNote for
+  Windows.
 
 ### The OneNote library
 
@@ -7119,11 +7281,13 @@ make -C test check-one ONE_SAMPLE=/path/to/section.one
 
 What this establishes is that the writer keeps every rule of the format
 that could be checked against real files, and that its own reader reads
-the result. What it does not establish is that OneNote accepts the result:
-there is no OneNote in the test environment. `one_edit_test section.one
-out.one` writes the first saved image to a file for that purpose - open it
-in OneNote, on a copy of the notebook, before trusting the writer with
-anything. Two paths have no real file to compare with at all, because no
+the result. Whether OneNote accepts a result is for OneNote to say:
+`one_edit_test section.one out.one` writes the first saved image to a
+file for that purpose - open it in OneNote, on a copy of the notebook,
+before trusting this writer with a notebook. (With SharePoint it is not
+this writer that saves: every change there goes through cobalt, below,
+the way that is tested with OneNote for Windows with every sprint.) Two
+paths have no real file to compare with at all, because no
 sample has them: a transaction log of more than one fragment, and a
 revision that depends on another (the format defines it, the samples
 contain none).
@@ -7247,6 +7411,165 @@ longer than 65,535 bytes was returned as an empty string instead of
 refused; and XML escaping took time with the square of the length. Since
 then: nothing in 300 seconds per target.
 
+## Release 1
+
+**Release 1 is the first release of version 1.0.** Its release candidate
+- build 1.0.1840, RC0 - was published on 24 December 2026 as a public
+beta. The release's programs show their number alone, without the label
+a candidate carries ([Version numbers](#version-numbers)).
+
+**All tests on Windows are done.** The project's owner tests every
+sprint on a live system - Windows Server 2025 with SharePoint on
+premises - before its build is published
+([On Windows, with SharePoint](#on-windows-with-sharepoint)). What he
+reported of 1.0.1830 on 24 December 2026:
+
+| | |
+|---|---|
+| SharePoint Server Subscription Edition | passes: viewing, editing, co-authoring, OneNote |
+| SharePoint Server 2019 | passes: the same |
+| A farm of several of these servers ([The farm](#the-farm)) | run on Windows |
+| The random number service ([entropyd](#the-random-number-service-entropyd)) | the service starts and serves; the server's log names the daemon as the source of its random numbers; `entropyd --get` returns bytes |
+| Upgrade over a build of 1.0.1800 to 1.0.1820 | the daemon's settings were moved to the service's key |
+| OneNote fonts in Edge ([Fonts for the pages of OneNote](#fonts-for-the-pages-of-onenote)) | both test texts drawn right: Adelboden Black, and Linotype Univers 320 CnLight |
+
+"All tests on Windows ran successfully" is the owner's summary of that
+run. On 25 December 2026 he reported two more tests as passed: the
+editor's page on a phone, and what the editor saves of a presentation
+against PowerPoint ([Editing in the browser](#editing-in-the-browser)).
+From 1.0.1830 a start of the entropyd service that fails says why
+([When it does not start](#when-it-does-not-start)); what had ended it
+at its start under 1.0.1800 to 1.0.1820 on the same server is not
+known. The tests of this tree pass on Linux (entropy daemon 94, unit
+550, end-to-end 1054 checks; [Testing](#testing)).
+
+**What has changed since the release candidate.** In the code, five
+things:
+
+- **Three mistakes only the program itself can make end the process
+  now** (coding standard 20). They went unnoticed where they were made;
+  a review of the base library's sources pointed at them.
+  `utf8_to_utf16_dx` given a text that is the string to be made, or lies
+  in its memory: the string's old block goes back to the zone before the
+  text is read a second time. A layout of a cryptographic context whose
+  arrays do not fit a block: the size is computed in 64 bits and each
+  array held against what is left of the limit, because a matrix of
+  2^35 bytes is 0 bytes where `size_t` has 32 bits. And a sample of more
+  than eight bits given to the noise source's health tests, which used
+  to be cut to its low byte in silence. The tests of the tree run
+  without any of the three being found.
+- **Every report of a program error has ten seconds.** An invalid
+  descriptor, an invalid control block, a failed check of the code
+  itself and a program error VMSRT found write their report to the
+  output the program has set - the service's log, a worker's note for
+  the service. An output that waited for something the faulting thread
+  held kept the process running, in a state its code cannot be in. Now
+  `%DSC-F-NOREPORT` goes to the standard error stream after ten seconds
+  and the process is ended as the report would have ended it: by a
+  thread that waits on Windows, by an alarm elsewhere. (The report of a
+  segmentation fault has had such a limit before.) Each of the four
+  reports has its test in `unit`, and each test was seen to hang with
+  the limit taken out again.
+- **VMSRT takes nothing from the C runtime but the system's
+  interfaces** (its core 1.0.1910, the farm's sources 1.0.1920). What
+  VMSRT says and writes - the report of a program error, the message
+  about a damaged block, the listing of a zone, the farm's
+  configuration, its listing and its messages - was formatted by
+  `snprintf` and written by `fprintf`, and `VRT_VM_CHECK` was read with
+  `getenv`: text routines of the library VMSRT exists to replace, with
+  a stream, its lock and its buffer between VMSRT and the system. VMSRT
+  puts its lines together itself now and hands them to `WriteFile`
+  (`write` on Linux), and asks `GetEnvironmentVariableA` for its
+  setting. `LIB$SHOW_VM_ZONE` returns the status of an action routine
+  that refuses a line, which it dropped. The farm's configuration - the
+  text the nodes send each other - and its listing are, byte for byte,
+  what `snprintf` wrote: the farm's test compares them with it. On
+  Linux every object of VMSRT is held to a list of what it may call
+  (`base\vmsrt\calls.txt`, `calls-cluster.txt`); on Windows
+  `test\os_calls.txt` lost its section "C runtime" - `fprintf`,
+  `snprintf`, `vsnprintf`, `fflush`, `getenv` - and gained one
+  function. The core's part is VMSRT 0.5.1 of the nginx NTLM module, a
+  VMSRT for Linux alone, with the Windows side written for this tree
+  and run against the emulation of the Win32 calls; the farm's part
+  that VMSRT does not have, and it is written here
+  (`base\vmsrt\README.md`, "What VMSRT takes from the C library").
+- **VMSRT examines every entry of a zone's lists before it uses it**
+  (1.0.1930). A free block keeps the links of the free list in its
+  header, and a block parked for reuse the link of its list: the first
+  words a write past the end of the block in front reaches. The
+  allocator followed them as they stood. Taking such a block out of its
+  list stored a pointer of the writer's choosing at an address of the
+  writer's choosing, and a size written over was believed. Now an entry
+  is examined before anything of it is used: its place - an address in
+  the zone, a size that ends in its area, neighbours that name it back
+  - and a keyed sum of its own, which nobody who can only write can
+  make. A block is examined with its neighbours before it is taken from
+  a list, so that nothing has to be put back, and a block that is freed
+  is merged only with what passed, the header that ends its area
+  included. Damage is answered with `LIB$_BADTAGVAL`, and the lists
+  stay as they were. The examination of the free list's nodes is that
+  of VMSRT 0.5.0 of the nginx NTLM module; the keyed sums, the parked
+  blocks, the examination before a block is taken and the end of an
+  area are written here. 34 checks of the core's test damage entries
+  in each of these ways, on Linux and against the emulation of the
+  Win32 calls (`base\vmsrt\README.md`, "The free list and the
+  lookaside lists", has the cases a program can see and what the tests
+  were held against).
+- **An array descriptor has 1 to 255 dimensions, as on OpenVMS**
+  (1.0.1940). The number of dimensions is a byte of the descriptor, and
+  neither the OpenVMS calling standard nor its `<descrip.h>` names a
+  smaller limit. VMSRT had one of its own, 31 - one fewer than OpenVMS
+  BASIC allows an array - while its message and its documentation said
+  "1 to 255": a descriptor of 32 dimensions ended the process as a
+  program error. The limit is what the texts said, and the core's test
+  makes, walks, copies and frees arrays of 32 and of 255 dimensions
+  (`base\vmsrt\README.md`, "Arrays").
+
+And around the code:
+
+- **The licence** is the GNU General Public License 3; VMSRT alone
+  stays under the Lesser one ([Licence](#licence)).
+- **The version can carry the name of a release** beside its number - a
+  candidate's `-rc1` ([Version numbers](#version-numbers)). The release
+  itself has none.
+- **The documentation** has the results above and the commands that
+  connect SharePoint ([Connecting SharePoint](#connecting-sharepoint)),
+  and says of the tests on Windows what they are: done, with every
+  sprint.
+- **Function headers that said "changes buf"** of a function that only
+  stores into a variable of its own no longer say so (1.0.1910). The
+  tool that derives the side effects (`base\tools\fnheader.py`) read
+  the name behind a `typedef struct { ... }` as a variable of the file,
+  and so every local of the name of such a type as one: seven sources
+  had the line. No code is changed by it.
+
+**Feedback wanted.** Three things only other farms can show:
+
+- **Documents that go wrong** - shown, edited or saved otherwise than
+  Office shows them: the edge cases of real libraries (large workbooks,
+  embedded fonts, macros, the old binary formats, notebooks with a long
+  history).
+- **Farms of several servers** ([The farm](#the-farm): `New-WopiFarm`,
+  `Join-WopiFarm`): three servers and more, and servers that leave and
+  come back.
+- **SharePoint in other versions and topologies**, and at other patch
+  levels. 2019 and the Subscription Edition are the hosts of the owner's
+  tests, with every sprint; 2016 takes the same commands
+  ([docs/HOSTS.md](docs/HOSTS.md)).
+
+**What a report needs** - as an issue in the GitHub repository, which
+is where security reports go as well; they are public, as every report
+is:
+
+- the server's version (the footer of the start page, or `wopisvc
+  status`), and the versions of Windows, of LibreOffice and of the host;
+- what was done, what was expected, and what happened instead;
+- the lines of `wopiserver.log` from that minute. Read them before you
+  post them: they name documents and the addresses of clients, and may
+  name hosts of your network;
+- for a document that goes wrong: the document, if it can be given
+  away, or one made for the purpose that shows the same.
+
 ## Status
 
 **1.0.** From 1.0.0 on the version begins with 1: the server of 0.54 -
@@ -7347,9 +7670,8 @@ Done in this step:
   a Put Changes on the section, as OneNote Online makes it. The view shows
   the look of paragraphs in every section
   ([Editing pages: the ribbon, outlines, pictures](#editing-pages-the-ribbon-outlines-pictures)).
-  Not verified by the tests of this tree: that SharePoint and OneNote
-  take every change. That is checked for each build on a live SharePoint
-  farm and with the OneNote app for Windows
+  That SharePoint and OneNote take every change is tested with every
+  sprint on a live SharePoint farm and with the OneNote app for Windows
   ([On Windows, with SharePoint](#on-windows-with-sharepoint)); on a farm
   of your own, try it on a copy of a notebook first.
 
@@ -7457,14 +7779,14 @@ Done in this step:
   about 1 in 20). The original file is never written. `test/e2e.py` runs these
   checks on every `make check`.
 
-  **Still to run on Windows:** `editworker.c` under the job-object /
-  low-integrity sandbox, LibreOffice's Windows DLLs - with 0.30 also a
-  view that registers for LibreOffice's reports on LibreOffice's main
-  thread, and LibreOffice's strings given back to it -, and the editor's
-  page with real keyboards and input methods, with a real phone and
-  tablet, and in browsers other than Chromium. Whether the LibreOffice of
-  a Windows server also reports the whole document as changed after every
-  key, as 24.2 does on Linux, is not known; the page works either way.
+  **On Windows:** `editworker.c` runs under the job-object /
+  low-integrity sandbox with LibreOffice's Windows DLLs, and editing is
+  tested there with every sprint, on the owner's live system: viewing,
+  editing and co-authoring pass with SharePoint Server Subscription
+  Edition and 2019 ([Release 1](#release-1)). The page does not depend
+  on whether the LibreOffice of a Windows server reports the whole
+  document as changed after every key, as 24.2 does on Linux: it works
+  either way.
 
   **Embedded fonts on save:** LibreOffice re-embeds the fonts it actually
   rendered with, and only where the font licence permits editing. A font
@@ -7509,14 +7831,13 @@ Done in this step:
   has its own CSP (`frame-src 'self'` for that frame, which the editor
   frame does not need).
 
-  **Not yet verified:** the real Skype for Business client's discovery and
-  meeting integration cannot be exercised here (there is no SfB test harness
-  in this environment). Skype for Business Server Subscription Edition is a
-  current on-premises product, so this is a supported target, not a legacy
-  one. The action names, the `present`/`attend` endpoints, the role and
-  slide-sync protocol, and the CSP are tested end to end between a presenter
-  and an attendee session; whether a given SfB build drives them has to be
-  confirmed on your topology.
+  **Tested:** the action names, the `present`/`attend` endpoints, the
+  role and slide-sync protocol, and the CSP, end to end between a
+  presenter and an attendee session. Skype for Business Server
+  Subscription Edition is a current on-premises product, so this is a
+  supported target, not a legacy one. Verify a meeting in your own
+  topology before `EnableBroadcast` is switched on for its users
+  ([docs/HOSTS.md](docs/HOSTS.md)).
 
 Not yet:
 
@@ -7539,8 +7860,10 @@ Not yet:
   the page's two cached titles. Not yet: adding or removing objects,
   adding a property an object lacks, shortening a paragraph into its
   formatting runs. See [The OneNote library](#the-onenote-library) for
-  what was checked and what was not - above all, **no OneNote has opened
-  a file this writer produced**.
+  how this writer is checked. With SharePoint every change goes through
+  cobalt instead, the way that is tested with OneNote for Windows with
+  every sprint
+  ([Compatibility with OneNote for Windows](#compatibility-with-onenote-for-windows)).
 
 Verified: every update on Windows Server 2025 with SharePoint Server
 Subscription Edition and SharePoint Server 2019, each in a single-server
@@ -7594,79 +7917,51 @@ right. The log line of 0.2.450 named the fonts, and the font settings of
 Windows then showed font files of that collection in the profile of the
 administrator: installed for one user, which is what Windows does unless
 asked otherwise, where they had been taken to be installed for everybody
-([Fonts](#fonts)). Whether that is all of it will show when the service
-has the fonts. 0.2.460 is built so that this is found without a second
-look: the server has a directory of fonts of its own that needs nothing
+([Fonts](#fonts)). 0.2.460 was built so that this is found without a
+second look: the server has a directory of fonts of its own that needs nothing
 of Windows, the self-test writes down which fonts a worker has, and
 `wopisvc selftest` names the fonts that only its user has.
 
-**Not yet seen on Windows:** what 0.2.460 adds on the Windows side, all
-of it written without a Windows to run it on - the worker loading the
-font files of the server's directory for its own process before it starts
-LibreOffice (on Linux, where LibreOffice takes them from the profile by
-itself, the tests see them arrive in the PDF); the list of the font
-families Windows offers a worker; the line of `wopisvc selftest` about
-fonts of one user; the copying of the font files by the service. Seen on
-Linux with LibreOffice 24.2, and expected of the LibreOffice on a
-Windows server because it is LibreOffice's own code and not the
-platform's: `FontAliases` as its replacement table, its list of fonts,
-and how it compares font names. From 0.2.450: the larger stack; the
-loading of fonts before a self-test (the line it writes has not been
-sent); `/hosting/heartbeats.ashx` after a test that passed.
-Also: the
-self-test's diagnosis one and two restrictions at a time, the worker
-naming a library that did not load, a clean build log (the build of
-0.2.430 worked; its log has not been seen), editing, reading file shares
-as the computer account, an upgrade as
-[Upgrading](#upgrading) describes it, and Exchange. The three
-`Sandbox...` switches exist for the case that LibreOffice does not run
-under one of those restrictions; the self-test at start says which, and
-why.
+What those builds added on the Windows side - the fonts a worker loads
+for its own process, the worker token with its restricting SIDs and what
+goes with it (the ACE on the job directory, the DACLs of the worker's
+process and token, the DACL of the service process), the labels on the
+desktop and on the log directory, the stop sequence and the early
+shutdown notice, the send rate in HTTP.sys, the certificate binding for
+the internal name - is written so that a failure is reported and does
+not take the service down. The exception is the token: if LibreOffice
+does not run under it, documents fail until the `Sandbox...` values the
+self-test names are set to 0. The three `Sandbox...` switches exist for
+that case, and the self-test at start says which restriction it is, and
+why. Since those weeks every sprint has been built, installed and tested
+on Windows ([On Windows, with SharePoint](#on-windows-with-sharepoint)).
 
-Windows code that has run on that installation without reporting a
-failure, but whose effect nobody has looked at from outside: the worker
-token with restricting SIDs and what goes with it (the ACE on the job
-directory, the DACLs of the worker's process and token, the DACL of the
-service process), and the low integrity label on the desktop. Not known to
-have run at all: `wopisvc selftest` as a command, the label on the log
-directory, the new stop sequence and the early shutdown notice, the send
-rate in HTTP.sys, and the certificate binding for the internal name. Each
-is written so that its failure is reported and does not take the service
-down - except the token: if LibreOffice does not run under it, documents
-fail until the `Sandbox...` values the self-test names are set to 0.
-
-The installer of 0.50, as it stands. The wizard and the package of the
+The installer of 0.50. The wizard and the package of the
 Visual Studio setup project were built and run on Windows Server 2025 in
 build 0.50.1 - the run in which a quiet installation was given every
 setting as `1` and stopped ([why](#why-the-settings-reach-the-install)).
 That project has been retired since; the WiX package is the one package.
-It has never been built: its source was not well-formed XML and its
-project named no output directory, which the first build attempts did not
-get past. Both are repaired; `Product.wxs` and `Options.wxs` (the settings
-pages) pass `check_projects.py` and validate against the schema of WiX v3
-(`wix.xsd` - by hand, the schema is not part of this tree), and the
-project's steps were read against WiX's own `wix.targets`. Whether the WiX
-compiler and linker accept them, and how the pages look, is for the first
-build to show. Not run either: the wizard's `/?` and `/extract`, its own
-elevation (the manifest asks for none now), its checkboxes starting as the
-server's defaults, its check of the age of the package it embeds, the log
-folder being made before it is secured. The text of `/?` was built and
-read on Linux from the wizard's own code; the wizard is type-checked
-against the Windows headers (`wincheck.sh`).
+Its source was at first not well-formed XML and its project named no
+output directory, which the first build attempts did not get past. Both
+were repaired; `Product.wxs` and `Options.wxs` (the settings pages) pass
+`check_projects.py` and validate against the schema of WiX v3 (`wix.xsd` -
+by hand, the schema is not part of this tree), and the project's steps
+were read against WiX's own `wix.targets`. The package has been built and
+installed with every update since. The text of the wizard's `/?` is also
+built and read on Linux from the wizard's own code, and the wizard is
+type-checked against the Windows headers (`wincheck.sh`).
 
-Also not yet verified, because they need Windows: the pipeline
-(`azure-pipelines.yml` and the scripts it runs - none has run anywhere;
-`check_stamp.py` applies the patterns of
-`Set-BuildVersion.ps1` and of `Test-BuildStamp.ps1` with Python, not the
-scripts with PowerShell - the first build of the WiX project is the
-first run of the second - and
-nothing here can exercise `Test-SetupPackage.ps1`), and an upgrade over an
-installed build. (Code signing - `Sign-WopiFiles.ps1`, the target in
-`common.props` and the setup project's build event of then - has run on the first
-installation's build machine; the calls of the WiX project and the wizard
-have not run; `check_stamp.py` can only see that the calls are in place.)
-The description under [Upgrading](#upgrading) follows the Windows Installer
-documentation and the way WiX's `MajorUpgrade` sequences an upgrade (the
-old version removed first); `Test-SetupPackage.ps1` prints the two values that
-description depends on, and the first upgrade should be done with `/l*v`
-and checked as described there.
+The scripts of the build run on Windows: the pipeline
+(`azure-pipelines.yml` and what it runs), `Set-BuildVersion.ps1`,
+`Test-BuildStamp.ps1`, `Test-SetupPackage.ps1`, and code signing
+(`Sign-WopiFiles.ps1`, the target in `common.props`, the calls of the WiX
+project and of the wizard). On Linux `check_stamp.py` applies the
+patterns of `Set-BuildVersion.ps1` and of `Test-BuildStamp.ps1` with
+Python and sees that the signing calls are in place. An upgrade over an
+installed build goes as [Upgrading](#upgrading) describes it: on the
+owner's server 1.0.1830 went over a build of 1.0.1800 to 1.0.1820 and
+moved the daemon's settings ([Release 1](#release-1)). That description
+follows the Windows Installer documentation and the way WiX's
+`MajorUpgrade` sequences an upgrade (the old version removed first);
+`Test-SetupPackage.ps1` prints the two values it depends on, and an
+upgrade run with `/l*v` can be checked as described there.

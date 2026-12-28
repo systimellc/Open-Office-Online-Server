@@ -47,6 +47,7 @@ static int g_checks, g_fails, g_verbose;
 static const char *g_pwd = PWD;     /* the password the nodes start with */
 
 static unsigned int g_port;
+static int g_no_msg;                /* a node is started without a message routine */
 
 static void sleep_ms(int ms)
 {
@@ -142,6 +143,7 @@ typedef struct {
     int        cluexit;            /* its CLUEXIT hook was called          */
     int        saved;              /* its save routine was called          */
     int        saved_empty;        /* ... with an empty configuration      */
+    int        said_member;        /* its message routine got, byte for byte, the message that it is a member */
     char       cfg[FARM_CFGMAX + 1];
 } tnode;
 
@@ -162,6 +164,11 @@ static void on_save(const struct dsc$descriptor *d, vms_arg_t prm)
 static void on_msg(const struct dsc$descriptor *d, vms_arg_t prm)
 {
     tnode *t = (tnode *) (uintptr_t) prm;
+    char want[160];
+    /* the message as snprintf wrote it (farm.c, console) */
+    int n = snprintf(want, sizeof want, "%%CNXMAN, %s%s", "Now a farm member -- system ", t->name);
+    if (d->dsc$w_length == (unsigned short) n && memcmp(d->dsc$a_pointer, want, (size_t) n) == 0)
+        __atomic_store_n(&t->said_member, 1, __ATOMIC_RELEASE);
     if (g_verbose) printf("     [%s] %.*s\n", t->name, (int) d->dsc$w_length, d->dsc$a_pointer);
 }
 
@@ -197,11 +204,11 @@ static unsigned int start(int i, const char *cfg)
     vrt$$farm *f;
     sprintf(t->name, "N%d", i);
     addr_of(i, t->addr);
-    t->cluexit = t->saved = t->saved_empty = 0;
+    t->cluexit = t->saved = t->saved_empty = t->said_member = 0;
     st = vrt$$farm_new(&f);
     if (!VRT$OK(st)) return st;
     f->save = on_save;
-    f->msg = on_msg;
+    f->msg = g_no_msg ? NULL : on_msg;
     f->prm = (vms_arg_t) (uintptr_t) t;
     f->cluexit = on_cluexit;
     t->f = f;
@@ -562,6 +569,152 @@ static unsigned int do_join(int i, const char *member_addr, unsigned int group, 
     return st;
 }
 
+/* The configuration's text taken apart with sscanf and written again with
+ * the formats farm.c had: 1 if that is the same text, byte for byte. A
+ * number that is not plain decimal - a blank or a sign in front, digits of
+ * another base - is read differently or not at all, and the text written
+ * again is then another one. */
+static int cfg_as_snprintf(const char *cfg)
+{
+    static char again[FARM_CFGMAX + 1];
+    unsigned int group = 0, expected = 0, recnx = 0, timvcfail = 0, version = 0, id = 0, votes = 0;
+    char name[64], addr[160];
+    const char *p = cfg;
+    size_t k;
+    int used = 0;
+    if (sscanf(p, "group=%u;expected_votes=%u;recnxinterval=%u;timvcfail=%u;version=%u%n", &group, &expected, &recnx,
+               &timvcfail, &version, &used) != 5) return 0;
+    k = (size_t) snprintf(again, sizeof again, "group=%u;expected_votes=%u;recnxinterval=%u;timvcfail=%u;version=%u",
+                          group, expected, recnx, timvcfail, version);
+    p += used;
+    while (*p && k < sizeof again) {
+        used = 0;
+        if (sscanf(p, ";node=%u,%63[^,],%159[^,],%u%n", &id, name, addr, &votes, &used) != 4) return 0;
+        k += (size_t) snprintf(again + k, sizeof again - k, ";node=%u,%s,%s,%u", id, name, addr, votes);
+        p += used;
+    }
+    return strcmp(again, cfg) == 0;
+}
+
+/* ================================================================== */
+/* The farm's text - its configuration, its listing, its messages. snprintf
+ * wrote them up to the server's 1.0.1910; since then they are put together
+ * by VMSRT's own line routines. The nodes of a farm send the configuration
+ * to each other and read it again, and a program reads the listing, so
+ * each has to be what it was, byte for byte: the oracle is the C library's
+ * snprintf with the formats farm.c had. */
+static void test_text(void)
+{
+    /* a node that is configured and not there: an id of two digits, a
+     * name that fills its column and an address wider than its column */
+    static const char far_name[] = "ABCDEFGHIJKLMNO";
+    static const char far_addr[] = "[0000:0000:0000:0000:0000:0000:0000:0001]:65001";
+    struct dsc$descriptor qn, qc, qp, qt;
+    char cfg[2048], want[4096], view[4096], err[2048], joined[FARM_CFGMAX + 1];
+    farm_set three = FARM_BIT(1) | FARM_BIT(2) | FARM_BIT(3);
+    unsigned int st = 0, group = 4077, started[4] = { 0, 0, 0, 0 };
+    uint64_t tn = 0, end;
+    size_t k;
+    int i, same_view = 0, fds[2], keep, got_line = 0;
+    ssize_t r;
+
+    printf("== the farm's text: its configuration, its listing, its messages\n");
+    make_cfg(cfg, 3, group);
+    k = strlen(cfg);
+    snprintf(cfg + k, sizeof cfg - k, ";node=%u,%s,%s,%u", 12u, far_name, far_addr, 0u);
+    for (i = 1; i <= 3; i++) vrt$$fill(g_n[i].cfg, 0, sizeof g_n[i].cfg);
+    /* A node that does not start - its port taken by another program, say -
+     * is said here, with its status: the checks behind it then fail for
+     * that reason, and not for one of the text's. */
+    for (i = 1; i <= 3; i++) {
+        started[i] = start(i, cfg);
+        if (!VRT$OK(started[i])) printf("     N%d does not start: status %u (0x%x), address %s\n", i, started[i],
+                                        started[i], g_n[i].addr);
+    }
+    CHECK(VRT$OK(started[1]) && VRT$OK(started[2]) && VRT$OK(started[3]), "three nodes start");
+    CHECK(wait_formed(three, 15000), "... and form a farm; a fourth is configured and not there");
+
+    /* ---- a message ---- */
+    end = now_ms() + 5000;
+    while (now_ms() < end && !__atomic_load_n(&g_n[2].said_member, __ATOMIC_ACQUIRE)) sleep_ms(50);
+    CHECK(__atomic_load_n(&g_n[2].said_member, __ATOMIC_ACQUIRE),
+          "a message of the connection manager is what snprintf wrote: \"%CNXMAN, Now a farm member -- system N2\"");
+
+    /* ---- the listing, as N3 gives it to who asks from outside ---- */
+    dsc_text(&qn, "n3");
+    dsc_text(&qc, cfg);
+    dsc_text(&qp, g_pwd);
+    end = now_ms() + 5000;
+    while (now_ms() < end && !same_view) {
+        state_of(3, NULL, &tn);
+        k = (size_t) snprintf(want, sizeof want,
+                              "Farm: node %s, %s, transition %llu, group %u, EXPECTED_VOTES %u, QUORUM %u, votes %u\n",
+                              "N3", "MEMBER", (unsigned long long) tn, group, 3u, 2u, 3u);
+        for (i = 1; i <= 3; i++)
+            k += (size_t) snprintf(want + k, sizeof want - k, "  %2u %-15s %-40s votes %u %-6s %s\n", (unsigned int) i,
+                                   g_n[i].name, g_n[i].addr, 1u, "MEMBER", i == 3 ? "this node" : "circuit open");
+        snprintf(want + k, sizeof want - k, "  %2u %-15s %-40s votes %u %-6s %s\n", 12u, far_name, far_addr, 0u, "-",
+                 "no circuit");
+        vrt$$fill(view, 0, sizeof view);
+        dsc_set(&qt, view, sizeof view - 1);
+        st = vrt$farm_query(&qn, &qc, &qp, &qt);
+        trim(view);
+        same_view = VRT$OK(st) && strcmp(view, want) == 0;
+        if (!same_view) sleep_ms(100);
+    }
+    if (!same_view && g_verbose) printf("     wanted:\n%s     got:\n%s", want, view);
+    CHECK(same_view, "the listing is, byte for byte, what snprintf writes: an id in two columns, a name in 15, "
+          "an address in 40 and a wider one not cut");
+
+    /* ---- the configuration a node keeps: it is saved when it changes ----
+     * A fourth node joins, the members agree on the new configuration and
+     * each is handed its text. The votes are the farm's to balance, so the
+     * text is not predicted here: it is taken apart and written again with
+     * the formats farm.c had (cfg_as_snprintf). */
+    for (i = 1; i <= 4; i++) vrt$$fill(g_n[i].cfg, 0, sizeof g_n[i].cfg);
+    st = do_join(4, g_n[1].addr, group, g_pwd, joined);
+    end = now_ms() + 5000;
+    while (now_ms() < end && !__atomic_load_n(&g_n[1].saved, __ATOMIC_ACQUIRE)) sleep_ms(50);
+    snprintf(want, sizeof want, ";node=%u,%s,%s,", 12u, far_name, far_addr);
+    CHECK(VRT$OK(st) && __atomic_load_n(&g_n[1].saved, __ATOMIC_ACQUIRE) && cfg_as_snprintf(g_n[1].cfg) &&
+          strstr(g_n[1].cfg, ";version=2;") && strstr(g_n[1].cfg, ",N4,") && strstr(g_n[1].cfg, want),
+          "the configuration a node saves is, byte for byte, the text snprintf writes for it");
+    CHECK(joined[0] && strcmp(joined, g_n[1].cfg) == 0, "... and the one the node that joins is given is the same text");
+    for (i = 1; i <= 3; i++) stop(i, 0);
+
+    /* ---- a program without a message routine: the standard error stream ---- */
+    fflush(stderr);
+    keep = dup(2);
+    if (keep >= 0 && pipe(fds) == 0) {
+        dup2(fds[1], 2);
+        close(fds[1]);
+        make_cfg(cfg, 1, group + 1);
+        g_no_msg = 1;
+        start(1, cfg);
+        g_no_msg = 0;
+        wait_formed(FARM_BIT(1), 10000);
+        sleep_ms(300);                      /* the dispatch thread writes the message */
+        stop(1, 0);
+        dup2(keep, 2);
+        close(keep);
+        /* the write ends of the pipe are closed: the read ends at what was written */
+        k = 0;
+        do {
+            r = read(fds[0], err + k, sizeof err - 1 - k);
+            if (r > 0) k += (size_t) r;
+        } while (r > 0 && k + 1 < sizeof err);
+        err[k] = 0;
+        close(fds[0]);
+        {
+            const char *p = strstr(err, "%CNXMAN, Now a farm member -- system N1\n");
+            got_line = p != NULL && (p == err || p[-1] == '\n');
+        }
+        if (!got_line && g_verbose) printf("     on the standard error stream:\n%s", err);
+    }
+    CHECK(got_line,
+          "a node without a message routine writes its message to the standard error stream, a line of its own");
+}
+
 static void test_join_leave(void)
 {
     struct dsc$descriptor dn, da, dc, dp;
@@ -690,7 +843,13 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "-v") == 0) g_verbose = 1;
         else only = argv[i];
     }
-    g_port = 21000u + (unsigned int) (getpid() % 20000) * 8u % 40000u;
+    /* The ports of the nodes: by the number of the process, so that two
+     * runs at the same time do not meet - and below 32768. From there on
+     * Linux takes the ports it gives to outgoing connections
+     * (ip_local_port_range), and a node whose port such a connection of
+     * any program holds at that moment does not start: seen once, on
+     * 2026-12-28, when the ports went up to 60998. */
+    g_port = 21000u + (unsigned int) (getpid() % 1400) * 8u;
     setvbuf(stdout, NULL, _IONBF, 0);
 #define RUN(n, fn) do { if (!only || strcmp(only, n) == 0) fn(); } while (0)
     RUN("crypto", test_crypto);
@@ -701,6 +860,7 @@ int main(int argc, char **argv)
         test_quorum_hang();
         test_partition();
     }
+    RUN("text", test_text);
     RUN("join", test_join_leave);
     printf("\n%d checks, %d failed\n", g_checks, g_fails);
     return g_fails != 0;

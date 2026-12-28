@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_crc_test.c - verify one_crc32 + one_txlog_info against a REAL section
  * file's committed transactions: every sentinel's stored CRC must equal the

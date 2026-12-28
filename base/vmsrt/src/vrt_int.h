@@ -99,6 +99,60 @@ size_t vrt$$strlen(const char *s);
 int    vrt$$streq(const char *a, const char *b);
 int    vrt$$contains(const char *s, const char *w);
 
+/* ---- a line of text (fatal.c) ------------------------------------------ */
+/* What VMSRT says itself - the report of a program error, the message about
+ * a damaged block, the lines of LIB$SHOW_VM_ZONE - is put together in a
+ * line of fixed size and handed to the system as it stands. These routines
+ * are VMSRT's whole formatting: text, a number in decimal or hexadecimal,
+ * a column.
+ * There is no printf here, no stream of the C library and no memory of its
+ * heap; a line that is too long is cut, never continued somewhere else.
+ * The cluster's sources put their text together with the same routines:
+ * the names of resources (enq.c), the farm's configuration, its listing
+ * and its messages (farm.c, farm_lock.c).
+ *
+ *   vrt$$line l;  l.n = 0;
+ *   vrt$$line_text(&l, "zone ");  vrt$$line_num(&l, id, 10);
+ *   vrt$$line_write(&l, 2);
+ */
+typedef struct {
+    char   b[384];     /* the bytes of the line, without a line end or a NUL */
+    size_t n;          /* how many of them are used                          */
+} vrt$$line;
+void vrt$$line_text(vrt$$line *l, const char *t);
+/* the n bytes at t: a text with a length and no NUL */
+void vrt$$line_bytes(vrt$$line *l, const char *t, size_t n);
+/* decimal for base 10; otherwise "0x" and hexadecimal digits */
+void vrt$$line_num(vrt$$line *l, uint64_t v, unsigned int base);
+/* hexadecimal digits alone, at least `digits` of them (OpenVMS: %X0F) */
+void vrt$$line_hex(vrt$$line *l, uint64_t v, unsigned int digits);
+/* the same in lower case, as printf's %x: the names of resources (enq.c) */
+void vrt$$line_hex_lower(vrt$$line *l, uint64_t v, unsigned int digits);
+/* blanks until the line is `width` bytes longer than it was at `from`: a
+ * field left-aligned in its column (printf's %-15s) */
+void vrt$$line_pad(vrt$$line *l, size_t from, size_t width);
+/* the line as a string into out, with a NUL: 1 if it fits; 0 if not, and
+ * out is then empty - whole or not at all */
+int  vrt$$line_put(const vrt$$line *l, char *out, size_t cap);
+/* the line and a line end to the stream fd (1: the standard output, 2: the
+ * standard error stream), by write(2) - on Windows by WriteFile to the
+ * standard handle of that number */
+void vrt$$line_write(const vrt$$line *l, int fd);
+
+/* ---- the environment (vm_zone.c) --------------------------------------- */
+/* A setting of VMSRT's from the environment of the process, without getenv
+ * and without a parsing routine of the C library.
+ *
+ * vrt$$env_value: the value into out (cap bytes, with its NUL). 1: there is
+ * one and it fits; 0: no such variable, or an empty one; -1: its value does
+ * not fit. out is the empty string unless the answer is 1.
+ *
+ * vrt$$env_number: 1 and the number in *v if the value is one to 23 decimal
+ * digits and nothing else, and at most max; otherwise 0, and *v is left as
+ * it is. */
+int vrt$$env_value(const char *name, char *out, size_t cap);
+int vrt$$env_number(const char *name, uint64_t max, uint64_t *v);
+
 /* ---- zones (vm_zone.c) ------------------------------------------------ */
 /* zone with this name, created on first use; 0 on failure */
 unsigned int vrt$$named_zone(const char *name, int algorithm, int argument,

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_mutate_test.c - robustness of the OneNote reader and revision writer
  * against a damaged section: flip bytes in the structural parts of a real

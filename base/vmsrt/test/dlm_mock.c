@@ -38,6 +38,23 @@
  * before dlm_ls_lock() returns - the race the real libdlm can produce */
 volatile int dlm_mock_lock_delay_ms;
 
+/* test hooks: the name of the resource of the last new lock request, byte
+ * for byte as the lock manager was handed it; and the name of the lock
+ * space that was asked for last, with the number of times one was */
+char dlm_mock_last_name[DLM_RESNAME_MAXLEN];
+unsigned int dlm_mock_last_namelen;
+char dlm_mock_lockspace[256];
+int dlm_mock_lockspace_asked;
+
+static void lockspace_seen(const char *name)
+{
+    size_t n = strlen(name);
+    if (n >= sizeof dlm_mock_lockspace) n = sizeof dlm_mock_lockspace - 1;
+    memcpy(dlm_mock_lockspace, name, n);
+    dlm_mock_lockspace[n] = 0;
+    dlm_mock_lockspace_asked++;
+}
+
 enum { Q_GRANT, Q_CONVERT, Q_WAIT };
 
 typedef struct mres {
@@ -244,11 +261,13 @@ static void process(mres *r)
 dlm_lshandle_t dlm_create_lockspace(const char *name, mode_t mode)
 {
     (void) mode;
+    lockspace_seen(name);
     return (dlm_lshandle_t) name;
 }
 
 dlm_lshandle_t dlm_open_lockspace(const char *name)
 {
+    lockspace_seen(name);
     return (dlm_lshandle_t) name;
 }
 
@@ -312,6 +331,8 @@ int dlm_ls_lock(dlm_lshandle_t ls, uint32_t mode, struct dlm_lksb *lksb,
         errno = EINVAL;
         return -1;
     }
+    memcpy(dlm_mock_last_name, name, namelen);
+    dlm_mock_last_namelen = namelen;
     l = calloc(1, sizeof *l);
     l->res = res_get(name, namelen, 1);
     l->lkid = ++g_lkid;

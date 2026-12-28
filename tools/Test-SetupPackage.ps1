@@ -1,20 +1,18 @@
 ﻿# Copyright (C) Bruli, 2026
 #
-# This library is free software; you can redistribute it and/or
-# modify it under the terms of the GNU Lesser General Public
-# License as published by the Free Software Foundation; either
-# version 2.1 of the License, or (at your option) any later version.
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, version 3.
 #
-# This library is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-# Lesser General Public License for more details.
+# This program is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
 #
-# You should have received a copy of the GNU Lesser General Public
-# License along with this library; if not, see
-# <https://www.gnu.org/licenses/>.
+# You should have received a copy of the GNU General Public License along
+# with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Test-SetupPackage.ps1 - shows what a built setup package installs and what
 # it will do on an upgrade, and checks it against what the build meant to
@@ -165,8 +163,8 @@ Write-Host ('  Sequence: InstallExecute ' + $sequence['InstallExecute'] + ', Rem
 # How many languages there are is in projects\languages.props, which
 # tools\mk_lang.py writes; the File table holds names without folders, so
 # the DLLs are counted, not told apart.
-$own = @('wopisvc.exe', 'lokworker.exe', 'entropyd.exe', 'systime.ico', 'COPYING.LESSER.txt',
-         'COPYING.entropyd.txt', 'WopiFarm.psm1', 'WopiFarm.psd1')
+$own = @('wopisvc.exe', 'lokworker.exe', 'entropyd.exe', 'systime.ico', 'COPYING.txt',
+         'COPYING.LESSER.txt', 'WopiFarm.psm1', 'WopiFarm.psd1')
 $languageProps = Join-Path $PSScriptRoot '..\projects\languages.props'
 $languages = 0
 if (Test-Path -LiteralPath $languageProps) {

@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -168,9 +166,9 @@ static void health_behaviour(void)
     ok_st("health_new", health_new(&h, 4));
 
     /* the start-up test: 1024 samples of a good source */
-    for (i = 0; i < HEALTH_STARTUP - 1; i++) st |= health_sample(&h, (unsigned int) rnd()) ^ SS$_NORMAL;
+    for (i = 0; i < HEALTH_STARTUP - 1; i++) st |= health_sample(&h, (unsigned int) (rnd() & 0xFFu)) ^ SS$_NORMAL;
     check_true("health: not ready after 1023 good samples", st == 0 && !health_ready(&h));
-    (void) health_sample(&h, (unsigned int) rnd());
+    (void) health_sample(&h, (unsigned int) (rnd() & 0xFFu));
     check_true("health: ready after the 1024th", health_ready(&h));
 
     /* a stuck source: the Repetition Count Test fires at its cutoff (21) */
@@ -178,7 +176,7 @@ static void health_behaviour(void)
     for (i = 1; i <= c + 5 && at == 0; i++)
         if (health_sample(&h, 0xA5) == CR$_NOISEFAIL) at = i;
     check_true("health: a stuck source fails the Repetition Count Test at the cutoff", at == c || at == c - 1);
-    check_true("health: the failure is sticky", health_sample(&h, (unsigned int) rnd()) == CR$_NOISEFAIL);
+    check_true("health: the failure is sticky", health_sample(&h, (unsigned int) (rnd() & 0xFFu)) == CR$_NOISEFAIL);
     check_true("health: not ready after a failure", !health_ready(&h));
     health_restart(&h);
     check_true("health: health_restart forgets the failure", health_sample(&h, 1) == SS$_NORMAL && !health_ready(&h));
@@ -264,6 +262,14 @@ static void health_hq_33(void)
     (void) health_new(&h, 33);
 }
 
+/* a sample of nine bits: the caller has not cut it to the eight the tests
+ * are made for (health_sample) */
+static void health_wide_sample(void)
+{
+    CR$CONTEXT(h);
+    if ($VMS_STATUS_SUCCESS(health_new(&h, 4))) (void) health_sample(&h, 0x100);
+}
+
 static void health_which_2(void)
 {
     CR$CONTEXT(h);
@@ -294,6 +300,7 @@ static void program_errors(void)
     must_die("Hash_DRBG: reseed entropy below the strength", drbg_short_reseed, "%DSC-F-BUGCHECK");
     must_die("health: 33 quarter bits", health_hq_33, "%DSC-F-BUGCHECK");
     must_die("health: cutoff of a third test", health_which_2, "%DSC-F-BUGCHECK");
+    must_die("health: a sample of nine bits", health_wide_sample, "sample of more than eight bits");
     must_die("noise: harvest into 32 bytes", noise_short_block, "%DSC-F-BUGCHECK");
     must_die("RDSEED: 12 bytes", rdseed_odd, "%DSC-F-BUGCHECK");
 }

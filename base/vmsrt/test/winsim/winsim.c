@@ -436,6 +436,111 @@ BOOL WINAPI CloseHandle(HANDLE h)
     return TRUE;
 }
 
+/* ---- the standard streams, and the environment --------------------------- */
+/* A standard handle is the address of one of these: nothing else is a
+ * handle WriteFile takes here, so a write to anything but a standard
+ * stream - VMSRT has no other file - breaks a rule. */
+static const int g_std_fd[2] = { 1, 2 };
+static int    g_std_none;
+static DWORD  g_std_chunk;
+static char  *g_std_buf;
+static size_t g_std_cap, g_std_len;
+static int    g_std_last;
+
+void winsim_std_keep(char *buf, size_t cap)
+{
+    g_std_buf = buf;
+    g_std_cap = cap;
+    g_std_len = 0;
+    g_std_last = 0;
+}
+
+size_t winsim_std_taken(int *stream)
+{
+    if (stream) *stream = g_std_last;
+    return g_std_len;
+}
+
+void winsim_std_none(int none) { g_std_none = none; }
+void winsim_std_chunk(DWORD most) { g_std_chunk = most; }
+
+/* The handle of the standard output or the standard error stream. NULL
+ * where the process has none (a service): not an error of the caller, who
+ * has to expect it. Any other number is not asked for by VMSRT. */
+HANDLE WINAPI GetStdHandle(DWORD nStdHandle)
+{
+    if (nStdHandle != STD_OUTPUT_HANDLE && nStdHandle != STD_ERROR_HANDLE) {
+        rule("GetStdHandle for the standard output or the standard error stream");
+        return INVALID_HANDLE_VALUE;
+    }
+    if (g_std_none) return NULL;
+    return (HANDLE) &g_std_fd[nStdHandle == STD_OUTPUT_HANDLE ? 0 : 1];
+}
+
+/* A synchronous write: the count of bytes written has to be asked for when
+ * there is no OVERLAPPED (the documented rule: lpNumberOfBytesWritten may
+ * be NULL only with one), and VMSRT gives none. */
+BOOL WINAPI WriteFile(HANDLE hFile, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite,
+                      LPDWORD lpNumberOfBytesWritten, void *lpOverlapped)
+{
+    const int *fd = (const int *) hFile;
+    DWORD n = nNumberOfBytesToWrite;
+    if (fd != &g_std_fd[0] && fd != &g_std_fd[1]) {
+        rule("WriteFile to a handle GetStdHandle gave");
+        return FALSE;
+    }
+    if (lpOverlapped || !lpNumberOfBytesWritten) {
+        rule("WriteFile without OVERLAPPED, with a place for the count");
+        return FALSE;
+    }
+    if (g_std_chunk && n > g_std_chunk) n = g_std_chunk;
+    g_std_last = *fd;
+    if (g_std_buf) {
+        DWORD i;
+        for (i = 0; i < n && g_std_len < g_std_cap; i++) g_std_buf[g_std_len++] = ((const char *) lpBuffer)[i];
+    } else {
+        ssize_t w = write(*fd, lpBuffer, n);
+        if (w < 0) return FALSE;
+        n = (DWORD) w;
+    }
+    *lpNumberOfBytesWritten = n;
+    return TRUE;
+}
+
+/* The value of a variable into the caller's buffer: its length without the
+ * NUL - or, when it does not fit, the room it needs with the NUL, and the
+ * buffer's content is then not the value (the documentation calls it
+ * undefined; here it is filled with '#' and no NUL, so that a caller who
+ * used it would be seen). 0 with ERROR_ENVVAR_NOT_FOUND for no variable. */
+DWORD WINAPI GetEnvironmentVariableA(LPCSTR lpName, LPSTR lpBuffer, DWORD nSize)
+{
+    const char *v = lpName ? getenv(lpName) : NULL;
+    size_t len;
+    DWORD i;
+    if (!lpName || (!lpBuffer && nSize)) {
+        rule("GetEnvironmentVariableA with a name, and a buffer for the size given");
+        return 0;
+    }
+    if (!v) {
+        SetLastError(ERROR_ENVVAR_NOT_FOUND);
+        return 0;
+    }
+    len = strlen(v);
+    if (len >= nSize) {
+        for (i = 0; i < nSize; i++) lpBuffer[i] = '#';
+        return (DWORD) len + 1;
+    }
+    for (i = 0; i <= len; i++) lpBuffer[i] = v[i];
+    return (DWORD) len;
+}
+
+/* the test's: a variable set, or with a NULL value removed */
+BOOL WINAPI SetEnvironmentVariableA(LPCSTR lpName, LPCSTR lpValue)
+{
+    if (!lpName) return FALSE;
+    return (lpValue ? setenv(lpName, lpValue, 1) : unsetenv(lpName)) == 0;
+}
+
 /* The process ends at once, no handler of the program runs: abort, as the
  * POSIX build ends - a test of a program error sees SIGABRT on both. A
  * record or a context is never given by VMSRT; one would break the rule

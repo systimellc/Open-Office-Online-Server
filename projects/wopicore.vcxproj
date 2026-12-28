@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: LGPL-2.1-or-later -->
+<!-- Copyright (C) Bruli, 2026. SPDX-License-Identifier: GPL-3.0-only -->
 <!-- wopicore.vcxproj - the portable WOPI server core (also built and tested on Linux, see test/). The
      modules it shares with the mail client - descriptors, text, buffers, URLs, JSON - are in the base
      library (base/projects/base.vcxproj), which the programs link. -->

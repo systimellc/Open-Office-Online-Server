@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # The vectors rsa_test checks RSA (src/crypto/rsa.c) and the arithmetic
 # under it (src/crypto/bn.c) against.

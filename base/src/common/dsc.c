@@ -1,21 +1,19 @@
 /*
  * Copyright (C) Bruli, 2026
  *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
+ * This program is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the Free
+ * Software Foundation, version 3.
  *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
  *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, see
- * <https://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -1348,7 +1346,9 @@ static dsc_fatal_fn g_fatal_out;
 *
 * Description: Sets where the lines of a fault report (dsc_fatal) go: out is
 *              called once for each line; NULL sends them to the standard error
-*              stream.
+*              stream. What a function set here has to bear in mind - it runs
+*              in the thread that found the fault, and it has to return - is
+*              written at dsc_fatal_fn in dsc.h.
 *
 * Parameters:
 *
@@ -1361,6 +1361,7 @@ static dsc_fatal_fn g_fatal_out;
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-24  Bruli       Claude       Description: where the rules of a fault output are written
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1494,7 +1495,52 @@ static void append_x64(struct dsc$descriptor *out, uint64_t v)
 static void fatal_line(const struct dsc$descriptor *line);
 DSC_NOINLINE static void stack_lines(void);
 DSC_NORETURN static void stop_process(void);
+static void report_limit(void);
 static volatile int g_fatal_entered;   /* a fault while one is reported stops at once */
+
+/* What is written when a report does not come to its end. It goes to the
+ * standard error stream and not to the output that was set: that output
+ * is what did not return. */
+static const $DESCRIPTOR(k_noreport, "%DSC-F-NOREPORT, a fault report was not written within ten seconds - its output "
+                                     "does not return; the process is ended without the rest of it");
+
+/*
+* Function: report_begin
+*
+* Description: The entry of every report of a program error (dsc_fatal,
+*              dsc_bugcheck, blk_fatal, vrt_fatal). A second entry - a fault
+*              found while one is being reported, in the output's own
+*              descriptor, say - does not report again: it stops the process at
+*              once. The first starts the report's time limit (report_limit):
+*              the process has been found in a state its code cannot be in, and
+*              it must not go on running in that state because the report's
+*              output waits for something - a lock the faulting thread holds, a
+*              pipe nobody reads. Ten seconds after this call the process is
+*              ended, with the report or without it.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_fatal_entered.
+*               Through report_limit, stop_process: changes g_stopping; starts,
+*               ends or controls processes and jobs; starts threads; may end
+*               the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-25  Bruli       Claude       New: one entry for the four reports, with the time limit of each
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void report_begin(void)
+{
+    if (g_fatal_entered) stop_process();
+    g_fatal_entered = 1;
+    report_limit();
+}
 
 /*
 * Function: fatal_fields
@@ -1566,9 +1612,8 @@ static void fatal_fields(const void *d, int bits)
 *
 * Description: The report is built in class D strings: STR$ is what is at hand,
 *              and if memory is so damaged that it fails, the constant first
-*              line is still written. A second entry (a fault while reporting
-*              one - the output's own descriptor, say) does not report again:
-*              it stops at once.
+*              line is still written. A second entry does not report again, and
+*              the report has ten seconds (report_begin).
 *
 * Parameters:
 *
@@ -1577,16 +1622,17 @@ static void fatal_fields(const void *d, int bits)
 *       d          void *            const           IN
 *       bits       int               -               IN
 *
-* Side effects: Changes g_fatal_entered.
-*               Through fatal_fields, fatal_line, stack_lines, stop_process:
-*               writes files, pipes or devices; starts, ends or controls
-*               processes and jobs; may end the process.
+* Side effects: Through fatal_fields, fatal_line, report_begin, stack_lines,
+*               stop_process: changes g_fatal_entered and g_stopping; writes
+*               files, pipes or devices; starts, ends or controls processes and
+*               jobs; starts threads; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       The fields line apart (fatal_fields), shared with vrt_fatal; one entered flag
+*   2026-12-25  Bruli       Claude       Entered through report_begin: the report has ten seconds
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1595,8 +1641,7 @@ void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
 {
     static const $DESCRIPTOR(k_head, "%DSC-F-BADDSC, invalid descriptor at ");
     $DESCRIPTOR_D(line);
-    if (g_fatal_entered) stop_process();
-    g_fatal_entered = 1;
+    report_begin();
     str$concat(&line, &k_head, where, DSC_END);
     fatal_line(line.dsc$w_length ? &line : &k_head);
     str$free1_dx(&line);
@@ -1620,15 +1665,16 @@ void dsc_fatal(const struct dsc$descriptor *where, const void *d, int bits)
 *       where      dsc$descriptor *  const           IN
 *       why        dsc$descriptor *  const           IN
 *
-* Side effects: Changes g_fatal_entered.
-*               Through fatal_line, stack_lines, stop_process: writes files,
-*               pipes or devices; starts, ends or controls processes and jobs;
-*               may end the process.
+* Side effects: Through fatal_line, report_begin, stack_lines, stop_process:
+*               changes g_fatal_entered and g_stopping; writes files, pipes or
+*               devices; starts, ends or controls processes and jobs; starts
+*               threads; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-16  Bruli       Claude       New: program errors of the base library's crypto and of the mail client
+*   2026-12-25  Bruli       Claude       Entered through report_begin: the report has ten seconds
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1641,8 +1687,7 @@ void dsc_bugcheck(const struct dsc$descriptor *where, const struct dsc$descripto
     static const $DESCRIPTOR(k_head, "%DSC-F-BUGCHECK, program error at ");
     static const $DESCRIPTOR(k_sep, ": ");
     $DESCRIPTOR_D(line);
-    if (g_fatal_entered) stop_process();
-    g_fatal_entered = 1;
+    report_begin();
     str$concat(&line, &k_head, where, &k_sep, why, DSC_END);
     fatal_line(line.dsc$w_length ? &line : &k_head);
     str$free1_dx(&line);
@@ -1740,15 +1785,16 @@ int blk_ok(const blk_head *h, unsigned int bid, size_t bln)
 *       bid        unsigned int      -               IN
 *       bln        size_t            -               IN
 *
-* Side effects: Changes g_fatal_entered.
-*               Through fatal_line, stack_lines, stop_process: writes files,
-*               pipes or devices; starts, ends or controls processes and jobs;
-*               may end the process.
+* Side effects: Through fatal_line, report_begin, stack_lines, stop_process:
+*               changes g_fatal_entered and g_stopping; writes files, pipes or
+*               devices; starts, ends or controls processes and jobs; starts
+*               threads; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-12  Bruli       Claude       New: a control block that is not what it claims ends the process
+*   2026-12-25  Bruli       Claude       Entered through report_begin: the report has ten seconds
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1764,8 +1810,7 @@ void blk_fatal(const struct dsc$descriptor *where, const blk_head *h, unsigned i
     static const $DESCRIPTOR(k_want_bln, ", mbz 0, block length ");
     $DESCRIPTOR_D(line);
     blk_head v;
-    if (g_fatal_entered) stop_process();
-    g_fatal_entered = 1;
+    report_begin();
     str$concat(&line, &k_head, where, DSC_END);
     fatal_line(line.dsc$w_length ? &line : &k_head);
     if (h) {
@@ -1812,15 +1857,16 @@ void blk_fatal(const struct dsc$descriptor *where, const blk_head *h, unsigned i
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if first is not
 *               a valid descriptor.
-*               Changes g_fatal_entered.
-*               Through fatal_fields, fatal_line, stack_lines, stop_process:
-*               writes files, pipes or devices; starts, ends or controls
-*               processes and jobs; may end the process.
+*               Through fatal_fields, fatal_line, report_begin, stack_lines,
+*               stop_process: changes g_fatal_entered and g_stopping; writes
+*               files, pipes or devices; starts, ends or controls processes and
+*               jobs; starts threads; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-11  Bruli       Claude       New: VMSRT's program errors in this program's own fault report
+*   2026-12-25  Bruli       Claude       Entered through report_begin: the report has ten seconds
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -1828,8 +1874,7 @@ void blk_fatal(const struct dsc$descriptor *where, const blk_head *h, unsigned i
 static void vrt_fatal(const struct dsc$descriptor *first, const void *d, int bits)
 {
     DSC_IN(first);
-    if (g_fatal_entered) stop_process();
-    g_fatal_entered = 1;
+    report_begin();
     fatal_line(first);
     if (bits != 0) fatal_fields(d, bits);
     stack_lines();
@@ -2198,6 +2243,79 @@ static void stack_lines(void)
  * thread. */
 static volatile LONG g_fault_on;
 static volatile DWORD g_fault_tid;
+/* 1 from the moment a report ends the process (stop_process). Ending it
+ * takes its time where Windows Error Reporting writes a dump; the
+ * watchdog of a report that has come to its end must not take that time
+ * for a report that hangs. */
+static volatile LONG g_stopping;
+
+/*
+* Function: report_watchdog
+*
+* Description: The time limit of a report of a program error (report_limit), as
+*              a thread: it waits ten seconds and, unless the report has
+*              reached the end of the process by then, says that it has not
+*              (%DSC-F-NOREPORT, to the standard error stream) and ends the
+*              process the way the report would have (stop_process: fail fast,
+*              so that Windows Error Reporting is told). A thread, because
+*              nothing else in the process can be counted on to run: the thread
+*              that reports is the one that is stuck.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       unused     LPVOID    -               IN
+*
+* Side effects: Through stderr_line, stop_process: changes g_stopping; writes
+*               files, pipes or devices; starts, ends or controls processes and
+*               jobs; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-25  Bruli       Claude       New: the time limit of the reports of program errors
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static DWORD WINAPI report_watchdog(LPVOID unused)
+{
+    (void) unused;
+    Sleep(10000);
+    if (g_stopping == 0) {
+        stderr_line(&k_noreport);
+        stop_process();
+    }
+    return 0;
+}
+
+/*
+* Function: report_limit
+*
+* Description: Starts the time limit of a report of a program error: the thread
+*              report_watchdog. Should Windows give no thread, the report is
+*              written without a limit, as before there was one - a report is
+*              worth more than none.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Starts threads (CreateThread).
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-25  Bruli       Claude       New: the time limit of the reports of program errors
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void report_limit(void)
+{
+    HANDLE wd = CreateThread(NULL, 65536, report_watchdog, NULL, 0, NULL);
+    if (wd) CloseHandle(wd);
+}
 
 /*
 * Function: fault_watchdog
@@ -2365,25 +2483,29 @@ void dsc_fault_init(void)
 * Description: Ends the process after a fault report: RaiseFailFastException,
 *              which runs no exception handler and tells Windows Error
 *              Reporting (a crash dump where one is configured). The
-*              TerminateProcess after it is a safeguard only.
+*              TerminateProcess after it is a safeguard only. g_stopping tells
+*              the report's watchdog that the end has begun.
 *
 * Parameters:
 *
 *       None
 *
 * Side effects: Ends the process.
+*               Changes g_stopping.
 *               Starts, ends or controls processes and jobs (TerminateProcess).
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-25  Bruli       Claude       Tells the report's watchdog that the end has begun (g_stopping)
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void stop_process(void)
 {
+    InterlockedExchange(&g_stopping, 1);
     /* no exception handler runs and Windows Error Reporting is told; the
      * TerminateProcess after it is never reached */
     RaiseFailFastException(NULL, NULL, 0);
@@ -2591,6 +2713,74 @@ static void fault_default(int sig)
     sa.sa_handler = SIG_DFL;
     sigemptyset(&sa.sa_mask);
     sigaction(sig, &sa, NULL);
+}
+
+/*
+* Function: report_overdue
+*
+* Description: The handler of the alarm report_limit set: ten seconds have
+*              passed and the report of a program error has not ended the
+*              process. Says so (%DSC-F-NOREPORT, to the standard error stream
+*              - the output that was set is what did not return) and ends the
+*              process as the report would have, with a trap. Only write is
+*              called, which a handler may call at any moment.
+*
+* Parameters:
+*
+*       Parameter  Datatype  const/volatile  Input/Output/Both
+*       sig        int       -               IN
+*
+* Side effects: Through stderr_line, stop_process: changes g_stopping; writes
+*               files, pipes or devices; starts, ends or controls processes and
+*               jobs; may end the process.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-25  Bruli       Claude       New: the time limit of the reports of program errors
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void report_overdue(int sig)
+{
+    (void) sig;
+    stderr_line(&k_noreport);
+    stop_process();
+}
+
+/*
+* Function: report_limit
+*
+* Description: Starts the time limit of a report of a program error: SIGALRM in
+*              ten seconds, handled by report_overdue. An alarm the program had
+*              set for itself is replaced - the program is at its end. The
+*              signal interrupts a system call the report's output waits in,
+*              and the handler runs in whichever thread the kernel gives the
+*              signal to.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-25  Bruli       Claude       New: the time limit of the reports of program errors
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void report_limit(void)
+{
+    struct sigaction sa;
+    mem_fill(&sa, 0, sizeof sa);
+    sa.sa_handler = report_overdue;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGALRM, &sa, NULL);
+    alarm(10);
 }
 
 /*

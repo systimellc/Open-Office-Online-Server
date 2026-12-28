@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * one_rev_test.c - run the structural checks of one_verify.h on a section
  * file. On a file OneNote wrote this is the ground truth for the revision

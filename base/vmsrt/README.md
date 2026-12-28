@@ -152,20 +152,89 @@ at most 65535 bytes, and with overlapping ranges the order of those pieces
 decided whether the result was right; that rule now lives in one place,
 `move_fill` in `movc.c`. Comparisons and searches are plain byte loops
 there.
-What still comes from the C library is formatting and reading text, not
-copying: numbers into text and diagnostic messages (`snprintf`,
-`vsnprintf`, `fprintf`, and `fflush` for the last line a farm node writes
-before it ends), `getenv` with `strtol`/`strtoul` for the few environment
-settings, the lines of `/proc/self/maps` that `VRT$ZONE_CHECK_NX` reads on
-Linux (`fopen`, `fgets`, `sscanf`, `rewind`, `fclose`), and `abort` for a
-damaged block under `VRT_VM_CHECK=abort`. A `$FAO`-based replacement
-belongs to the SYS$ stage.
-
 `movc.c` is compiled with `-fno-builtin` (and, with GCC,
 `-fno-tree-loop-distribute-patterns`). Without it, both GCC and clang
 recognise the fill loop and compile it into a call to `memset`. `make
 check-syms` (Linux) and the `check-syms` CTest test (Windows) inspect the
 objects with `nm` and fail on any reference to those functions.
+
+### What VMSRT takes from the C library
+
+VMSRT takes the operating system's interfaces from it and nothing else:
+no routine that formats, parses, searches, copies or allocates. That
+holds for every source - the core (`movc.c`, `ots.c`, `vm_zone.c`,
+`fatal.c`, `descrip.c`, `str.c`: what every program links) and the
+cluster's sources (`ast.c`, `enq.c`, `cmode.c`, `farm*.c`).
+
+- **What the core says, it puts together itself.** The report of a program
+  error, the message about a damaged block under `VRT_VM_CHECK=abort` and
+  the lines of `LIB$SHOW_VM_ZONE` are built byte by byte in a line of
+  fixed size (`vrt$$line` in `fatal.c`: text, a number in decimal or
+  hexadecimal) and handed to the system as they stand: `write` on Linux,
+  `WriteFile` to the standard handle on Windows. There is no `printf`
+  between VMSRT and the system - no stream of the C library, whose lock
+  the thread that is being reported on may hold, and no buffer of its
+  heap. A process without that stream (a Windows service) writes nothing.
+  An address is written as `0x` and upper-case hexadecimal digits on both
+  systems.
+- **The environment is read without `getenv`.** `VRT_VM_CHECK` and
+  `VRT_ZONE_NAMING` are looked up in `environ`, entry by entry (Linux),
+  or asked of `GetEnvironmentVariableA` (Windows) - `vrt$$env_value` in
+  `vm_zone.c`. A value of 64 bytes or more is no setting of VMSRT's and
+  is treated like none.
+- **The kernel's table of mappings** (`/proc/self/maps`, for
+  `VRT$ZONE_CHECK_NX` on Linux) is read with `open`, `read`, `lseek` and
+  `close` and taken apart by VMSRT's own routines.
+- **The cluster's sources use the same routines.** The name of a
+  resource (`enq.c`), the text of the farm's configuration, its listing
+  and its messages (`farm.c`, `farm_lock.c`) are put together in lines
+  of VMSRT's own. Each is, byte for byte, what `snprintf` made of it -
+  the processes of a lock space and the nodes of a farm know a resource
+  by its name and send each other the configuration: the hash, the
+  group and the domain in a resource's name stay lower-case hexadecimal
+  (`vrt$$line_hex_lower`), the columns of the listing stay as wide as
+  they were (`vrt$$line_pad`). The tests compare each with the C
+  library's `snprintf` and the formats the sources had.
+- **A number in the environment is digits and nothing else.**
+  `VRT_ASTLM` and `VRT_SYNCSTS_USEC` are read by `vrt$$env_number`: one
+  to 23 decimal digits, at most the largest value the setting has;
+  anything else leaves the setting as it was. `strtoul` and `strtol`,
+  which read them before, also took a blank or a sign in front, and
+  made 5 of `-18446744073709551611`.
+- **A `VRT_LOCKSPACE` that is too long is an error.** A name of more
+  than 64 bytes is no lock space's: `$ENQ` answers `SS$_NOSUCHDEV`, as
+  it did when the DLM was handed the name. It is never replaced by
+  VMSRT's own lock space.
+- **The check is a list of what is allowed.** `calls.txt` has every name
+  the core takes from outside itself on Linux, each with its reason,
+  `calls-cluster.txt` what the cluster's sources take beyond it -
+  threads, signals, the lock manager, sockets - and `toolchain.txt` what
+  the compiler adds; `make check-syms` fails for any other name in any
+  object, and for a name of the cluster's list in the core. On Windows
+  the server's `test/os_calls.txt` is that list, for every object of the
+  Windows programs: it has no function of the C runtime's text routines
+  left.
+- **`LIB$SHOW_VM_ZONE` returns the action routine's failure status**, and
+  gives it no further line after the first one it refuses. (The status
+  was dropped; the routine always returned `SS$_NORMAL`.)
+
+The core's part of this is VMSRT 0.5.1 of the nginx NTLM module, which is
+VMSRT for Linux alone, brought into this tree (the server's 1.0.1910)
+with the Windows side added. Before it the core called `snprintf`,
+`vsnprintf`, `fprintf`, `getenv`, and `fopen`, `fgets`, `sscanf`,
+`rewind`, `fclose` for the table of mappings - and `check-syms`, which
+looked for eighteen forbidden names (`memcpy`, `strlen`, `malloc` and
+their kin), saw none of them. The cluster's sources, which that VMSRT
+does not have, followed with the server's 1.0.1920: they called
+`snprintf` (the name of a resource, the configuration's text, the
+listing, a message), `fprintf` and `fflush` (a message to the standard
+error stream) and `getenv` with `strtoul` and `strtol` (their settings).
+
+Two names on the cluster's list are services the C library answers from
+files and servers, not single system calls: `getgrnam` (the group
+`vms_<privilege>` whose members hold a privilege, `cmode.c`) and
+`getaddrinfo` (the address of a farm's node, `farm_net.c`). There is no
+system call in their place.
 
 Class S, Z and SD destinations of STR$ are filled in a single `LIB$MOVC5`
 call: copy, truncate or pad with blanks is exactly its definition.
@@ -228,13 +297,15 @@ allocated:
 - **`LIB$FREE_VM`:** the block itself and its neighbours. A damaged block is
   *not* freed (`LIB$_BADTAGVAL`); a size that does not match is refused with
   `LIB$_BADBLOSIZ`.
-- **`LIB$GET_VM`:** the neighbours of the block it hands out.
+- **`LIB$GET_VM`:** the neighbours of the block it hands out, before it
+  takes the block from its list.
 - **`LIB$VERIFY_VM_ZONE`:** every block (`LIB$_BADTAGVAL` or `LIB$_BADZONE`).
-  Links in free and lookaside lists are checked against the areas before
-  they are followed, and the length of the lists is bounded: a damaged link
-  gives `LIB$_BADZONE`, not a crash and not an endless loop. `LIB$GET_VM`
-  checks a lookaside link the same way (`LIB$_BADTAGVAL`).
-- **`LIB$SHOW_VM_ZONE`:** lists damaged blocks.
+  Every entry of the free list and of the lookaside lists is examined
+  before anything is read through it, and the length of the lists is
+  bounded: a damaged entry gives `LIB$_BADZONE`, not a crash and not an
+  endless loop.
+- **`LIB$SHOW_VM_ZONE`:** lists damaged blocks, and of the free list the
+  entries up to the first that does not pass.
 - **`VRT$VM_CHECK`:** checks a single block on request.
 - **STR$ routines:** check every dynamic string (CLASS_D) before reading,
   changing or freeing it; a damaged one ends the process with a report
@@ -244,6 +315,66 @@ allocated:
   damage with `%VRT-F-BADTAGVAL` (for development).
 
 An overrun by a single byte is detected (there is a test for it).
+
+### The free list and the lookaside lists
+
+```
+ Free block:   | size+flags | zone id | magic | next | previous | ... | keyed sum | size |
+ Parked block: | size+flags | zone id | magic | link | keyed sum | the caller's bytes, as left |
+```
+
+A block that is not allocated has no checksum in its header. Where an
+allocated block keeps its requested size and the checksum, a free block
+keeps the two links of the free list, and a block parked for reuse the
+link of its lookaside list. These words are the first a write past the
+end of the block in front reaches, and an allocator that follows them as
+they stand does the writer's work: a block taken out of a doubly linked
+list stores each of its two links through the other - a pointer of the
+writer's choosing at an address of the writer's choosing -, and a size
+that is believed hands out a block that reaches into its neighbours.
+
+So every entry of a list is examined before anything of it is used
+(`fnode_ok`, `la_ok` and `neighbours_ok` in `vm_zone.c`):
+
+- **Its place.** The address is aligned and lies in an area of the zone
+  - asked first, so that nothing is read through a link that points
+  elsewhere -, the size ends inside that area, and the two nodes a free
+  block names are free blocks that name it in return.
+- **Its keyed sum.** A free block ends with a sum of its address and its
+  size; a parked block has one of its address, its size and its link
+  where an allocated block has its checksum. Both hold the zone's key.
+  The place alone can be imitated: a larger size, with the same number
+  where the footer of such a block would lie, takes no knowledge of any
+  address. The sum cannot be made by someone who can only write. Like
+  the checksum it is no cipher - who can read a sum and knows the
+  address of its block can work the key out.
+- **Before the block is taken.** `LIB$GET_VM` examines the entry, and the
+  blocks at its two ends, where they lie. Nothing is taken that would
+  have to be put back: put back, a block was merged with the very
+  neighbour that had not passed.
+- **Before a block is merged.** `LIB$FREE_VM` examines the free blocks
+  in front of and behind the block it gives back, and the header that
+  ends the area - which the last block's overflow reaches like any
+  other.
+
+An entry that does not pass is damage: `LIB$_BADTAGVAL` from
+`LIB$GET_VM`, `LIB$FREE_VM` and `VRT$VM_CHECK`, `LIB$_BADZONE` from
+`LIB$VERIFY_VM_ZONE`. Nothing is read from or written to where its links
+point, and the lists stay as they were.
+
+The examination of the free list's nodes is VMSRT 0.5.0 of the nginx
+NTLM module, brought into this tree with the server's 1.0.1930. The
+keyed sums, the examination of a parked block in one place, of a block
+before it is taken and of the end of an area were added here with it.
+What a program can see of it:
+
+| Case | Was | Is |
+|---|---|---|
+| `LIB$GET_VM` comes to a free block whose links or size were written over | followed the links, believed the size | `LIB$_BADTAGVAL` |
+| `LIB$GET_VM`: the free block that fits lies in front of a damaged block | handed out if it was split; otherwise taken and given back through the routine that merges, which merged it with a neighbour that said "free" | `LIB$_BADTAGVAL`, the list untouched |
+| `LIB$GET_VM`: the link or the size of the parked block was written over | the block was handed out; a damaged link failed the call after it | `LIB$_BADTAGVAL` at once |
+| `LIB$FREE_VM`, `VRT$VM_CHECK`: the free block behind, or the header that ends the area, was written over | merged with it | `LIB$_BADTAGVAL` |
+| A free list that is damaged | `LIB$_INSVIRMEM` could be the answer | `LIB$_BADTAGVAL` |
 
 ## Program errors
 
@@ -313,6 +444,16 @@ initialisation `{len, dtype, class, ptr}` work as usual.
   `A(2:10) = A(1:9)`), the source goes through a temporary block of the
   default zone.
 - **`VRT$ARRAY_ALLOC`:** allocates descriptor and data together in a zone.
+- **Dimensions:** 1 to 255, as on OpenVMS. `DSC$B_DIMCT` is a byte, and
+  neither the calling standard ("number of dimensions, n") nor OpenVMS's
+  `<descrip.h>` names a smaller limit; a language may - BASIC allows an
+  array 32. `DSC$K_MAX_DIMCT` is VMSRT's own name for the 255, for the
+  arrays its routines size by it. It read 31 up to the server's 1.0.1930,
+  one fewer than BASIC allows: a descriptor of 32 dimensions and more,
+  which the format allows, ended the process here as a program error, and
+  `VRT$ARRAY_INIT` refused to make one. A descriptor of no dimensions is
+  still a program error, and `VRT$ARRAY_INIT` answers `SS$_BADPARAM` for
+  0 and for more than 255.
 
 ## STR$
 
@@ -425,6 +566,8 @@ per mode; the AST routine runs in the mode of its AST (`VRT$GET_MODE`).
   blocking AST when it is called and reports `SS$_EXQUOTA` there; the later
   delivery cannot fail any more. An invalid value in `VRT_ASTLM` is ignored
   (it does not become 0 = no limit); 0 as "no limit" is a VMSRT extension.
+  A value is one to 23 decimal digits and nothing else - no blank, no
+  sign.
 - An AST that is queued while its own routine runs (a new blocking AST
   during the blocking-AST routine) is delivered once more afterwards; queued
   twice before delivery, it stays one AST.
@@ -494,7 +637,8 @@ More OpenVMS semantics:
 
 **Operation:**
 - Lockspace: `VMSRT` by default, changed with `VRT_LOCKSPACE` or
-  `VRT$SET_LOCKSPACE`.
+  `VRT$SET_LOCKSPACE`. A `VRT_LOCKSPACE` of more than 64 bytes is no lock
+  space: `SS$_NOSUCHDEV`.
 - The lockspace must exist (`dlm_controld`/corosync running). Root or
   `CAP_SYS_ADMIN` creates it the first time; other processes only open it.
 - Link against `libdlm` (`-ldlm`).
@@ -639,20 +783,21 @@ make            # libvmsrt.a, libvmsrt.so, libvmsrt_core.a (needs libdlm-dev / d
                 # and libvmsrt_farm.a ($ENQ on the farm's lock manager, no libdlm)
 make core       # only libvmsrt_core.a: zones, descriptors, STR$ – without libdlm
 make test       # all tests below
-make check-syms # no C library memory/string functions in any object
+make check-syms # no object calls anything outside VMSRT but what the
+                # lists name: calls.txt (the core), calls-cluster.txt
 ```
 
 `make test` runs:
 
 | Test | What it checks |
 |---|---|
-| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 176 checks. Among them: each STR$ routine that returns a value, given a descriptor that is no string, and a dynamic string overrun by one byte, each in a child process that must end by `abort` |
-| `test/vrt_test_farm` (ASan/UBSan) | the same 176 checks with the farm's lock manager in place of the mock |
-| `test/farm_test` (ASan/UBSan) | the farm with several nodes in one process (about a minute) |
-| `test/vrt_core_test` (ASan/UBSan) | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference; every way `move_fill` can go - each distance from 72 bytes below the source to 72 above with each length up to 80, blocks up to 70 000 bytes at the distances that decide, all 256 fill bytes, all 256 alignments; moves and fills that end at the last byte in front of a guard page), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, a `LIB$MOVC5_64` fill and a move that run past a zone's area, each in a child process that must end by the fault). With the sanitizers `movc.c` is its C loops alone; STR$ with a varying string (class VS) at an odd address, whose length word is read and written as two bytes; what the STR$ routines and the byte routines answer, case by case, held against the OpenVMS manual and its examples - the sign of a comparison, the place of an empty substring, strings of no length, positions outside the string and the alternate success for each, a pattern with something left over; and the program errors: 26 kinds of bad descriptor and missing argument, each in a child process that must end by `abort` with the report that names it, and a handler of the program that gets the report |
+| `test/vrt_test` (plain and ASan/UBSan) | the whole Linux library against a DLM mock: 234 checks. Among them: each STR$ routine that returns a value, given a descriptor that is no string, and a dynamic string overrun by one byte, each in a child process that must end by `abort`; and what the core says itself (36 checks): the line routines, every line of `LIB$SHOW_VM_ZONE` against the C library's `snprintf` with the formats VMSRT used before, the action routine's status, the line on the standard output, `VRT_VM_CHECK` and `VRT_ZONE_NAMING` read from the environment - in children started with an environment of their own -, the message of `VRT_VM_CHECK=abort`, and `VRT$ZONE_CHECK_NX` with a table of mappings longer than three of its reads; the names of resources as the lock manager is handed them, against `snprintf` with the formats `enq.c` had (7 checks); `VRT_ASTLM` as a number - a blank, a sign and too many digits refused (11); `VRT_LOCKSPACE`, with a name too long for a lock space (5) |
+| `test/vrt_test_farm` (ASan/UBSan) | 222 of those checks with the farm's lock manager in place of the mock: all but the twelve on the names of resources and of the lock space, which the mock records |
+| `test/farm_test` (ASan/UBSan) | the farm with several nodes in one process (about a minute); and the farm's text against `snprintf` with the formats `farm.c` had (7 checks): the configuration a node saves, the listing - an id of two digits, a name that fills its column, an address wider than its column -, a message of the connection manager, and the message of a node without a message routine on the standard error stream |
+| `test/vrt_core_test` (ASan/UBSan) | the portable core test, the same file CTest runs on Windows: MOVC (88 209 overlap cases against a reference; every way `move_fill` can go - each distance from 72 bytes below the source to 72 above with each length up to 80, blocks up to 70 000 bytes at the distances that decide, all 256 fill bytes, all 256 alignments; moves and fills that end at the last byte in front of a guard page), moves beyond 65535 bytes, zones, STR$, six threads, and the guard pages (a write and a read past a zone's area, a write past `LIB$GET_VM_PAGE` pages, a `LIB$MOVC5_64` fill and a move that run past a zone's area, each in a child process that must end by the fault). With the sanitizers `movc.c` is its C loops alone; STR$ with a varying string (class VS) at an odd address, whose length word is read and written as two bytes; what the STR$ routines and the byte routines answer, case by case, held against the OpenVMS manual and its examples - the sign of a comparison, the place of an empty substring, strings of no length, positions outside the string and the alternate success for each, a pattern with something left over; and the program errors: 27 kinds of bad descriptor and missing argument, each in a child process that must end by `abort` with the report that names it, and a handler of the program that gets the report; and what the core says itself, the part every platform runs (30 checks): the line routines, the lines of `LIB$SHOW_VM_ZONE`, the action routine's status, `VRT_VM_CHECK` set, empty, of 63 bytes and of 64, and the message of `VRT_VM_CHECK=abort` in a child; the routines the cluster's sources use - lower-case hexadecimal digits and a column against `snprintf`, a line as a string in a buffer - and a value and a number from the environment (20 checks); and the lists of a zone, damaged the way an overflow of the block in front damages them (34 checks): the links of a free block written over - to memory outside the zone, to blocks of the zone that do not name it, to an address that is not mapped -, its size with the footer to match, a free block built whole in a caller's bytes, the footer of the block in front, the header that ends an area, an exact fit in front of damage, and a parked block's link, size and zone; after each the damaged words are put back and the zone must verify as before. With one part of the examination taken out again, seventeen times, the test fails sixteen times - by its checks, once by the fault at `-O0` the verifier's walk was changed for, once by the sanitizer at an address no block can have; the seventeenth - the footer's size held against the area - changes nothing a caller can see, because the examination behind it refuses the same blocks, and stays because C does not define an address formed outside the area; and array descriptors of 32 dimensions - what OpenVMS BASIC allows an array - and of 255, all the descriptor's byte holds (13 checks): made, counted, an element by its subscripts, every element visited in order, copied into an array stored by columns, a section with a step, descriptor and data from a zone; 256 dimensions and none refused |
 | `test/vrt_core_test_lib`, `test/vrt_core_test_O0` | the same test without a sanitizer, so that long blocks go through `REP MOVSB` and `REP STOSB` as they do in the library: linked with `libvmsrt_core.a` as it is built, and with everything compiled unoptimised |
-| `test/vrt_core_test_winsim` | the same test with the **Windows code paths**, compiled with `-D_WIN32` against `test/winsim/`, a strict emulation of the Win32 calls the core uses |
-| `check-syms` | `nm -u` of every object: no `mem*`, `str*`, `malloc`/`free` |
+| `test/vrt_core_test_winsim` | the same test with the **Windows code paths**, compiled with `-D_WIN32` against `test/winsim/`, a strict emulation of the Win32 calls the core uses. Here the Windows side of what the core says itself is run: a line to the standard error stream and to the standard output by `WriteFile`, with CR LF; nothing written to a number that is no stream, nor in a process without standard streams; a stream that takes four bytes at a time; and `GetEnvironmentVariableA` with a value that fits and one that does not |
+| `check-syms` | `nm -u` of the objects: every name from outside VMSRT is on a list with its reason - `calls.txt` for the core's objects, `calls.txt` and `calls-cluster.txt` for all of them, `toolchain.txt` for what the compiler adds |
 
 The sanitizer builds are compiled with `-fno-sanitize-recover=undefined`:
 what the undefined-behaviour sanitizer finds ends the test with a failure,
@@ -721,7 +866,7 @@ answers has to know these:
 | A varying string read whose current length is above its maximum | read as its maximum | the process ends |
 | A class S string with a length and no pointer; a varying string without its length word | read as the empty string | the process ends |
 | `LIB$MOVC5_64`: a descriptor that is no 64-bit string descriptor, a length without a pointer, a range past the end of the address space | `LIB$_INVSTRDES`, `SS$_ACCVIO` | the process ends; a source longer than the address space is no longer cut |
-| `VRT$ARRAY_*`: no descriptor, no array class, 0 or more than 255 dimensions; `VRT$ARRAY_FREE` of an array it did not allocate | `SS$_ACCVIO`, `SS$_BADPARAM`, `LIB$_BADBLOADR` | the process ends |
+| `VRT$ARRAY_*`: no descriptor, no array class, a descriptor of no dimensions; `VRT$ARRAY_FREE` of an array it did not allocate | `SS$_ACCVIO`, `SS$_BADPARAM`, `LIB$_BADBLOADR` | the process ends |
 | `STR$_NORMAL` | 1 (the value of `SS$_NORMAL`) | `0x00248001`, facility 36 |
 | `STR$POSITION`: a substring of no length | the start position, however large | the smaller of the start position and the length + 1 |
 | `STR$FIND_FIRST_NOT_IN_SET`: a set of no characters | 1 | 0 |

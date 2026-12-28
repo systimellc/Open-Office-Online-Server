@@ -1,10 +1,10 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * onerev.c - the revision-store writer: append a new revision to a section
  * (see onerev.h for the append-only transaction model, why the new revision
- * is a dependent one, and what is and is not verified here).
+ * is a dependent one, and what its checks are grounded on).
  *
  * What one call writes, in the order it lands in the new image. For every
  * object space that changed:

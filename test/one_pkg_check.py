@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 #
 # one_pkg_check.py - check the shape of a packaged section that the
 # packaging writer (src/one/onepkg.c, one_pkg_append) saved, against the

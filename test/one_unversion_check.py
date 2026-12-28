@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 """one_unversion_check.py - what the request that takes a version off a
 page's history (onepkg.c, one_pkg_remove_version: Delete on a version's bar;
 one_change_test --op unversion writes it) makes of the section, checked as a

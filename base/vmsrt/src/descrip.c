@@ -34,6 +34,10 @@ typedef DSC$DESCRIPTOR_A_TYPE(1) dsc_a1;
 _Static_assert(offsetof(dsc_a1, dsc$a_a0) == sizeof(struct dsc$descriptor_a),
                "Block 2 must follow Block 1");
 _Static_assert(sizeof(struct dsc$descriptor) == 16, "descriptor layout");
+/* check() below asks one thing of dsc$b_dimct, that it is not 0: a byte
+ * holds nothing above DSC$K_MAX_DIMCT. A smaller limit would need its
+ * comparison back. */
+_Static_assert(DSC$K_MAX_DIMCT == 255, "dsc$b_dimct is a byte: every value but 0 is a number of dimensions");
 
 /*
  * Block 2 (A0, multipliers or strides) and Block 3 (bounds) are reached
@@ -230,14 +234,15 @@ static size_t elem_bytes(const void *d)
 *       routine    char *    const           IN
 *       d          void *    const           IN
 *
-* Side effects: Through vrt$$fatal: changes g_fatal_entered; may end the
-*               process.
+* Side effects: Through vrt$$fatal: changes g_fatal_entered; writes files,
+*               pipes or devices; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       What no array descriptor can be ends the process, in the routine named
+*   2026-12-28  Bruli       Claude       A descriptor has 1 to 255 dimensions, as on OpenVMS (the limit was 31)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -247,14 +252,15 @@ static unsigned int check(const char *routine, const void *d)
     unsigned int s = SS$_NORMAL;
     /* What no array descriptor can be is a program error - no descriptor,
      * a class that is no array class, a number of dimensions outside 1 to
-     * DSC$K_MAX_DIMCT: it ends the process (vrt$routines.h, "program
+     * DSC$K_MAX_DIMCT (255, all a byte holds: 0 is the one number that is
+     * outside): it ends the process (vrt$routines.h, "program
      * errors"). What an array descriptor may be but this module does not
      * work with - no multipliers, an aligned bit string - is answered with
      * a status, as it always was. */
     if (!d) vrt$$fatal(routine, SS$_ACCVIO, "no descriptor: the pointer to it is NULL", d, 0);
     if (HDR(d)->dsc$b_class != DSC$K_CLASS_A && HDR(d)->dsc$b_class != DSC$K_CLASS_NCA)
         vrt$$fatal(routine, SS$_BADPARAM, "the class is no array class (A, NCA)", d, 32);
-    if (HDR(d)->dsc$b_dimct < 1 || HDR(d)->dsc$b_dimct > DSC$K_MAX_DIMCT)
+    if (HDR(d)->dsc$b_dimct < 1)
         vrt$$fatal(routine, SS$_BADPARAM, "the number of dimensions is not 1 to 255", d, 32);
     if (!(aflags(d) & DSC$M_FL_COEFF)) s = SS$_BADPARAM;
     else if (HDR(d)->dsc$b_dtype == DSC$K_DTYPE_V) s = SS$_UNSUPPORTED;
@@ -335,6 +341,7 @@ static void strides(const void *d, int64_t *st)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       Up to 255 dimensions, all the descriptor's byte holds (the limit was 31)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -422,7 +429,8 @@ unsigned int vrt$array_init(void *desc, unsigned int class_code,
 *       lower_bound  int *         -               OUT
 *       upper_bound  int *         -               OUT
 *
-* Side effects: Through check: changes g_fatal_entered; may end the process.
+* Side effects: Through check: changes g_fatal_entered; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -460,7 +468,8 @@ unsigned int vrt$array_bounds(const void *desc, unsigned int dim,
 *       desc       void *      const           IN
 *       count      uint64_t *  -               OUT
 *
-* Side effects: Through check: changes g_fatal_entered; may end the process.
+* Side effects: Through check: changes g_fatal_entered; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -501,7 +510,8 @@ unsigned int vrt$array_count(const void *desc, uint64_t *count)
 *       sub        int *     const           IN
 *       addr       char **   -               OUT
 *
-* Side effects: Through check: changes g_fatal_entered; may end the process.
+* Side effects: Through check: changes g_fatal_entered; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -592,7 +602,8 @@ static int odo_next(const void *d, int *sub)
 *
 * Side effects: Calls cb, which the caller passed: what that does is the
 *               caller's.
-*               Through check: changes g_fatal_entered; may end the process.
+*               Through check: changes g_fatal_entered; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -647,7 +658,8 @@ unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 *       hi         int *     const           IN
 *       step       int *     const           IN
 *
-* Side effects: Through check: changes g_fatal_entered; may end the process.
+* Side effects: Through check: changes g_fatal_entered; writes files, pipes or
+*               devices; may end the process.
 *
 * Change history:
 *
@@ -793,7 +805,8 @@ static char *elem_at(const void *d, const int *sub, const int64_t *st)
 *       src        void *    const           IN
 *
 * Side effects: Through lib$free_vm_64, lib$get_vm_64, vrt$array_count: changes
-*               g_default_once, g_fatal_entered and g_reg; may end the process.
+*               g_default_once, g_fatal_entered and g_reg; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *
@@ -808,6 +821,10 @@ unsigned int vrt$array_copy(void *dst, const void *src)
 {
     unsigned int s, k, nd, ns;
     uint64_t cd, cs, i;
+    /* Subscripts and strides of both arrays, for the most dimensions a
+     * descriptor has: 6 KB, more than a page of stack. A compiler for
+     * Windows puts its probe of the stack in front of such a routine (the
+     * server lists it for this module: test/os_calls.txt, "compiler"). */
     int sd[DSC$K_MAX_DIMCT], ss[DSC$K_MAX_DIMCT];
     int64_t std[DSC$K_MAX_DIMCT], sts[DSC$K_MAX_DIMCT];
     uintptr_t dlo, dhi, slo, shi;
@@ -864,13 +881,14 @@ unsigned int vrt$array_copy(void *dst, const void *src)
 *       column_major    int                  -               IN
 *       out             dsc$descriptor_a **  -               OUT
 *
-* Side effects: Through lib$get_vm_64: changes g_default_once and g_reg; may
-*               end the process.
+* Side effects: Through lib$get_vm_64: changes g_default_once and g_reg; writes
+*               files, pipes or devices; may end the process.
 *
 * Change history:
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
+*   2026-12-28  Bruli       Claude       The scratch descriptor is declared as one, not as bytes cast to one
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -880,8 +898,10 @@ unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
                              const int *lb, const int *ub, int column_major,
                              struct dsc$descriptor_a **out)
 {
-    char tmp[DSC$K_A_SIZE(DSC$K_MAX_DIMCT)];
-    struct dsc$descriptor_a *t = (struct dsc$descriptor_a *) tmp;
+    /* a descriptor of the most dimensions there are, to learn the size of
+     * the data from: declared as one, so that it is aligned as one */
+    DSC$DESCRIPTOR_A_TYPE(DSC$K_MAX_DIMCT) tmp;
+    struct dsc$descriptor_a *t = (struct dsc$descriptor_a *) &tmp;
     size_t dsz;
     uint64_t total;
     char *mem = NULL;
@@ -918,7 +938,8 @@ unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
 *
 * Side effects: Can give the memory of d back (it is empty then).
 *               Through check, lib$free_vm_64, vrt$$fatal: changes
-*               g_default_once, g_fatal_entered and g_reg; may end the process.
+*               g_default_once, g_fatal_entered and g_reg; writes files, pipes
+*               or devices; may end the process.
 *
 * Change history:
 *

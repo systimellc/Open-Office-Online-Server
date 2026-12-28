@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) Bruli, 2026
 #
-# SPDX-License-Identifier: LGPL-2.1-or-later
+# SPDX-License-Identifier: GPL-3.0-only
 
 # Checks the rule on how strings are passed (src/common/dsc.h, "a string's
 # bytes, without handing out its pointer"; README, "Strings and memory"):

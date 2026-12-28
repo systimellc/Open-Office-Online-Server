@@ -1,6 +1,6 @@
 /*
  * Copyright (C) Bruli, 2026
- * SPDX-License-Identifier: LGPL-2.1-or-later
+ * SPDX-License-Identifier: GPL-3.0-only
  *
  * selftest_docs.h - the two documents of the self-test (app_selftest in
  * app.c) that are not plain text: an Excel workbook - one sheet with two
