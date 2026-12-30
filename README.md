@@ -21,6 +21,16 @@ build is published
 ([On Windows, with SharePoint](#on-windows-with-sharepoint); see also
 [Status](#status)).
 
+**All of this is about 80,000 lines of code, written within one month.**
+A product of this range - a WOPI server that shows and edits documents
+with several people at once, a library for OneNote, a farm with a lock
+manager of its own, an installer, a run-time and a random number
+service - in so little code and in so little time is the result of
+design from deep experience. The aim of the design is to get the most
+out of the least code: what is written is reviewed by its architect,
+and a line that was never written needs no review.
+[Lines of code](#lines-of-code) has the count.
+
 **This is release 1, the first release of version 1.0.** Its release
 candidate was published on 24 December 2026.
 [Release 1](#release-1) says what the tests on Windows showed, what has
@@ -95,6 +105,47 @@ and every update is tested on SharePoint before it is published (see
 | Tested | every update, before it is published to the GitHub repository: on Windows Server 2025 with SharePoint Server Subscription Edition and SharePoint Server 2019, each in a single-server and in a multi-server deployment ([On Windows, with SharePoint](#on-windows-with-sharepoint)) |
 | Build | Visual Studio 2022 or 2026, ClangCL toolset, WiX Toolset v3 |
 | Licence | GPL-3.0-only; the VMSRT run-time (`base\vmsrt`) LGPL-2.1-or-later ([Licence](#licence)). Copyright (C) Bruli, 2026 |
+
+## Lines of code
+
+The project is 80,247 lines of code, written within one month: every
+line of the programs and of the base library that is neither blank nor a
+comment, counted in build 1.0.1970.
+
+| Part | Language | Files | Lines of code |
+|---|---|---:|---:|
+| Server (`wopisvc.exe`): `src\common`, `src\win` | C | 47 | 23,681 |
+| OneNote library: `src\one` | C | 14 | 14,384 |
+| LibreOffice worker (`lokworker.exe`): `src\worker` | C | 4 | 6,575 |
+| Editors and viewers in the browser: `web\*.js` | JavaScript | 3 | 7,276 |
+| Their pages and style sheet: `web\*.html`, `web\editor.css` | HTML, CSS | 7 | 797 |
+| Setup wizard: `installer\wrapper` | C | 1 | 1,004 |
+| Setup package and the farm's cmdlets: `installer\wix`, `installer\powershell` | WiX, PowerShell | 4 | 720 |
+| Base library, strings and data: `base\src\common` | C | 10 | 2,522 |
+| Base library, cryptography: `base\src\crypto` | C | 45 | 10,557 |
+| VMSRT run-time: `base\vmsrt` | C | 35 | 10,114 |
+| Random number service (`entropyd.exe`): `base\entropyd\src` | C | 13 | 2,503 |
+| Resource scripts and the message table | RC, MC | 4 | 114 |
+| **All of it** | | **187** | **80,247** |
+
+71,340 of the lines are C (5,101 of them in headers) and 7,276
+JavaScript. The same files hold 116,984 lines of comment, nearly three
+for every two lines of code: a comment says why the code is as it is
+([Coding standards](#coding-standards)).
+
+A line counts if something is left of it when comments and white space
+are taken away; a comment mark inside a string is part of the string.
+`cloc` 2.12 gives the same numbers for these files, but for 16 comment
+lines of the message file, which it takes for code.
+
+Not counted, because it is not the application: the tests (41,834 lines
+of code in 94 files), the build tools and generators (3,598), the files
+a generator writes (`web_assets.h`, `uitext_gen.h`, `selftest_docs.h`,
+`brand_assets.h`, `onetags.css`, `Languages.wxs`, `lang\rc\`), the
+language catalogs, the projects and the documentation. Counted, though
+the server's programs take none of it: the cryptography of the base
+library, the mail client's. The random number service is built on its
+generator.
 
 ## Contents
 
@@ -1218,12 +1269,14 @@ contains, so such a file was left there by an earlier build. Without the
 check it would be embedded without a word, and the new wizard would install
 an old build. The build log names the file that is embedded.
 
-The sign order is programs → MSI → wizard, and the projects keep to it
-themselves: `wopisvc.exe` and `lokworker.exe` are signed when they are
-linked (so the package contains signed programs), the package when it is
-built (so the wizard carries a signed package), `OpenOfficeOnlineServer.exe`
-last. `base\tools\Sign-WopiFiles.ps1` signs each the same way; only what it is
-pointed at changes ([Code signing](#code-signing)).
+The sign order is programs → MSI → wizard, in three steps, and the two
+projects of the installer keep to it themselves: the WiX project signs
+everything the package packs before it packs it - the three programs, the
+language DLLs, the PowerShell module, in one call - and the package when it
+is built (so the wizard carries a signed package), the wizard's project
+`OpenOfficeOnlineServer.exe` last. `base\tools\Sign-WopiFiles.ps1` signs
+each the same way; only what it is pointed at changes
+([Code signing](#code-signing)).
 
 **The numbers of the package** are those of the build ([Version
 numbers](#version-numbers)): when it builds, the project reads the version
@@ -1364,7 +1417,7 @@ release candidate, `-rc2` for a second, the empty string for the release
 itself - which is what release 1 has. It is set by hand when a release is
 named; no script writes it. Wherever a person reads the version, number
 and label stand together - a candidate shows `1.0.1880-rc1`, the release
-`1.0.1940`: in the footer of the start page and on the editor's File
+`1.0.1970`: in the footer of the start page and on the editor's File
 tab; with the commit in `wopisvc status`, the start message, the first
 line of each run in `install.log` and the self-test's file; in the first
 line of the wizard's `/?`; and in the name of a source archive - so that
@@ -1398,18 +1451,45 @@ versions the package replaces, and at which point of the installation.
 
 ### Code signing
 
-A Release build signs what it produces: `wopisvc.exe` and `lokworker.exe`
-when their projects have been built (target `WopiSign` in
-`projects\common.props`), `WopiServerSetup.msi` when the WiX project has
-built it (target `CopyMsiToWrapper`) - by then the package contains the
-signed programs -, and `OpenOfficeOnlineServer.exe`, the wizard, when it
-has been built with the package inside (target `WopiSign` in
-`wopisetup.vcxproj`). All four go through `base\tools\Sign-WopiFiles.ps1`,
-which runs `signtool` with SHA-256 and a timestamp and then looks at the
-file itself: the step succeeds only if the file carries the signature of
-the certificate and a timestamp. The script is the base library's, and
-`base\projects\common.props` calls it for the base's own programs
-(`entropyd.exe`), so that `Base.sln` signs what it builds the same way.
+A Release build of the solution signs what it produces, in three steps:
+
+1. everything the package packs, before it is packed: `wopisvc.exe`,
+   `lokworker.exe`, `entropyd.exe`, the 42 language DLLs and the two files
+   of the PowerShell module - 47 files, in one call (target
+   `WopiSignPacked` in the WiX project);
+2. `WopiServerSetup.msi`, when the WiX project has built it (target
+   `CopyMsiToWrapper`) - by then the package contains the signed files;
+3. `OpenOfficeOnlineServer.exe`, the wizard, when it has been built with
+   the package inside (target `WopiSign` in `wopisetup.vcxproj`).
+
+All three go through `base\tools\Sign-WopiFiles.ps1`, which runs `signtool`
+with SHA-256 and a timestamp - once for all the files of a call - and then
+looks at each file itself: the step succeeds only if every file carries
+the signature of the certificate and a timestamp. A file that does not is
+given to a further run by itself, the timestamp servers asked in turn,
+each twice at most.
+
+The steps are three calls because of where a key can be. With the key on
+a USB token, Windows asks for the token's PIN in every `signtool` process
+that uses it: it keeps a PIN for the process that gave it, and no longer.
+Up to 1.0.1940 every program was signed by its own project after its link
+step, in a call of its own - 49 calls for a build, and 49 PIN prompts,
+several at once for the language DLLs, which are built side by side. Three
+is the least there can be: the package has to hold signed files, and the
+wizard a signed package.
+
+So a program is signed when it is packed, not when it is linked.
+`wopisvc.exe` built by itself is unsigned until the WiX project has been
+built; to sign a file by hand:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File base\tools\Sign-WopiFiles.ps1 -Path bin\x64\Release\wopisvc.exe
+```
+
+The script is the base library's. `base\projects\common.props` calls it
+for the base's own program (`entropyd.exe`) when `Base.sln` builds it, so
+that the base library signs what it builds by itself; in this solution
+the daemon is signed in step 1 with the rest.
 
 - **The certificate** is named by its SHA-256 hash, `$DefaultCertificateHash`
   at the top of the script (`959FC2B0...`) - the hash of the certificate's
@@ -1440,7 +1520,8 @@ the certificate and a timestamp. The script is the base library's, and
   on) or `off`. Without the variable a Release build is `auto` and a Debug
   build `off`, so the solution still builds on a machine that does not
   have the certificate - and its programs come out unsigned, with a
-  warning `WOPISIGN` in the error list for each. The warning lists the
+  warning `WOPISIGN` in the error list for each of the three steps. The
+  warning lists the
   code-signing certificates with their private key that are on the
   machine, with their SHA-256 hashes: a hash copied from the wrong place
   shows there as the hash of the certificate that is there. The pipeline
@@ -1452,8 +1533,10 @@ the certificate and a timestamp. The script is the base library's, and
   not found by itself (it comes with the Windows SDK of the C++ workload).
 
 A file that already carries the signature and its timestamp is left alone:
-building again without changes signs nothing a second time. To check
-files by hand:
+building again without changes signs no program and no language DLL a
+second time. (The copies of the PowerShell module are made anew with
+every build, so that no signed copy of an older source is packed, and are
+signed with every build.) To check files by hand:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File base\tools\Sign-WopiFiles.ps1 -Verify -Path bin\x64\Release\wopisvc.exe
@@ -1471,18 +1554,23 @@ lives on a USB token (or a smart card) is used the same way:
   card driver) has to have put the certificate into the personal store of
   the account that builds. Then the command above lists it, and the script
   finds it by its SHA-256 hash like any other; the key stays on the token.
-- `signtool` asks for the token's PIN, in a dialog of the token's
-  software. The build signs each program, each language DLL, the module,
-  the package and the wizard with a call of its own - some fifty - so a
-  token that asks once per program asks fifty times; the token software's
-  setting for one logon per session (with SafeNet's client: "single
-  logon") makes it ask once.
+- `signtool` asks for the token's PIN, in a dialog of Windows or of the
+  token's software - once in each of its processes, which is three times
+  for a build: for what the package packs, for the package, for the
+  wizard. That holds for a key whose PIN may be kept: a token can also
+  ask before every signature, whatever the process (on a YubiKey the PIN
+  policy "always", the default of PIV slot 9c; `ykman piv keys info 9c`
+  shows a slot's policy). Such a key asks 49 times for a build, as every
+  key on a token did up to 1.0.1940. The policy is the key's, set when it
+  is generated; nothing in the build changes it.
 - If the key cannot be used - the token not plugged in, the PIN prompt
-  cancelled or answered wrongly - the script does not try again: every
-  try would ask for the PIN once more, and wrong PINs lock a token. It
-  signs nothing further in that call; without `WOPI_SIGN` (a Release
-  build) that is a warning and the file stays unsigned, with
-  `WOPI_SIGN=required` an error.
+  cancelled or answered wrongly - the script starts no further run: every
+  run would ask for the PIN once more, and wrong PINs lock a token.
+  Without `WOPI_SIGN` (a Release build) that is a warning and the files
+  stay unsigned, with `WOPI_SIGN=required` an error. Within its one run
+  `signtool` itself goes on to the next file after such an error, and a
+  token may ask again for each: who cancels the prompt because nothing is
+  to be signed cancels the build as well, and builds with `WOPI_SIGN=off`.
 - A build that runs as a service - the pipeline's agent - cannot answer a
   PIN prompt. Signing in the pipeline with the key on a token needs the
   token at the agent and a token software that lets the agent's account
@@ -1494,7 +1582,8 @@ lives on a USB token (or a smart card) is used the same way:
 `azure-pipelines.yml` is the pipeline for Azure DevOps Server
 (on-premises, 2019 or later, Git repository) with one self-hosted Windows
 agent: stamp the version, build the solution with MSBuild - the programs,
-the package and the wizard, each signed by its project -, check the
+the package and the wizard, signed by the build in its three steps -,
+check the
 package and the signatures, publish the four files with a
 `build-info.txt` that names the version, the commit and the new
 ProductCode. A run in which a file cannot be signed or timestamped fails
@@ -4674,7 +4763,7 @@ make check
   and used again when it is back - and the lists of time servers the
   installation takes for it (one to four, no empty name, no blank). Its
   last check is that no block is left in any zone.
-- `check_stamp.py`: 69 checks – that every build gets version numbers of
+- `check_stamp.py`: 70 checks – that every build gets version numbers of
   its own, without Windows: the edits of `tools/Set-BuildVersion.ps1` are
   read from the script and applied to a copy of `version.h` (with LF and
   with CRLF line endings; each pattern must match once and change its line
@@ -4696,12 +4785,18 @@ make check
   that do not balance, and a variable that is read but never assigned. The
   pipeline file is also checked for variables nobody defines and for tasks
   or demands that depend on the Visual Studio versions the server knows.
-  Code signing is checked the same way, as text: the C projects (the
-  server's and the base library's), the WiX project (before it hands the
-  package to the wizard), the wizard and the pipeline each call
-  `base\tools\Sign-WopiFiles.ps1`, and the script names the
-  certificate by its whole SHA-256 hash, finds it and checks the signer by
-  it, and has no path that signs without SHA-256 and a timestamp.
+  Code signing is checked the same way, as text: a build of the solution
+  calls `base\tools\Sign-WopiFiles.ps1` three times and no more - the WiX
+  project for what the package packs (before it packs it, the files named
+  in a list) and for the package (before it hands it to the wizard), the
+  wizard's project for the wizard -, no C project signs its own program,
+  the base library's sheet signs where `Base.sln` builds, and the pipeline
+  checks before it publishes. The script names the certificate by its
+  whole SHA-256 hash, finds it and checks the signer by it, gives all the
+  files of a call to one `signtool` process, and has no path that signs
+  without SHA-256 and a timestamp. What the script does with `signtool` is
+  run as well, with a stand-in for it, where PowerShell 7 is installed
+  (`base/test/sign_test.py`, 26 checks; `make check-sign` in `base/test`).
 - The checks of the coding standards are the base library's, used by the
   server and the mail client alike (`base/test`, `base/tools`); where they
   look and the server's exceptions, each with its reason, are the server's
@@ -4753,7 +4848,7 @@ make check
   `python3 -I base/tools/fnheader.py --config standards.json --write`
   brings them up to date and keeps the hand-written description and
   history.
-- `check_projects.py`: 73 checks – the Visual Studio projects against the
+- `check_projects.py`: 74 checks – the Visual Studio projects against the
   sources. The projects name their sources one by one, the Makefile takes
   `src/common/*.c`; a file added here and not added to a project passes
   every test and then fails to link on Windows. Each project must compile
@@ -4771,6 +4866,10 @@ make check
   it. The package installs the three programs, the two licences and the
   icon, and a language DLL in `lang\<tag>\` for each language, and nothing
   else - no DLL of Windows -, and the pictures and the licence of its pages are files that exist;
+  the list of the files the WiX project signs is what the package packs
+  of programs, DLLs and PowerShell files - the three programs, the two
+  files of the module, a DLL for each language -, no file more and none
+  less;
   the two licences are the texts their names say, the licence page is the
   programs' and names both files, and every file of the tree that names a
   licence names the one of its place ([Licence](#licence));
@@ -7523,7 +7622,11 @@ things:
   "1 to 255": a descriptor of 32 dimensions ended the process as a
   program error. The limit is what the texts said, and the core's test
   makes, walks, copies and frees arrays of 32 and of 255 dimensions
-  (`base\vmsrt\README.md`, "Arrays").
+  (`base\vmsrt\README.md`, "Arrays"). Since 1.0.1960 the limit has
+  VMSRT's name, `VRT$K_MAX_DIMCT` in `vrt$routines.h`, with the routines
+  that size by it. It was `DSC$K_MAX_DIMCT` in `descrip.h` - the form
+  OpenVMS gives the constants of its descriptors, for a constant
+  OpenVMS does not have.
 
 And around the code:
 
@@ -7542,6 +7645,26 @@ And around the code:
   the name behind a `typedef struct { ... }` as a variable of the file,
   and so every local of the name of such a type as one: seven sources
   had the line. No code is changed by it.
+- **A build signs in three calls, not in 49** (1.0.1950). With the key
+  of the code-signing certificate on a USB token, Windows asks for the
+  token's PIN in every `signtool` process that uses the key, and every
+  program, every language DLL and each file of the module was signed
+  by a process of its own - 49 PIN prompts for one build of release 1.
+  Now the WiX project signs everything the package packs in one call,
+  then the package, and the wizard's project the wizard: three prompts,
+  where the key's PIN may be kept at all
+  ([Code signing](#code-signing)). What the script does with
+  `signtool` - one run for the files of a call, a further run for what
+  a run left, none after a key that could not be used - is run with a
+  stand-in for it (`base/test/sign_test.py`, 26 checks). The programs
+  are those of 1.0.1940.
+- **The documentation counts the code and has a short security model**
+  (1.0.1970). [Lines of code](#lines-of-code) says how much code the
+  project is, part by part, and how it was counted.
+  `docs/SECURITY.md` has 480 lines where it had 1222: every measure
+  with its reason, the residual risks and the limitations are kept; the
+  history of each measure, version by version, is in the repository's
+  history of that file.
 
 **Feedback wanted.** Three things only other farms can show:
 
@@ -7954,10 +8077,12 @@ type-checked against the Windows headers (`wincheck.sh`).
 The scripts of the build run on Windows: the pipeline
 (`azure-pipelines.yml` and what it runs), `Set-BuildVersion.ps1`,
 `Test-BuildStamp.ps1`, `Test-SetupPackage.ps1`, and code signing
-(`Sign-WopiFiles.ps1`, the target in `common.props`, the calls of the WiX
-project and of the wizard). On Linux `check_stamp.py` applies the
+(`Sign-WopiFiles.ps1`, the calls of the WiX project and of the wizard).
+On Linux `check_stamp.py` applies the
 patterns of `Set-BuildVersion.ps1` and of `Test-BuildStamp.ps1` with
-Python and sees that the signing calls are in place. An upgrade over an
+Python and sees that the signing calls are in place, three of them; and
+`base/test/sign_test.py` runs `Sign-WopiFiles.ps1` under PowerShell 7
+with a stand-in for `signtool`. An upgrade over an
 installed build goes as [Upgrading](#upgrading) describes it: on the
 owner's server 1.0.1830 went over a build of 1.0.1800 to 1.0.1820 and
 moved the daemon's settings ([Release 1](#release-1)). That description

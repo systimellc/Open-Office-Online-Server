@@ -143,27 +143,24 @@
              Text="$(ProjectName): linking with link.exe, /DEPENDENTLOADFLAG:0x800 (WopiLinker=lld links with lld-link)" />
   </Target>
   <!--
-    Code signing. Every program - not the static libraries - is signed
-    when its project has been built: with the code-signing certificate,
-    SHA-256, and a timestamp of an RFC 3161 server.
-    base\tools\Sign-WopiFiles.ps1 does it and holds everything there is to
-    set: the hash of the certificate, the timestamp servers, and the rule
-    for when to sign (WOPI_SIGN; without it a Release build is signed if
-    the certificate is on the machine, a Debug build is not). The script
-    is the base library's, so that Base.sln signs what it builds as this
-    solution does. The WiX project signs the package with it, and the
-    wizard project the wizard.
+    Code signing is not done here. The programs and the language DLLs are
+    signed when they are packed: the package's project signs everything it
+    packs in one call of base\tools\Sign-WopiFiles.ps1
+    (installer\wix\WopiServerSetupWix.wixproj, target WopiSignPacked),
+    then the package, and the wizard's project the wizard.
 
-    AfterTargets="PostBuildEvent": that is the last step of a project's
-    build that deals with the program. A signature covers the file as it
-    is; whatever is written into it afterwards breaks the signature, so
-    signing comes last. The target has no Inputs and Outputs on purpose:
-    the script looks at the file and leaves one alone that already carries
-    the signature and its timestamp, which also holds for a build that
-    linked nothing.
+    Up to build 1.0.1940 this sheet had a target that signed each program
+    after its link step - 44 calls of the script for the two programs and
+    the 42 language DLLs, 49 for a build with the base library's program,
+    the module, the package and the wizard. A call is a signtool process,
+    and where the key of the certificate is on a USB token, Windows asks
+    for the token's PIN in every process that uses the key: 49 PIN prompts
+    for a Release build, several at once for the language DLLs, which are
+    built side by side. Signed in one call, what the package packs costs
+    one.
+
+    A program built by itself is therefore unsigned until the package's
+    project has been built. To sign one by hand (README, "Code signing"):
+      powershell -NoProfile -ExecutionPolicy Bypass -File base\tools\Sign-WopiFiles.ps1 -Path <file>
   -->
-  <Target Name="WopiSign" AfterTargets="PostBuildEvent"
-          Condition="'$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary'">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
-  </Target>
 </Project>

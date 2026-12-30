@@ -25,9 +25,10 @@
   table alone, with no entry point (/NOENTRY) and none of the default
   libraries - there is nothing in the DLL that could call them. The build
   settings of common.props hold all the same - link.exe, the protections
-  of the image, the signature (target WopiSign, as for the programs) -
-  except /DEPENDENTLOADFLAG, which a DLL that imports nothing does not
-  need and cannot carry (WopiResourceOnly, below).
+  of the image - except /DEPENDENTLOADFLAG, which a DLL that imports
+  nothing does not need and cannot carry (WopiResourceOnly, below). The
+  DLLs are signed like the programs: by the package's project, with
+  everything else it packs (WopiServerSetupWix.wixproj, WopiSignPacked).
 -->
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">

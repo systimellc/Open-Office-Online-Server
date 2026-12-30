@@ -54,12 +54,15 @@ test/             Makefile, crypto_test.c, mk_crypto_vectors.py, pqc_test.c,
                   vendors), ct_test.c (the constant-time check under Valgrind),
                   test_common.h, and the checks of the coding standards:
                   check_dsc.py, check_jumps.py, check_calls.py, and of the
-                  cryptography's memory model: check_crypto_mem.py
+                  cryptography's memory model: check_crypto_mem.py;
+                  sign_test.py with sign_tool.py and sign_stubs.ps1 (the
+                  signing script, run with a stand-in for signtool)
 tools/            fnheader.py - the function headers and the descriptor checks
                   standards.py - how the checks read a program's settings
                   check-syms.ps1 - the symbol check after a Windows build
                   Sign-WopiFiles.ps1 - code signing of every program built,
-                  the base's and the WOPI server's (the server's README,
+                  the base's and the WOPI server's, all the files of a
+                  call in one signtool process (the server's README,
                   "Code signing")
 standards.json    the settings of the checks for this tree: where they look,
                   the fault report, the exceptions with their reasons
@@ -573,7 +576,14 @@ tools for Windows"), as the WOPI server: one static library, `base.lib`,
 with `tools\check-syms.ps1` run after the build, and the daemon,
 `entropyd.exe`, signed after its build by `tools\Sign-WopiFiles.ps1`
 (a Release build if the certificate is on the machine; `WOPI_SIGN` says
-otherwise - the script's head lists the settings). The project is
+otherwise - the script's head lists the settings). That holds for
+`Base.sln`. In the solution of a program that holds the base as a folder
+of its own tree, the daemon's project does not sign: the program signs
+the daemon when it packs it, with everything else it packs, in one call
+of the script. The call is what counts - where the key of the
+certificate is on a USB token, Windows asks for the token's PIN in every
+signtool process (`projects\common.props`, target `WopiSign`, says how
+the sheet tells the two solutions apart). The project is
 modelled on the WOPI server's `vmsrt_core.vcxproj`; `make check-win`
 below compiles the cryptography for the MSVC target on Linux.
 
@@ -616,6 +626,16 @@ make check
   freestanding) calls nothing outside the library;
 - `check-ct`: the constant-time check under Valgrind (above), on six
   builds, after its control; without Valgrind it says so and passes;
+- `check-sign`: `tools\Sign-WopiFiles.ps1` run under PowerShell 7 with a
+  stand-in for signtool that writes down its runs (`sign_test.py`, 26
+  checks): the 47 files of a list are signed by one signtool process and
+  each is looked at afterwards; a file a run left is given to the next
+  run by itself, the timestamp servers in turn; a signed file is not
+  signed again; a key that cannot be used - the token not plugged in,
+  its PIN prompt cancelled - is not asked for a second time, and is a
+  warning or, with `WOPI_SIGN=required`, an error. A run is a process,
+  and a process is what a USB token asks its PIN for. Without PowerShell
+  (`pwsh`, or `make check-sign PWSH=<path>`) it says so and passes;
 - `check_dsc.py`, `check_jumps.py`, `fnheader.py --check`: rules 3 to 8,
   15, 17 and 19 of the coding standards, on the library and on the
   daemon's sources (`entropyd/src`), with the settings of
@@ -710,8 +730,10 @@ same tree the mail client holds; it has no copy of anything here.
    they build (`entropyd.exe`) and `Base.sln` has no `tools\` of the
    server's to find it in - a Release build of the daemon from `Base.sln`
    stopped on the missing script. `projects/common.props` finds it from
-   its own directory; the server's projects, its WiX project and its
-   pipeline call it as `base\tools\Sign-WopiFiles.ps1`.
+   its own directory; the server's WiX project, its wizard's project and
+   its pipeline call it as `base\tools\Sign-WopiFiles.ps1`. (Since
+   1.0.1950 the server signs what its package packs in one call, the
+   daemon with it; "Building on Windows" above.)
 
 One behaviour of the WOPI server changes: `zfree` now ends the process
 where `LIB$FREE_VM` refuses a block (double free, overrun), instead of

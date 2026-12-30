@@ -47,7 +47,9 @@
 #      that one, after BuildVersion and before the package;
 #   5. what the package installs: the three programs, the two licences
 #      - the programs', and the one of the VMSRT run-time in them -, the
-#      icon and the farm's PowerShell module, and nothing else; and that
+#      icon and the farm's PowerShell module, and nothing else; that the
+#      WiX project signs every program, DLL and PowerShell file of them,
+#      and no other file; and that
 #      every file of the tree that names a licence names the one of the
 #      place it is in. Visual Studio's setup project added to the
 #      package every DLL it found the programs to import, unless the project
@@ -431,14 +433,45 @@ def main():
               [dirs[i].get("Name") for i in ("WindowsPowerShellDir", "PsModulesDir", "WopiFarmModuleDir")] ==
               ["WindowsPowerShell", "Modules", "WopiFarm"])
     wixproj_text = read("installer", "wix", "WopiServerSetupWix.wixproj")
-    signs = re.findall(r'-File &quot;\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\base\\tools\\Sign-WopiFiles\.ps1&quot; '
-                       r'-Configuration &quot;\$\(Configuration\)&quot; -Path &quot;\$\(WopiPsModuleDir\)\\(WopiFarm\.ps[md]1)&quot;',
-                       wixproj_text)
-    check(nested and sorted(signs) == ["WopiFarm.psd1", "WopiFarm.psm1"] and
+    wixproj = ET.fromstring(wixproj_text.encode("utf-8"))
+    copies = [(c.get("SourceFiles"), c.get("DestinationFolder")) for t in wixproj.iter(NS + "Target")
+              if t.get("Name") == "WopiPowerShellModule" for c in t.iter(NS + "Copy")]
+    sources = [i.get("Include") for i in wixproj.iter(NS + "WopiPsModuleFile")]
+    check(nested and copies == [("@(WopiPsModuleFile)", "$(WopiPsModuleDir)")] and
+          sources == [";".join("$(MSBuildThisFileDirectory)..\\powershell\\WopiFarm\\" + n
+                               for n in ("WopiFarm.psm1", "WopiFarm.psd1"))] and
           "PsModuleDir=$(WopiPsModuleDir)" in wixproj_text and
           all(exists_exactly("installer/powershell/WopiFarm/" + n) for n in ("WopiFarm.psm1", "WopiFarm.psd1")),
           "the PowerShell module goes to %ProgramFiles%\\WindowsPowerShell\\Modules\\WopiFarm, packed from the copy "
-          "the WiX project signs (target WopiPowerShellModule)")
+          "the WiX project makes and signs (targets WopiPowerShellModule, WopiSignPacked)")
+    # What the package packs is what its project signs, in one call (the
+    # target WopiSignPacked says why it is one). The list of that call is
+    # written by hand for the programs and the module, and by the list of
+    # the languages for the DLLs; the package's two sources say what is
+    # packed. A program added to one and not to the other would be shipped
+    # unsigned - found here, and by the pipeline's look into the package.
+    packed = []
+    for item in (i for t in wixproj.iter(NS + "Target") if t.get("Name") == "WopiSignPacked"
+                 for i in t.iter(NS + "WopiPacked")):
+        for part in item.get("Include", "").split(";"):
+            each = re.fullmatch(r"@\(WopiLanguage->'([^']*)'\)", part)
+            packed += [each.group(1).replace("%(Identity)", t) for t in tags] if each else [part]
+    packs = []
+    for name in ("Product.wxs", "Languages.wxs"):
+        try:
+            root = ET.fromstring(read("installer", "wix", name).encode("utf-8"))
+        except ET.ParseError:
+            root = ET.fromstring(b'<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"/>')
+        packs += [f.get("Source", "").replace("$(var.BinDir)", "$(BinDir)").replace("$(var.PsModuleDir)",
+                                                                                     "$(WopiPsModuleDir)")
+                  for f in root.iter(W + "File")
+                  if os.path.splitext(f.get("Source", ""))[1].lower() in (".exe", ".dll", ".psm1", ".psd1", ".ps1")]
+    imports = [i.get("Project") for i in wixproj.iter(NS + "Import")]
+    check(sorted(packed) == sorted(packs) and len(packed) == len(set(packed)) == 5 + len(tags) and
+          imports[0] == "$(MSBuildThisFileDirectory)..\\..\\projects\\languages.props",
+          "the WiX project signs what the package packs, no file more and none less: the three programs, the "
+          "two files of the module and a DLL for each language of languages.props (%d files; target "
+          "WopiSignPacked)" % len(packed))
     feature = [c.get("Id") for f in wix.iter(W + "Feature") for c in f.iter(W + "ComponentRef")]
     comps = [c.get("Id") for c in wix.iter(W + "Component")]
     check(sorted(feature) == sorted(comps) and len(comps) == 8 and

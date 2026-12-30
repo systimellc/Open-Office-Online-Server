@@ -153,14 +153,26 @@
   </Target>
   <!--
     Code signing. Every program - not a static library such as base.lib -
-    is signed when its project has been built: with the code-signing
-    certificate, SHA-256, and a timestamp of an RFC 3161 server.
+    is signed when its project has been built by the base library's own
+    solution (Base.sln): with the code-signing certificate, SHA-256, and a
+    timestamp of an RFC 3161 server.
     tools\Sign-WopiFiles.ps1 of this tree does it and holds everything there
     is to set: the hash of the certificate, the timestamp servers, and the
     rule for when to sign (WOPI_SIGN; without it a Release build is signed
-    if the certificate is on the machine, a Debug build is not). The WOPI
-    server's projects - its common.props, the WiX project for the package,
-    the wizard's project - call the same script here.
+    if the certificate is on the machine, a Debug build is not).
+
+    Not in the solution of a program that holds the base as a folder of
+    its own tree. Such a program packs the base's programs with its own,
+    and signs them when it packs them, all in one call of the same script
+    (the WOPI server: the project of its package). The call is what
+    counts: where the key of the certificate is on a USB token, every call
+    asks for the token's PIN, and a program signed here would be one more
+    prompt in each build of that solution.
+    The condition says "Base.sln is building" by what this sheet knows:
+    its own directory is projects\ of the solution that builds. In any
+    other solution, and for a project built without one, it does not hold;
+    such a program is signed by who packs it, or by a call of the script
+    by hand (-Path <file>).
 
     The script is found from this sheet's own directory, like the other
     paths in it, not from $(SolutionDir): Base.sln has no tools\ of the
@@ -176,7 +188,7 @@
     linked nothing.
   -->
   <Target Name="WopiSign" AfterTargets="PostBuildEvent"
-          Condition="'$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary'">
+          Condition="'$(SolutionDir)projects\' == '$(MSBuildThisFileDirectory)' and ('$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary')">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
   </Target>
 </Project>

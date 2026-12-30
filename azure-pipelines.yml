@@ -73,7 +73,8 @@ variables:
   # major/minor in src\common\version.h.
   # Limit: 65535.
   buildCounter: $[counter('OpenOfficeOnlineServer-20000', 20000)]
-  # Signing. The projects sign what they build (base\tools\Sign-WopiFiles.ps1
+  # Signing. The build signs what it produces, in three steps: what the
+  # package packs, the package, the wizard (base\tools\Sign-WopiFiles.ps1
   # reads this as an environment variable, which is how a pipeline variable
   # reaches the builds started below). "required": a run in which a file
   # cannot be signed, or cannot get its timestamp, fails - nothing unsigned
@@ -137,8 +138,8 @@ jobs:
       #    projects, the language DLLs (projects\languages.vcxproj), the
       #    package (installer\wix, which needs the WiX Toolset and says so
       #    if it is missing) and the wizard that embeds it - in that order,
-      #    by the dependencies in WopiServer.sln. Each project signs what it
-      #    builds.
+      #    by the dependencies in WopiServer.sln. The package's project signs
+      #    what it packs and the package, the wizard's project the wizard.
       - powershell: |
           $ErrorActionPreference = 'Stop'
           & "$(MSBuildExe)" "$(solution)" /nologo /m /v:minimal "/p:Configuration=$(buildConfiguration)" "/p:Platform=$(buildPlatform)"
@@ -188,7 +189,8 @@ jobs:
           Set-Content -LiteralPath (Join-Path $out 'build-info.txt') -Value $info -Encoding ASCII
         displayName: 'Stage artifacts'
 
-      # 5. Signatures. Each project signs what it builds, so an unsigned
+      # 5. Signatures. The build has signed what it packed, the package
+      #    and the wizard, so an unsigned
       #    file should never get this far; this step looks at what is about
       #    to be published and does not take that for granted. Checked are
       #    the three programs, the wizard, the package, and the programs,

@@ -192,8 +192,8 @@
              New-WopiFarm, Join-WopiFarm, Remove-WopiFarmMachine,
              Get-WopiFarm), where Windows PowerShell 5.1 finds a module by
              its name. PsModuleDir is the copy the WiX project signed
-             (target WopiPowerShellModule), not the sources: a signature
-             covers the file as it is packed. -->
+             (targets WopiPowerShellModule and WopiSignPacked), not the
+             sources: a signature covers the file as it is packed. -->
         <Directory Id="WindowsPowerShellDir" Name="WindowsPowerShell">
           <Directory Id="PsModulesDir" Name="Modules">
             <Directory Id="WopiFarmModuleDir" Name="WopiFarm">

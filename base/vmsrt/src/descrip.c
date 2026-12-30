@@ -35,9 +35,16 @@ _Static_assert(offsetof(dsc_a1, dsc$a_a0) == sizeof(struct dsc$descriptor_a),
                "Block 2 must follow Block 1");
 _Static_assert(sizeof(struct dsc$descriptor) == 16, "descriptor layout");
 /* check() below asks one thing of dsc$b_dimct, that it is not 0: a byte
- * holds nothing above DSC$K_MAX_DIMCT. A smaller limit would need its
+ * holds nothing above VRT$K_MAX_DIMCT. A smaller limit would need its
  * comparison back. */
-_Static_assert(DSC$K_MAX_DIMCT == 255, "dsc$b_dimct is a byte: every value but 0 is a number of dimensions");
+_Static_assert(VRT$K_MAX_DIMCT == 255, "dsc$b_dimct is a byte: every value but 0 is a number of dimensions");
+/* The limit was DSC$K_MAX_DIMCT, in descrip.h, up to the server's 1.0.1950:
+ * a name of OpenVMS's form for a constant OpenVMS does not have
+ * (vrt$routines.h says more). A header taken over from another VMSRT tree
+ * may still define it, and then the limit would have two names here. */
+#ifdef DSC$K_MAX_DIMCT
+#error "DSC$K_MAX_DIMCT is not a name of OpenVMS: the limit is VRT$K_MAX_DIMCT, in vrt$routines.h"
+#endif
 
 /*
  * Block 2 (A0, multipliers or strides) and Block 3 (bounds) are reached
@@ -222,7 +229,7 @@ static size_t elem_bytes(const void *d)
 *
 * Description: SS$_NORMAL if d, given to the routine named routine, is an array
 *              descriptor this module can work with: class A or NCA, 1 to
-*              DSC$K_MAX_DIMCT dimensions, with multipliers (FL_COEFF -
+*              VRT$K_MAX_DIMCT dimensions, with multipliers (FL_COEFF -
 *              addresses are computed from them; SS$_BADPARAM without) and not
 *              an aligned bit string (SS$_UNSUPPORTED). No descriptor, another
 *              class or another number of dimensions is a program error and
@@ -243,6 +250,7 @@ static size_t elem_bytes(const void *d)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       What no array descriptor can be ends the process, in the routine named
 *   2026-12-28  Bruli       Claude       A descriptor has 1 to 255 dimensions, as on OpenVMS (the limit was 31)
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -252,7 +260,7 @@ static unsigned int check(const char *routine, const void *d)
     unsigned int s = SS$_NORMAL;
     /* What no array descriptor can be is a program error - no descriptor,
      * a class that is no array class, a number of dimensions outside 1 to
-     * DSC$K_MAX_DIMCT (255, all a byte holds: 0 is the one number that is
+     * VRT$K_MAX_DIMCT (255, all a byte holds: 0 is the one number that is
      * outside): it ends the process (vrt$routines.h, "program
      * errors"). What an array descriptor may be but this module does not
      * work with - no multipliers, an aligned bit string - is answered with
@@ -342,6 +350,7 @@ static void strides(const void *d, int64_t *st)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-28  Bruli       Claude       Up to 255 dimensions, all the descriptor's byte holds (the limit was 31)
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -352,14 +361,14 @@ unsigned int vrt$array_init(void *desc, unsigned int class_code,
                             const int *lb, const int *ub, int column_major)
 {
     struct dsc$descriptor_a *d = (struct dsc$descriptor_a *) desc;
-    int64_t st[DSC$K_MAX_DIMCT], off = 0;
+    int64_t st[VRT$K_MAX_DIMCT], off = 0;
     uint64_t total;
     unsigned int k;
     int *c, *b;
 
     if (!d || !lb || !ub) return SS$_ACCVIO;
     if ((class_code != DSC$K_CLASS_A && class_code != DSC$K_CLASS_NCA) ||
-        dimct < 1 || dimct > DSC$K_MAX_DIMCT || element_length < 1 ||
+        dimct < 1 || dimct > VRT$K_MAX_DIMCT || element_length < 1 ||
         element_length > 65535 || dtype == DSC$K_DTYPE_V)
         return SS$_BADPARAM;
     vrt$$fill(d, 0, DSC$K_A_SIZE(dimct));
@@ -518,6 +527,7 @@ unsigned int vrt$array_count(const void *desc, uint64_t *count)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -525,7 +535,7 @@ unsigned int vrt$array_count(const void *desc, uint64_t *count)
 unsigned int vrt$array_elem(const void *desc, const int *sub, char **addr)
 {
     unsigned int s = check("VRT$ARRAY_ELEM", desc), k, n;
-    int64_t st[DSC$K_MAX_DIMCT], off = 0;
+    int64_t st[VRT$K_MAX_DIMCT], off = 0;
     if (!VRT$OK(s)) return s;
     if (!sub || !addr) return SS$_ACCVIO;
     n = HDR(desc)->dsc$b_dimct;
@@ -611,6 +621,7 @@ static int odo_next(const void *d, int *sub)
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       The walk ends by its condition and steps with odo_next; no break
 *   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -618,8 +629,8 @@ static int odo_next(const void *d, int *sub)
 unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 {
     unsigned int s = check("VRT$ARRAY_ITERATE", desc), n, k;
-    int sub[DSC$K_MAX_DIMCT];
-    int64_t st[DSC$K_MAX_DIMCT];
+    int sub[VRT$K_MAX_DIMCT];
+    int64_t st[VRT$K_MAX_DIMCT];
     int more = 1;
     if (!VRT$OK(s)) return s;
     if (!cb) return SS$_ACCVIO;
@@ -666,6 +677,7 @@ unsigned int vrt$array_iterate(const void *desc, vrt$array_cb cb, void *arg)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       A descriptor that is no array descriptor ends the process (check)
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -675,7 +687,7 @@ unsigned int vrt$array_section(void *nca, const void *src, const int *lo,
 {
     struct dsc$descriptor_a *d = (struct dsc$descriptor_a *) nca;
     unsigned int s = check("VRT$ARRAY_SECTION", src), n, k;
-    int64_t st[DSC$K_MAX_DIMCT], start = 0, a0off = 0;
+    int64_t st[VRT$K_MAX_DIMCT], start = 0, a0off = 0;
     uint64_t total;
     int *c, *b;
 
@@ -813,6 +825,7 @@ static char *elem_at(const void *d, const int *sub, const int64_t *st)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-11  Bruli       Claude       Overlapping or not are two branches; success has one exit
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -825,8 +838,8 @@ unsigned int vrt$array_copy(void *dst, const void *src)
      * descriptor has: 6 KB, more than a page of stack. A compiler for
      * Windows puts its probe of the stack in front of such a routine (the
      * server lists it for this module: test/os_calls.txt, "compiler"). */
-    int sd[DSC$K_MAX_DIMCT], ss[DSC$K_MAX_DIMCT];
-    int64_t std[DSC$K_MAX_DIMCT], sts[DSC$K_MAX_DIMCT];
+    int sd[VRT$K_MAX_DIMCT], ss[VRT$K_MAX_DIMCT];
+    int64_t std[VRT$K_MAX_DIMCT], sts[VRT$K_MAX_DIMCT];
     uintptr_t dlo, dhi, slo, shi;
     size_t len;
     char *tmp = NULL;
@@ -889,6 +902,7 @@ unsigned int vrt$array_copy(void *dst, const void *src)
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added
 *   2026-12-28  Bruli       Claude       The scratch descriptor is declared as one, not as bytes cast to one
+*   2026-12-29  Bruli       Claude       The limit of dimensions has VMSRT's name, VRT$K_MAX_DIMCT
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -900,7 +914,7 @@ unsigned int vrt$array_alloc(const unsigned int *zone_id, unsigned int dtype,
 {
     /* a descriptor of the most dimensions there are, to learn the size of
      * the data from: declared as one, so that it is aligned as one */
-    DSC$DESCRIPTOR_A_TYPE(DSC$K_MAX_DIMCT) tmp;
+    DSC$DESCRIPTOR_A_TYPE(VRT$K_MAX_DIMCT) tmp;
     struct dsc$descriptor_a *t = (struct dsc$descriptor_a *) &tmp;
     size_t dsz;
     uint64_t total;

@@ -73,15 +73,20 @@
 #      server knows.
 #
 #   9. code signing: that the places which must call
-#      base/tools/Sign-WopiFiles.ps1 do - the C projects after their build
-#      (the server's and the base library's), the WiX project before it
-#      hands the package to the wizard, the wizard after its build, the
-#      pipeline before it publishes - and that the
-#      script asks for what a signature is worth nothing without: a
-#      certificate named by its whole SHA-256 hash, found and checked by it,
-#      SHA-256 digests, a timestamp. None of it
-#      can be run here; what can be lost by an edit is that one of the calls
-#      disappears, and then a build is unsigned without anybody being told.
+#      base/tools/Sign-WopiFiles.ps1 do, and no other - the WiX project
+#      for what the package packs, before it packs it, and for the package
+#      before it hands it to the wizard, the wizard's project after its
+#      build, the base library's sheet where Base.sln builds, the pipeline
+#      before it publishes - and that the script asks for what a signature
+#      is worth nothing without: a certificate named by its whole SHA-256
+#      hash, found and checked by it, SHA-256 digests, a timestamp.
+#      Three calls for a build, and one signtool process for all the files
+#      of a call: a USB token asks for its PIN in every process, and up to
+#      1.0.1940 a build had 49. The projects cannot be built here; what an
+#      edit can lose is a call - then a build is unsigned without anybody
+#      being told - and what it can add is one - then a token asks once
+#      more. (The script's own logic is run by base/test/sign_test.py,
+#      where PowerShell is installed.)
 #
 #   python3 -I check_stamp.py      (run from the test directory)
 
@@ -674,37 +679,71 @@ def main():
     # is the way to base\tools\ from the file that calls it.
     with open(os.path.join(base_tools, "Sign-WopiFiles.ps1"), "rb") as f:
         sign = f.read().decode("utf-8-sig").replace("\r\n", "\n")
-    call = r'powershell -NoProfile -ExecutionPolicy Bypass -File "%sSign-WopiFiles\.ps1" -Configuration "\$\(Configuration\)" -Path "%s"'
+    call = r'powershell -NoProfile -ExecutionPolicy Bypass -File "%sSign-WopiFiles\.ps1" -Configuration "\$\(Configuration\)" %s'
     from_solution = r"\$\(SolutionDir\)base\\tools\\"
+    from_wix = r"\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\base\\tools\\"
+    one_file = r'-Path "\$\(TargetPath\)"'
 
-    def sign_target(path, way):
-        _, props = read(path)
-        target = re.search(r'<Target Name="WopiSign" AfterTargets="PostBuildEvent"\s+Condition="([^"]*)">\s*'
-                           r'<Exec Command="([^"]*)" />\s*</Target>', props)
-        command = target.group(2).replace("&quot;", '"') if target else ""
-        return (target is not None and
-                target.group(1) == "'$(ConfigurationType)' == 'Application' or "
-                                   "'$(ConfigurationType)' == 'DynamicLibrary'" and
-                re.fullmatch(call % (way, r"\$\(TargetPath\)"), command) is not None)
-    check(sign_target(os.path.join(ROOT, "projects", "common.props"), from_solution),
-          "common.props: every program is signed after its post-build step (target WopiSign)")
-    # base's sheet finds the script from its own directory: from Base.sln,
-    # $(SolutionDir) is base\, which has no base\tools\ in it
-    check(sign_target(os.path.join(ROOT, "base", "projects", "common.props"),
-                      r"\$\(MSBuildThisFileDirectory\)\.\.\\tools\\"),
-          "base/projects/common.props: the base library's programs are signed the same way, the script found "
-          "from the sheet's own directory (Base.sln builds them too)")
-    # all four C projects take their settings from common.props, and with
-    # them the target - and so does the project of the language DLLs,
-    # which are signed like the programs (projects/wopiui.vcxproj; the
-    # other two projects, BuildVersion and languages, build nothing
-    # themselves)
-    projects = sorted(f for f in os.listdir(os.path.join(ROOT, "projects"))
-                      if f.endswith(".vcxproj") and f not in ("BuildVersion.vcxproj", "languages.vcxproj"))
-    check(len(projects) == 5 and "wopiui.vcxproj" in projects and
-          all('<Import Project="common.props" />' in read(os.path.join(ROOT, "projects", f))[1] for f in projects),
-          "the 4 C projects and the language DLLs' project import common.props, and with it the signing (%d)"
-          % len(projects))
+    # A Release build of the server calls the script three times and no
+    # more: for what the package packs, for the package, for the wizard.
+    # The number is what is checked here. A call is a signtool process, and
+    # where the key of the certificate is on a USB token, Windows asks for
+    # the token's PIN in every process that uses the key. Up to 1.0.1940
+    # every program was signed by its own project - 49 calls, 49 times the
+    # PIN. So: no project and no sheet of the server calls the script but
+    # the WiX project (twice) and the wizard's (once); the base library's
+    # sheet does, for Base.sln alone (below).
+    callers = {}
+    for top in ("projects", os.path.join("base", "projects"), "installer"):
+        for folder, _, names in os.walk(os.path.join(ROOT, top)):
+            for n in names:
+                if os.path.splitext(n)[1] in (".vcxproj", ".props", ".targets", ".wixproj"):
+                    # a call, as a project file writes it - not a comment
+                    # that names the script
+                    _, text = read(os.path.join(folder, n))
+                    if "Sign-WopiFiles.ps1&quot; " in text:
+                        where = os.path.relpath(os.path.join(folder, n), ROOT).replace(os.sep, "/")
+                        callers[where] = text.count("Sign-WopiFiles.ps1&quot; ")
+    check(callers == {"base/projects/common.props": 1, "installer/wix/WopiServerSetupWix.wixproj": 2,
+                      "installer/wrapper/wopisetup.vcxproj": 1},
+          "a Release build of the solution calls Sign-WopiFiles.ps1 three times - the WiX project for what the "
+          "package packs and for the package, the wizard's project for the wizard - and no C project of the "
+          "server for its own program%s" % ("" if len(callers) == 3 else " - NOT: " + ", ".join(sorted(callers))))
+    # The base library's sheet signs a program after its post-build step,
+    # the script found from the sheet's own directory - when Base.sln
+    # builds: its projects\ is the sheet's directory. In the server's
+    # solution the condition does not hold, and the package's project signs
+    # entropyd.exe with what else it packs.
+    _, base_props = read(os.path.join(ROOT, "base", "projects", "common.props"))
+    base_target = re.search(r'<Target Name="WopiSign" AfterTargets="PostBuildEvent"\s+Condition="([^"]*)">\s*'
+                       r'<Exec Command="([^"]*)" />\s*</Target>', base_props)
+    check(base_target is not None and
+          base_target.group(1) == "'$(SolutionDir)projects\\' == '$(MSBuildThisFileDirectory)' and "
+                             "('$(ConfigurationType)' == 'Application' or "
+                             "'$(ConfigurationType)' == 'DynamicLibrary')" and
+          re.fullmatch(call % (r"\$\(MSBuildThisFileDirectory\)\.\.\\tools\\", one_file),
+                       base_target.group(2).replace("&quot;", '"')) is not None and
+          os.path.isfile(os.path.join(ROOT, "base", "Base.sln")) and
+          not os.path.exists(os.path.join(ROOT, "Base.sln")),
+          "base/projects/common.props: the base library's programs are signed after their post-build step when "
+          "Base.sln builds them (the solution whose projects\\ holds the sheet), the script found from the "
+          "sheet's own directory")
+    # What the package packs is signed before it is packed, all of it in one
+    # call: the names go to the script in a file, which the target writes
+    # anew each time. The copies of the module have to be there first.
+    # (That the list is what the package packs: check_projects.py.)
+    sign_packed = [t for t in wixproj.iter(NS + "Target") if t.get("Name") == "WopiSignPacked"]
+    sign_steps = [(e.tag[len(NS):], dict(e.attrib)) for t in sign_packed for e in t]
+    check(len(sign_packed) == 1 and sign_packed[0].get("DependsOnTargets") == "WopiPowerShellModule" and
+          sign_packed[0].get("BeforeTargets") == "Compile" and
+          [s[0] for s in sign_steps] == ["ItemGroup", "WriteLinesToFile", "Exec"] and
+          sign_steps[1][1] == {"File": "$(WopiSignList)", "Lines": "@(WopiPacked)", "Overwrite": "true"} and
+          re.fullmatch(call % (from_wix, r'-PathList "\$\(WopiSignList\)"'), sign_steps[2][1].get("Command", ""))
+          is not None and
+          [e.text for e in wixproj.iter(NS + "WopiSignList")] ==
+          ["$(MSBuildThisFileDirectory)obj\\$(Configuration)\\packed-files.txt"],
+          "the WiX project signs what the package packs before it packs it, in one call: the files are named "
+          "in a list the target writes (target WopiSignPacked, after the copies of the module are made)")
     # The package is signed before the wizard gets it, and the wizard after
     # its own build (both after everything is written that the signature
     # covers). In the project files a quote is written &quot;.
@@ -713,15 +752,14 @@ def main():
                  for t in copy_target for e in t]
     check(len(copy_target) == 1 and copy_target[0].get("AfterTargets") == "Build" and len(msi_steps) == 2 and
           msi_steps[0][0] == "Exec" and
-          re.fullmatch(call % (r"\$\(MSBuildThisFileDirectory\)\.\.\\\.\.\\base\\tools\\", r"\$\(TargetPath\)"),
-                       msi_steps[0][1] or "") is not None and
+          re.fullmatch(call % (from_wix, one_file), msi_steps[0][1] or "") is not None and
           msi_steps[1] == ("Copy", "$(TargetPath)", "$(MSBuildThisFileDirectory)..\\wrapper\\WopiServerSetup.msi"),
           "the WiX project signs the package it has built, then copies it to the wizard (target CopyMsiToWrapper)")
     wrapper = ET.parse(os.path.join(ROOT, "installer", "wrapper", "wopisetup.vcxproj")).getroot()
     wsign = [t for t in wrapper.iter(NS + "Target") if t.get("Name") == "WopiSign"]
     wcall = [e.get("Command") or "" for t in wsign for e in t.iter(NS + "Exec")]
     check(len(wsign) == 1 and wsign[0].get("AfterTargets") == "PostBuildEvent" and len(wcall) == 1 and
-          re.fullmatch(call % (from_solution, r"\$\(TargetPath\)"), wcall[0]) is not None,
+          re.fullmatch(call % (from_solution, one_file), wcall[0]) is not None,
           "the wizard is signed after its build, the package already in it (target WopiSign)")
     # the solution's own stamp, and what keeps it from stamping over the
     # pipeline's numbers
@@ -758,18 +796,35 @@ def main():
           re.search(r"'/fd', 'SHA256', '/tr', \$url, '/td', 'SHA256'", args[1]) is not None and
           flat.count("'/tr'") == 1 and "'/t'" not in flat and sign.count("& $Tool") == 1,
           "Sign-WopiFiles.ps1 signs with SHA-256 and always asks for an RFC 3161 timestamp")
+    # One signtool process signs all the files of a call - the script is
+    # called once for 47 files, and one process means one PIN prompt of a
+    # token: every file that is left goes onto the one command line, the
+    # script calls its signing function once, not in a loop over the
+    # files, and takes the names of many files from a list. What a run
+    # leaves is judged by a look at each file, not by signtool's exit
+    # code, and the timestamp servers are asked in turn.
+    # (base/test/sign_test.py runs all of this, where PowerShell is.)
+    check("foreach ($entry in $left) { $arguments += $entry.File }" in sign and
+          len(re.findall(r"(?m)^\$result = Invoke-Signing \$tool \$todo ", sign)) == 1 and
+          sign.count("Invoke-Signing $") == 1 and
+          "param([string[]]$Path = @(),\n      [string]$PathList = ''," in sign and
+          "$listed = [System.IO.File]::ReadAllLines(" in sign and
+          "if ($after.State -ne 'signed') { $still += @{ File = $entry.File; State = $after.State } }" in sign and
+          "$servers = @($Urls) + @($Urls)" in sign,
+          "Sign-WopiFiles.ps1 gives all the files of a call to one signtool process (-PathList names many), "
+          "looks at each file afterwards, and asks the timestamp servers in turn")
     # A key on a USB token: a failure of the token (not plugged in, PIN
-    # prompt cancelled or answered wrongly) ends the signing at once -
-    # every further attempt would ask for the PIN again, and wrong PINs
-    # lock a token - and for "auto" it is a warning, like a certificate
-    # that is not there
+    # prompt cancelled or answered wrongly) ends the signing - a further
+    # run would ask for the PIN again, and wrong PINs lock a token - and
+    # for "auto" it is a warning, like a certificate that is not there
     check("$key = (($lines -join ' ') -match '0x8010[0-9A-Fa-f]{4}|0x80090016|0x800704[Cc]7')" in sign and
-          "if ($key) { return @{ Said = $said; Key = $true } }" in sign and
-          sign.index("if ($key) { return") < sign.index("Start-Sleep -Seconds 3") and
-          re.search(r"\} elseif \(\$result\.Key\) \{.*?if \(\$mode -eq 'required'\) \{.*?exit 1\s*\}"
+          "while ($left.Count -gt 0 -and -not $key -and $run -lt $servers.Count) {" in sign and
+          sign.index("while ($left.Count -gt 0 -and -not $key") < sign.index("& $Tool") <
+          sign.index("return @{ Left = $left; Said = $said; Key = $key }") and
+          re.search(r"\nif \(\$result\.Key\) \{.*?if \(\$mode -eq 'required'\) \{.*?exit 1\s*\}"
                     r"\s*Write-Problem 'warning' .*?exit 0\s*\}", sign, re.S) is not None,
-          "Sign-WopiFiles.ps1 asks a USB token only once: a smart card error or a cancelled PIN prompt is not "
-          "retried and ends the signing - an error with WOPI_SIGN=required, a warning otherwise")
+          "Sign-WopiFiles.ps1 asks a USB token only once: after a smart card error or a cancelled PIN prompt "
+          "there is no further run - an error with WOPI_SIGN=required, a warning otherwise")
     check(re.search(r"(?m)^  WOPI_SIGN: 'required'$", yml.split("\njobs:")[0]) is not None and
           re.search(r'\\base\\tools\\Sign-WopiFiles\.ps1" -Verify -Path \$files -Package ', steps) is not None and
           steps.index("Sign-WopiFiles.ps1\" -Verify") < steps.index("- task: PublishBuildArtifacts@1"),

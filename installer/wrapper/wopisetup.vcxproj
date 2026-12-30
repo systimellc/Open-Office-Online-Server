@@ -220,9 +220,11 @@
     <Message Importance="high" Text="$(ProjectName): linking with link.exe (WopiLinker=lld links with lld-link)" />
   </Target>
   <!--
-    Sign the wizard, the same way common.props signs the programs (that
-    sheet is not imported here, so the step is repeated): same script, same
-    certificate, SHA-256 + RFC 3161 timestamp. AfterTargets="PostBuildEvent"
+    Sign the wizard, the same way the package's project signs the programs
+    and the package: same script, same certificate, SHA-256 + RFC 3161
+    timestamp. It is the third and last call of a build - what the package
+    packs, the package, the wizard - and each call asks a USB token for
+    its PIN once. AfterTargets="PostBuildEvent"
     so it runs last, once the MSI is embedded and nothing more is written to
     the file - a signature covers the bytes as they are. Sign-WopiFiles.ps1
     skips a file that is already signed and, on a machine without the

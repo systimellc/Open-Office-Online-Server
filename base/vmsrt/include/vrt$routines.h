@@ -38,6 +38,21 @@ extern "C" {
 #endif
 
 /* ---- array descriptors --------------------------------------------- */
+/* The most dimensions an array descriptor has, and the most the routines
+ * below take: 255. OpenVMS names no such limit. DSC$B_DIMCT is an unsigned
+ * byte - "number of dimensions, n" in the calling standard, unsigned char
+ * in <descrip.h> - so 255 is what a descriptor can say, and any number from
+ * 1 to 255 is one that another language may hand over. (A language stops
+ * sooner: BASIC allows an array 32 dimensions.)
+ * The name says whose the constant is. Up to the server's 1.0.1950 it was
+ * DSC$K_MAX_DIMCT, in descrip.h: a name of the form OpenVMS gives the
+ * constants of its descriptors, for one that OpenVMS does not have - who
+ * knows OpenVMS looks it up there and does not find it, and who does not
+ * takes it for a rule of OpenVMS. The value read 31 up to 1.0.1930: one
+ * fewer than BASIC allows, so that an array BASIC can declare ended the
+ * process here. */
+#define VRT$K_MAX_DIMCT    255
+
 typedef unsigned int (*vrt$array_cb)(char *element, const int *subscripts,
                                      void *user_arg);
 

@@ -1145,6 +1145,10 @@ static void test_array_dimensions(void)
     int data[12];
 
     printf("== array descriptors: 1 to 255 dimensions, as on OpenVMS\n");
+    /* the limit the routines size by, under VMSRT's name for it: what a
+     * program that declares the largest descriptor writes */
+    CHECK(VRT$K_MAX_DIMCT == T_DIMS && sizeof(DSC$DESCRIPTOR_A_TYPE(VRT$K_MAX_DIMCT)) == sizeof a,
+          "VRT$K_MAX_DIMCT (vrt$routines.h) is the 255 dimensions a descriptor's byte can say");
     array_of(32);               /* what OpenVMS BASIC allows an array */
     array_of(T_DIMS);           /* all the descriptor's byte holds    */
     dims_bounds(T_DIMS + 1, lb, ub);

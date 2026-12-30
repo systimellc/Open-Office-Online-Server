@@ -151,7 +151,22 @@ check-ct: $(BASE) $(HDRS) ct_test.c test_common.h | $(B)
 	    echo "          RSA key loading, signing, PKCS #1 v1.5 decryption with implicit rejection, OAEP decryption)"; \
 	else echo "check-ct: Valgrind not installed - the constant-time check did not run"; fi
 
-check: all check-syms check-win check-ct
+# The signing script (tools/Sign-WopiFiles.ps1) runs on Windows, with
+# signtool and a certificate of the certificate store. sign_test.py runs
+# what it does with them - which files go to signtool in how many runs,
+# what happens when a run leaves a file, when a timestamp server is down,
+# when the key cannot be used - under PowerShell 7, with a stand-in for
+# signtool that writes down its runs (sign_tool.py, sign_stubs.ps1). A run
+# is a process, and a process is what a USB token asks its PIN for: the
+# number of runs is the number of PIN prompts.
+# Without PowerShell: said, not failed. PWSH names it where it is not on
+# the PATH.
+PWSH ?= pwsh
+check-sign:
+	@if command -v $(PWSH) >/dev/null; then python3 -I sign_test.py $(PWSH); \
+	else echo "check-sign: PowerShell ($(PWSH)) not installed - the test of tools/Sign-WopiFiles.ps1 did not run"; fi
+
+check: all check-syms check-win check-ct check-sign
 	python3 -I mk_crypto_vectors.py > $(B)/crypto_vectors.txt
 	VRT_VM_CHECK=full,abort UBSAN_OPTIONS=halt_on_error=1 ./$(B)/crypto_test $(B)/crypto_vectors.txt
 	VRT_VM_CHECK=full,abort UBSAN_OPTIONS=halt_on_error=1 ./$(B)/crypto_test $(B)/crypto_vectors.txt --portable
@@ -171,4 +186,4 @@ check: all check-syms check-win check-ct
 clean:
 	rm -rf $(B)
 
-.PHONY: all check check-syms check-win check-ct clean
+.PHONY: all check check-syms check-win check-ct check-sign clean

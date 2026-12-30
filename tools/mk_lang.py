@@ -48,7 +48,8 @@ This script makes from the catalogs:
                               the program has it.
     projects/languages.props  the languages that have a catalog, as items
                               WopiLanguage: projects\\languages.vcxproj
-                              builds wopiui.vcxproj once for each
+                              builds wopiui.vcxproj once for each, and
+                              the package's project signs the DLLs by it
     installer/wix/Languages.wxs
                               a component for each language DLL, in
                               lang\\<tag>\\ below the installation folder
@@ -395,7 +396,9 @@ def props_file(tags):
            "  languages.props - the languages that have a catalog in lang\\ (not",
            "  English, which is in the program): projects\\languages.vcxproj builds",
            "  projects\\wopiui.vcxproj once for each, into",
-           "  bin\\<platform>\\<configuration>\\lang\\<tag>\\wopiui.dll.",
+           "  bin\\<platform>\\<configuration>\\lang\\<tag>\\wopiui.dll. The package's",
+           "  project (installer\\wix\\WopiServerSetupWix.wixproj) reads the list too:",
+           "  it signs these DLLs with everything else it packs.",
            "  Made by tools/mk_lang.py - do not edit; a new catalog in lang\\ and the",
            "  script run again add a language here and in the package.",
            "-->",

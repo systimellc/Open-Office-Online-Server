@@ -17,8 +17,8 @@
                      license.rtf live here)
     RepoRoot         the repository root (COPYING lives here, and below
                      it base\vmsrt\COPYING.LESSER, the run-time's licence)
-    PsModuleDir      the signed copy of the PowerShell module
-                     (target WopiPowerShellModule)
+    PsModuleDir      the copy of the PowerShell module that is signed and
+                     packed (targets WopiPowerShellModule, WopiSignPacked)
   The version and the ProductCode are the numbers of the build, the ones
   tools\Set-BuildVersion.ps1 stamps into src\common\version.h: this
   project reads them from that file when it builds (the target
@@ -30,9 +30,10 @@
 
   Requires the WiX v3 toolset (its MSBuild targets; in Visual Studio also the
   "WiX v3 - Visual Studio 2022 Extension", without which the IDE cannot load
-  this project). The MSI is signed after the build and copied next to the
-  wrapper, which embeds it (the target at the end; README, "Building the
-  installer").
+  this project). What the package packs is signed before it is packed, in
+  one call (target WopiSignPacked); the MSI is signed after the build and
+  copied next to the wrapper, which embeds it (the target at the end;
+  README, "Building the installer").
 
   InitialTargets: EnsureWixToolsetInstalled runs before anything else and
   says in plain words that the WiX build tools are missing, where MSBuild
@@ -63,8 +64,12 @@
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>obj\$(Configuration)\</IntermediateOutputPath>
     <!-- the PowerShell module as it is packed: a copy of
-         installer\powershell\WopiFarm, signed (target WopiPowerShellModule) -->
+         installer\powershell\WopiFarm (target WopiPowerShellModule), signed
+         with the programs (target WopiSignPacked) -->
     <WopiPsModuleDir>$(MSBuildThisFileDirectory)obj\$(Configuration)\psmodule\WopiFarm</WopiPsModuleDir>
+    <!-- the names of the files the package packs, one to a line, for the
+         script that signs them (target WopiSignPacked) -->
+    <WopiSignList>$(MSBuildThisFileDirectory)obj\$(Configuration)\packed-files.txt</WopiSignList>
     <BinDir Condition=" '$(BinDir)' == '' ">$(MSBuildThisFileDirectory)..\..\bin\$(Platform)\$(Configuration)</BinDir>
     <!-- the file that carries the numbers of a build, and where in it
          (the lines tools\Set-BuildVersion.ps1 writes and
@@ -92,6 +97,11 @@
     </WixExtension>
   </ItemGroup>
 
+  <!-- The languages, as items (WopiLanguage): the list tools\mk_lang.py
+       writes for projects\languages.vcxproj, which builds a DLL for each,
+       together with Languages.wxs, which packs them. Target WopiSignPacked
+       names the DLLs by it. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\projects\languages.props" />
   <Import Project="$(WixTargetsPath)" Condition=" '$(WixTargetsPath)' != '' " />
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\WiX\v3.x\Wix.targets"
           Condition=" '$(WixTargetsPath)' == '' And Exists('$(MSBuildExtensionsPath32)\Microsoft\WiX\v3.x\Wix.targets') " />
@@ -154,25 +164,63 @@
   </Target>
 
   <!--
-    The PowerShell module of the farm, signed. The files are copied from
-    installer\powershell\WopiFarm into this project's intermediate directory
-    and signed there - with the certificate and timestamp of the programs
-    (base\tools\Sign-WopiFiles.ps1) - so that the sources stay as they are in
+    The PowerShell module of the farm, as it is packed. The files are copied
+    from installer\powershell\WopiFarm into this project's intermediate
+    directory and signed there (target WopiSignPacked) - with the certificate
+    and timestamp of the programs - so that the sources stay as they are in
     the repository and the package packs signed files (Product.wxs takes them
     from $(WopiPsModuleDir)). A module that is not signed does not load where
     the execution policy is AllSigned, and a signature is what tells an
     administrator the cmdlets are the product's. Copied anew with every build:
-    a signed copy of an older source must not be packed. The script leaves an
-    already signed file alone, signs in Release when the certificate is here,
-    and fails where WOPI_SIGN=required (the pipeline) and it cannot sign.
+    a signed copy of an older source must not be packed.
   -->
   <Target Name="WopiPowerShellModule" AfterTargets="WopiBuildNumbers" BeforeTargets="Compile">
     <ItemGroup>
       <WopiPsModuleFile Include="$(MSBuildThisFileDirectory)..\powershell\WopiFarm\WopiFarm.psm1;$(MSBuildThisFileDirectory)..\powershell\WopiFarm\WopiFarm.psd1" />
     </ItemGroup>
     <Copy SourceFiles="@(WopiPsModuleFile)" DestinationFolder="$(WopiPsModuleDir)" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psm1&quot;" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(WopiPsModuleDir)\WopiFarm.psd1&quot;" />
+  </Target>
+
+  <!--
+    Everything the package packs, signed - in one call of
+    base\tools\Sign-WopiFiles.ps1: the three programs, the language DLLs
+    and the copies of the PowerShell module, 47 files. Their names go to
+    the script in a file ($(WopiSignList), one to a line), because a
+    command line should not carry that many paths. The list follows the
+    sources of the package: the programs and the module of Product.wxs,
+    and for Languages.wxs the languages of projects\languages.props, which
+    tools\mk_lang.py writes together with it (test\check_projects.py holds
+    the list against what the two sources pack).
+
+    Why here, and why one call. Up to build 1.0.1940 every program was
+    signed by its own project after its link step, the two module files
+    here, each in a call of its own: 49 calls for a build, with the package
+    and the wizard. A call is one signtool process, and where the key of
+    the certificate is on a USB token, Windows asks for the token's PIN in
+    every process that uses the key - it keeps a PIN for that process and no
+    longer. That was 49 PIN prompts for a Release build, several of them at
+    once for the language DLLs, which are built side by side. Now a build
+    asks three times: here, for the package (target CopyMsiToWrapper) and
+    for the wizard (wopisetup.vcxproj). It cannot be fewer: the package has
+    to hold signed files, and the wizard a signed package.
+
+    So a program is signed when it is packed, not when it is linked: one
+    built by itself is unsigned until this project has been built, or the
+    script has been called for it by hand (README, "Code signing").
+
+    DependsOnTargets: the copies of the module have to be there first. The
+    script leaves an already signed file alone, signs in Release when the
+    certificate is here, and fails where WOPI_SIGN=required (the pipeline)
+    and it cannot sign.
+  -->
+  <Target Name="WopiSignPacked" DependsOnTargets="WopiPowerShellModule" BeforeTargets="Compile">
+    <ItemGroup>
+      <WopiPacked Include="$(BinDir)\wopisvc.exe;$(BinDir)\lokworker.exe;$(BinDir)\entropyd.exe" />
+      <WopiPacked Include="@(WopiLanguage->'$(BinDir)\lang\%(Identity)\wopiui.dll')" />
+      <WopiPacked Include="$(WopiPsModuleDir)\WopiFarm.psm1;$(WopiPsModuleDir)\WopiFarm.psd1" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(WopiSignList)" Lines="@(WopiPacked)" Overwrite="true" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -PathList &quot;$(WopiSignList)&quot;" />
   </Target>
 
   <!-- wix.targets sets WixTargetsImported; if neither import above found it,
@@ -197,8 +245,10 @@
     <!-- sign the MSI first (same script and certificate as the programs:
          SHA-256 + RFC 3161 timestamp), so the copy the wrapper embeds
          is a signed package; the wrapper exe is signed in turn after its own
-         build. Sign-WopiFiles.ps1 skips an already-signed file and, without the
-         certificate on the machine, leaves it unsigned rather than failing. -->
+         build. This is the second of the three calls of a build (target
+         WopiSignPacked says why they are counted). Sign-WopiFiles.ps1 skips
+         an already-signed file and, without the certificate on the machine,
+         leaves it unsigned rather than failing. -->
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\base\tools\Sign-WopiFiles.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Path &quot;$(TargetPath)&quot;" />
     <Copy SourceFiles="$(TargetPath)"
           DestinationFiles="$(MSBuildThisFileDirectory)..\wrapper\WopiServerSetup.msi" />

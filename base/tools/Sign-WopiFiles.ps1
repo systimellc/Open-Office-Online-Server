@@ -23,13 +23,14 @@
 # from the root of the WOPI server's tree:
 #
 #   base\projects\common.props        target WopiSign: every program of
-#                                     the base library (entropyd.exe)
-#   projects\common.props             target WopiSign: wopisvc.exe,
-#                                     lokworker.exe and every language DLL
-#                                     (lang\<tag>\wopiui.dll), each when
-#                                     its project has been built
+#                                     the base library (entropyd.exe),
+#                                     when Base.sln builds it
 #   installer\wix\WopiServerSetupWix.wixproj
-#                                     target WopiPowerShellModule: the
+#                                     target WopiSignPacked: everything
+#                                     the package packs, in one call -
+#                                     wopisvc.exe, lokworker.exe,
+#                                     entropyd.exe, every language DLL
+#                                     (lang\<tag>\wopiui.dll) and the
 #                                     PowerShell module of the farm
 #                                     (WopiFarm.psm1, WopiFarm.psd1), the
 #                                     copies the package packs;
@@ -42,10 +43,22 @@
 #   azure-pipelines.yml               -Verify on what a run publishes, and
 #                                     on the programs inside the package
 #
+# That is three calls for a Release build of the server, and a call is
+# one signtool process for all its files. The number matters where the
+# key of the certificate is on a USB token: Windows keeps the PIN of such
+# a key for the process that gave it and no longer, so every signtool
+# process asks for it. Up to build 1.0.1940 every program was signed by
+# its own project, in a call of its own - 49 calls, and 49 times the PIN.
+# The three that are left cannot become fewer: the package holds the
+# signed programs, and the wizard the signed package.
+#
 #   -Path           the files (.exe, .dll, .msi; .psm1, .psd1, .ps1 - signtool
 #                   signs PowerShell files through the PowerShell SIP of
 #                   Windows, Get-AuthenticodeSignature checks them as it
 #                   checks programs)
+#   -PathList       a text file that names more files, one path to a line
+#                   (UTF-8): for a caller with more files than a command
+#                   line should carry - the package's project has 47
 #   -Configuration  the configuration being built; decides whether to sign
 #                   when WOPI_SIGN says nothing
 #   -Verify         do not sign: check
@@ -99,10 +112,15 @@
 # alone, so the step costs a moment when a project is built again without
 # changes, and a signed file is never signed a second time.
 #
-# Like the other scripts here this one cannot be run where the test suite
-# runs. test\check_stamp.py reads it as text, and checks that the projects
-# and the pipeline call it.
+# signtool, the certificate store and Get-AuthenticodeSignature are not
+# where the test suite runs. What the script does with them is run there
+# all the same, where PowerShell 7 is installed: test\sign_test.py of this
+# tree puts a stand-in in the place of each - the files given to signtool
+# and the number of its runs, the further runs, a key that cannot be used.
+# The WOPI server's test\check_stamp.py reads the script as text, and
+# checks that the projects and the pipeline call it, and how often.
 param([string[]]$Path = @(),
+      [string]$PathList = '',
       [string]$Configuration = 'Release',
       [string]$Package = '',
       [switch]$Verify)
@@ -283,9 +301,30 @@ function Get-SignatureState([string]$File, [string]$Hash) {
     return @{ State = 'signed'; Remark = $remark }
 }
 
-# Signs one file. Said: '' if it then carries the signature and the
-# timestamp, otherwise what went wrong. Each timestamp server is tried
-# twice: they are public services and now and then one does not answer.
+# Signs the files of a call. Left: the files that do not carry the
+# signature and its timestamp afterwards, each with what is wrong with it
+# (File, State) - none, if all went well. Said: what signtool wrote in the
+# last run that left one.
+#
+# One signtool process signs all the files. The reason is a key on a USB
+# token or a smart card: Windows keeps the PIN of such a key for the
+# process that gave it, and no longer - the PIN cache of the smart card
+# provider, which a program has no say in. One process for each file asks
+# for the PIN for each file. A key with the PIN policy "always" is asked
+# for before every signature even so; that policy is the token's, set when
+# the key was made.
+#
+# signtool's word is not taken for it, for no file: each is looked at after
+# the run, and counts as signed only if it carries the signature of the
+# certificate with the SHA-256 hash $Hash and a timestamp. What does not is
+# given to the next run; a file that is signed is not signed a second time.
+# A run is a new process: on a token each run asks for the PIN again.
+#
+# The timestamp servers are asked in turn, and each of them twice: they are
+# public services and now and then one does not answer. In turn, not one
+# server twice before the next: a run that fails because its server is down
+# has cost a PIN and that server's timeout for every file, and the next run
+# is better spent on another server.
 #
 # Key: the private key could not be used - it is on a USB token or a smart
 # card, and the token is not plugged in, or the prompt for its PIN was
@@ -294,48 +333,61 @@ function Get-SignatureState([string]$File, [string]$Hash) {
 # container that is not there (NTE_BAD_KEYSET, 0x80090016: the token's
 # key with the token pulled out) or as a cancelled operation (0x800704C7),
 # by number in any language of Windows.
-# Asking again cures none of them: every attempt would ask for the PIN once
-# more - four times for each file - and wrong PINs lock a token. So there
-# is no second attempt, and the caller signs no further file.
+# Asking again cures none of them: every run would ask for the PIN once
+# more, and wrong PINs lock a token. So there is no further run. Within
+# its run signtool does go on to the next file after such an error, and
+# a token may ask again for each one; who cancelled the prompt because
+# nothing is to be signed cancels the build, and builds with WOPI_SIGN=off.
 #
 # signtool picks a certificate from a store by its SHA-1 hash only (/sha1);
 # it has no option for the SHA-256 hash. $Thumbprint is therefore the SHA-1
 # hash of the certificate Find-Certificate found by its SHA-256 hash $Hash
 # - the certificate's own, read from it, not a second setting that could
-# name another one. And it is not trusted further than that: the file is
-# looked at after signing, and counts as signed only if its signer has the
+# name another one. And it is not trusted further than that: the files are
+# looked at after signing, and count as signed only if their signer has the
 # SHA-256 hash $Hash. A certificate in the store that shared the SHA-1 hash
 # with the one wanted - a SHA-1 collision someone would have had to make
 # and put there - would be found out at that point, not used.
-function Invoke-Signing([string]$Tool, [string]$File, [string]$Thumbprint, [string]$Hash, [bool]$Machine,
+function Invoke-Signing([string]$Tool, [string[]]$Files, [string]$Thumbprint, [string]$Hash, [bool]$Machine,
                         [string[]]$Urls, [string]$Text) {
+    $left = @()
+    foreach ($file in $Files) { $left += @{ File = $file; State = 'not signed' } }
     $said = 'no timestamp server to ask'
     $key = $false
-    foreach ($url in $Urls) {
-        foreach ($attempt in @(1, 2)) {
-            $arguments = @('sign', '/sha1', $Thumbprint, '/s', 'My')
-            if ($Machine) { $arguments += '/sm' }
-            # /td after /tr: given the other way round, signtool asks the
-            # server for a SHA-1 timestamp
-            $arguments += @('/fd', 'SHA256', '/tr', $url, '/td', 'SHA256', '/d', $Text, $File)
-            $raw = & $Tool @arguments 2>&1
-            $code = $LASTEXITCODE
-            if ($code -eq 0) {
-                # signtool's word is not taken for it: the file is looked at
-                $after = Get-SignatureState $File $Hash
-                if ($after.State -eq 'signed') { return @{ Said = ''; Key = $false } }
-                $said = 'signtool reported success, but the file is ' + $after.State
-            } else {
-                $lines = @($raw | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -ne '' })
-                $said = ($lines -join ' / ') + ' (signtool exit code ' + $code + ', attempt ' + $attempt +
-                        ' with the timestamp server ' + $url + ')'
-                $key = (($lines -join ' ') -match '0x8010[0-9A-Fa-f]{4}|0x80090016|0x800704[Cc]7')
-            }
-            if ($key) { return @{ Said = $said; Key = $true } }
-            Start-Sleep -Seconds 3
+    $servers = @($Urls) + @($Urls)
+    $run = 0
+    while ($left.Count -gt 0 -and -not $key -and $run -lt $servers.Count) {
+        if ($run -gt 0) { Start-Sleep -Seconds 3 }
+        $url = $servers[$run]
+        $run++
+        $arguments = @('sign', '/sha1', $Thumbprint, '/s', 'My')
+        if ($Machine) { $arguments += '/sm' }
+        # /td after /tr: given the other way round, signtool asks the
+        # server for a SHA-1 timestamp
+        $arguments += @('/fd', 'SHA256', '/tr', $url, '/td', 'SHA256', '/d', $Text)
+        # all the files that are left, in this one process
+        foreach ($entry in $left) { $arguments += $entry.File }
+        $raw = & $Tool @arguments 2>&1
+        $code = $LASTEXITCODE
+        $still = @()
+        foreach ($entry in $left) {
+            $after = Get-SignatureState $entry.File $Hash
+            if ($after.State -ne 'signed') { $still += @{ File = $entry.File; State = $after.State } }
+        }
+        $left = $still
+        if ($left.Count -gt 0) {
+            # All of what signtool wrote goes into the build log; the
+            # message gets its first lines - with 47 files the whole is
+            # a page, most of it one line repeated for each file.
+            $lines = @($raw | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -ne '' })
+            foreach ($line in $lines) { Write-Line ('signtool: ' + $line) }
+            $first = @($lines | Select-Object -Unique | Select-Object -First 4)
+            $said = ($first -join ' / ') + ' (signtool exit code ' + $code + ', run ' + $run + ' of at most ' +
+                    $servers.Count + ', with the timestamp server ' + $url + '; all it wrote is in the build log)'
+            $key = (($lines -join ' ') -match '0x8010[0-9A-Fa-f]{4}|0x80090016|0x800704[Cc]7')
         }
     }
-    return @{ Said = $said; Key = $false }
+    return @{ Left = $left; Said = $said; Key = $key }
 }
 
 # The files of a setup package, written into a new directory by an
@@ -404,14 +456,29 @@ foreach ($url in $urls) {
     }
 }
 
+# The files of a list count like those of -Path. A file named twice is
+# one file: signtool would sign it twice.
+$named = @($Path)
+if ($PathList -ne '') {
+    try {
+        $listed = [System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $PathList -ErrorAction Stop).Path,
+                                                 [System.Text.Encoding]::UTF8)
+    } catch {
+        Write-Problem 'error' ('could not read the list of files ' + $PathList + ' (-PathList): ' +
+                               $_.Exception.Message)
+        exit 1
+    }
+    foreach ($line in $listed) { $named += $line.Trim() }
+}
 $files = @()
-foreach ($item in $Path) {
+foreach ($item in $named) {
     if ([string]$item -eq '') { continue }
     if (-not (Test-Path -LiteralPath $item -PathType Leaf)) {
         Write-Problem 'error' ('no such file: ' + $item)
         exit 1
     }
-    $files += (Resolve-Path -LiteralPath $item).Path
+    $full = (Resolve-Path -LiteralPath $item).Path
+    if ($files -notcontains $full) { $files += $full }
 }
 
 # ---- checking -------------------------------------------------------------
@@ -466,7 +533,7 @@ if ($Verify) {
 
 # ---- signing --------------------------------------------------------------
 if ($files.Count -eq 0) {
-    Write-Problem 'error' 'no file to sign (-Path)'
+    Write-Problem 'error' 'no file to sign (-Path, -PathList)'
     exit 1
 }
 
@@ -523,27 +590,37 @@ if ($tool -eq '') {
 # the SHA-1 hash signtool selects the certificate by: the found
 # certificate's own (Invoke-Signing says why it is the SHA-1 hash)
 $selector = [string]$certificate.Certificate.Thumbprint
-$failed = 0
+$result = Invoke-Signing $tool $todo $selector $certHash $certificate.Machine $urls $Description
+$unsigned = @($result.Left | ForEach-Object { $_.File })
 foreach ($file in $todo) {
-    $result = Invoke-Signing $tool $file $selector $certHash $certificate.Machine $urls $Description
-    if ($result.Said -eq '') {
+    if ($unsigned -notcontains $file) {
         Write-Line ((Get-ShownName $file) + ': signed with "' + $certificate.Certificate.Subject + '" (SHA-256 ' +
                     $certHash + '), timestamped')
-    } elseif ($result.Key) {
-        # the certificate is in the store, its key on a token that cannot
-        # be used now: for "auto" that is a certificate that is not here
-        $missing = 'the private key of the certificate with the SHA-256 hash ' + $certHash + ' could not be ' +
-                   'used - is the USB token plugged in, and was its PIN given? ' + $result.Said
-        if ($mode -eq 'required') {
-            Write-Problem 'error' ('cannot sign ' + $file + ': ' + $missing)
-            exit 1
-        }
-        Write-Problem 'warning' ('not signed: ' + $file + ' and what follows it in this call. ' + $missing)
-        exit 0
-    } else {
-        $failed++
-        Write-Problem 'error' ('could not sign ' + $file + ': ' + $result.Said)
     }
 }
-if ($failed -gt 0) { exit 1 }
-exit 0
+if ($unsigned.Count -eq 0) { exit 0 }
+
+foreach ($entry in $result.Left) {
+    Write-Line ((Get-ShownName $entry.File) + ': ' + $entry.State)
+}
+# the files in the message: by name if they are few, by number if they
+# are many - the lines above name them either way
+$which = ($unsigned -join ', ')
+if ($unsigned.Count -gt 3) {
+    $which = [string]$unsigned.Count + ' of the ' + [string]$todo.Count +
+             ' files of this call (the lines above name them)'
+}
+if ($result.Key) {
+    # the certificate is in the store, its key on a token that cannot
+    # be used now: for "auto" that is a certificate that is not here
+    $missing = 'the private key of the certificate with the SHA-256 hash ' + $certHash + ' could not be ' +
+               'used - is the USB token plugged in, and was its PIN given? ' + $result.Said
+    if ($mode -eq 'required') {
+        Write-Problem 'error' ('cannot sign ' + $which + ': ' + $missing)
+        exit 1
+    }
+    Write-Problem 'warning' ('not signed: ' + $which + '. ' + $missing)
+    exit 0
+}
+Write-Problem 'error' ('could not sign ' + $which + ': ' + $result.Said)
+exit 1
