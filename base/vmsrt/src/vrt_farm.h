@@ -191,15 +191,18 @@ typedef struct {
     uint64_t     inc_at_tn;          /* its incarnation at our last commit */
 } farm_node;
 
-/* states of a node */
+/* states of a node. Their numbers are the ones a program gets from
+ * VRT$FARM_STATE (vrt$routines.h): named there, taken from there, so that
+ * the two cannot come apart. */
 enum {
-    F_FORMING = 1,                   /* not a member yet                   */
-    F_TRANSITION,                    /* accepted a proposal                */
-    F_REBUILD,                       /* member; lock database rebuilding   */
-    F_RUNNING,                       /* member with quorum                 */
-    F_HUNG,                          /* member without quorum: the quorum
-                                        hang                               */
-    F_STOPPED
+    F_FORMING = VRT$K_FARM_FORMING,          /* not a member yet           */
+    F_TRANSITION = VRT$K_FARM_TRANSITION,    /* accepted a proposal        */
+    F_REBUILD = VRT$K_FARM_REBUILD,          /* member; lock database
+                                                rebuilding                 */
+    F_RUNNING = VRT$K_FARM_MEMBER,           /* member with quorum         */
+    F_HUNG = VRT$K_FARM_QUORUM_LOST,         /* member without quorum: the
+                                                quorum hang                */
+    F_STOPPED = VRT$K_FARM_STOPPED
 };
 
 /* ---- the lock database (farm_lock.c) ---------------------------------- */

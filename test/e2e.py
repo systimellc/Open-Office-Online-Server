@@ -1189,6 +1189,9 @@ def main():
                WOPI_MAX_FILE_MB="2", WOPI_ALLOW_HTTP="1", WOPI_ALLOW_LOOPBACK="1",
                WOPI_VIEWER_HOSTS="127.0.0.1;fileserver", WOPI_TEST_UNC_ROOT=os.path.join(tmp, "unc"),
                WOPI_TEST_KEYS=kdir,
+               # the test build's farm: while this file exists, the server
+               # is a node without quorum (posix_plat.c, plat_quorum_lost)
+               WOPI_TEST_QUORUM_LOST=os.path.join(tmp, "quorum-lost"),
                # the runtime's own heap check, for every server and worker of
                # the run: the whole zone verified at every allocation and
                # release, the process ended at the first damaged block
@@ -1384,20 +1387,46 @@ def run_checks(tmp):
           int.from_bytes(base64.b64decode(pk.get("oldmodulus")), "big") == keys["B"].public_numbers().n,
           "modulus/exponent attributes")
     st, h, body = req("GET", "/hosting/health")
-    check(st == 200 and body == b"OK\n", "health check")
+    check(st == 200 and body == b"true", "/hosting/health: true while the service answers %r" % body)
     # the second probe: healthy as well - here a server whose self-test was
     # not run, which knows of nothing that is wrong
     st, h, body = req("GET", "/hosting/heartbeats.ashx")
-    check(st == 200 and body == b"OK" and h.get("Content-Type", "").startswith("text/plain") and
+    check(st == 200 and body == b"true" and h.get("Content-Type", "").startswith("text/plain") and
           h.get("Cache-Control") == "no-store",
-          "/hosting/heartbeats.ashx: the two letters OK and nothing else, as plain text, not to be cached %r" % body)
+          "/hosting/heartbeats.ashx: the word true and nothing else, as plain text, not to be cached %r" % body)
     st2, _, body2 = req("GET", "/Hosting/HeartBeats.ASHX")
     st3, h3, body3 = req("HEAD", "/hosting/heartbeats.ashx")
-    check(st2 == 200 and body2 == b"OK" and st3 == 200 and body3 == b"" and h3.get("Content-Length") == "2",
+    check(st2 == 200 and body2 == b"true" and st3 == 200 and body3 == b"" and h3.get("Content-Length") == "4",
           "in any spelling of upper and lower case, and for HEAD")
     log = server_log(tmp)
     check("heartbeats.ashx" not in log.lower() and "/hosting/health" not in log,
-          "probes that are told OK leave no line in the log: a monitor asks every few seconds")
+          "probes that are told true leave no line in the log: a monitor asks every few seconds")
+    # The server's node of the farm loses quorum and gets it back, while
+    # the server runs: false for as long, with 200 as true has it - a
+    # health check reads the word, not the status.
+    lost = BASE_ENV["WOPI_TEST_QUORUM_LOST"]
+    with open(lost, "w"):
+        pass
+    st, h, body = req("GET", "/hosting/heartbeats.ashx")
+    st2, _, body2 = req("GET", "/Hosting/HeartBeats.ASHX")
+    st3, h3, body3 = req("HEAD", "/hosting/heartbeats.ashx")
+    alive = req("GET", "/hosting/health")
+    os.remove(lost)
+    back = req("GET", "/hosting/heartbeats.ashx")
+    check(st == 200 and body == b"false" and h.get("Content-Type", "").startswith("text/plain") and
+          h.get("Cache-Control") == "no-store" and (st2, body2) == (200, b"false") and
+          st3 == 200 and body3 == b"" and h3.get("Content-Length") == "5",
+          "a node of the farm without quorum: /hosting/heartbeats.ashx says false, with 200 like true - the "
+          "word and nothing else %r" % ((st, body, st2, body2, st3),))
+    check(alive[0] == 200 and alive[2] == b"true" and back[0] == 200 and back[2] == b"true",
+          "/hosting/health says true meanwhile, and with the quorum back the heartbeat says true again %r"
+          % ((alive[2], back[2]),))
+    logged = [l for l in server_log(tmp).splitlines() if "heartbeats" in l.lower() or "/hosting/health" in l]
+    check(len(logged) == 3 and
+          re.fullmatch(r"\[INFO\] 127\.0\.0\.1 GET /hosting/heartbeats\.ashx 200 \d+ ms", logged[0]) is not None and
+          re.fullmatch(r"\[INFO\] 127\.0\.0\.1 GET /Hosting/HeartBeats\.ASHX 200 \d+ ms", logged[1]) is not None and
+          re.fullmatch(r"\[INFO\] 127\.0\.0\.1 HEAD /hosting/heartbeats\.ashx 200 \d+ ms", logged[2]) is not None,
+          "the three probes that were told false are in the log, the two that were told true are not %s" % logged)
 
     print("== view a Word document")
     st, h, html = open_frame("hello")
@@ -1663,6 +1692,11 @@ def warm_checks(tmp):
             time.sleep(0.2)
         return pred()
 
+    def logged(path, what):
+        # the lines of a server's log that have `what` in them
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return [l.rstrip("\n") for l in f if what in l]
+
     def warm_pids(data):
         # the processes in warm mode whose profile is in this server's data
         found = []
@@ -1779,6 +1813,15 @@ def warm_checks(tmp):
     b, j, cold = open_edit("warm0")
     cold_note = list(notes(data).values())
     check(j.get("ok"), "without warm workers the document opens, in %.2f s - %s" % (cold, (cold_note or [""])[0][:160]))
+    # how a document was opened is a line of the log (from 1.0.2030):
+    # here by a worker started for it, and why, with the times
+    said = logged(path, "document opened for")
+    check(len(said) == 1 and said[0].startswith("[INFO] ") and re.search(
+              r"document opened for editing: docx, by a worker started for it: no warm workers are kept; download "
+              r"\d+ ms, worker started in \d+ ms, next warm worker started in \d+ ms, document loaded \d+ ms after "
+              r"its worker's start began", said[0]) is not None,
+          "the log says how it was opened: by a worker started for it, that no warm workers are kept, and what "
+          "the open spent its time on %s" % said)
     req("POST", b + "/close", b"", port=WARM_PORT)
     server_stop(p)
     lf.close()
@@ -1815,6 +1858,14 @@ def warm_checks(tmp):
           "its document named" in notes(data)[serving[0]],
           "the document's worker is one of the warm ones - its job directory is one that waited, its process one "
           "that was started warm, and its note says it waited for the document")
+    said = logged(path, "document opened for")
+    check(len(said) == 1 and re.search(
+              r"document opened for editing: docx, by a warm worker that had waited \d+ s, 2 more waiting \[the "
+              r"worker: waiting for its document \(a warm worker\), begun \d+ ms after its start; before that: "
+              r"library loaded in \d+ ms, LibreOffice started in \d+ ms\]; download \d+ ms, next warm worker "
+              r"started in \d+ ms, document loaded \d+ ms after it was named", said[0]) is not None,
+          "the log says so: by a warm worker, how long it had waited, how many wait still, what the worker's own "
+          "note says of LibreOffice's start, and the times of the open %s" % said)
     check(wait_for(lambda: len(waiting(data)) == 3, 60),
           "another is started in its place: three wait again (%d waiting, %d serving)"
           % (len(waiting(data)), len(serving)))
@@ -1845,6 +1896,19 @@ def warm_checks(tmp):
           "(%d job directories)" % len(notes(data)))
     server_stop(p)
     lf.close()
+    # ... and is in the log, with what it left as its note: up to 1.0.2020
+    # it was put away without a word, and a server on which no warm worker
+    # lives to be taken could not be told from one they do not help
+    died = logged(path, "a warm worker ended while it waited")
+    said = logged(path, "document opened for")
+    check(len(died) == 1 and died[0].startswith("[WARN] ") and re.search(
+              r"a warm worker ended while it waited, found \d+ s after its start; the worker says: waiting for its "
+              r"document \(a warm worker\), begun \d+ ms after its start", died[0]) is not None,
+          "the log has the warm worker that died, as a warning, with how long it had lived and its last note %s"
+          % died)
+    check(len(said) == 2 and "by a warm worker that had waited" in said[1],
+          "and the document opened after it has its line as well: by one of the warm workers that lived %s"
+          % said[1:])
     check(not warm_pids(data) and not notes(data),
           "the service stops: its warm workers end, and their job directories are gone")
 
@@ -2155,16 +2219,15 @@ def diag_checks(tmp):
           "without LibreOffice: an error that names the cause, tried once more, and the sandbox ruled out %s"
           % [l[:90] for l in lines])
     check(os.listdir(os.path.join(data, "jobs")) == [], "nothing left behind there either")
-    check(beats["ok"][:3] == (200, b"OK", b"OK\n") and beats["ok"][3] == [],
-          "after a test that passed /hosting/heartbeats.ashx says OK %s" % (beats["ok"],))
+    check(beats["ok"][:3] == (200, b"true", b"true") and beats["ok"][3] == [],
+          "after a test that passed /hosting/heartbeats.ashx says true %s" % (beats["ok"],))
     st, body, alive, logged = beats["nolo"]
-    check(st == 503 and body == b"UNHEALTHY: the self-test failed\n" and b"OK" not in body.upper().replace(b"LOOK", b"") and
-          alive == b"OK\n",
-          "after one that failed it answers 503 and no OK - while /hosting/health, which only asks whether the "
-          "service is there, still says OK %r" % (body,))
-    check(len(logged) == 1 and re.fullmatch(r"\[INFO\] 127\.0\.0\.1 GET /hosting/heartbeats\.ashx 503 \d+ ms",
+    check(st == 200 and body == b"false" and alive == b"true",
+          "after one that failed it answers false, with 200 as true has it - while /hosting/health, which only "
+          "asks whether the service is there, still says true %r" % ((st, body),))
+    check(len(logged) == 1 and re.fullmatch(r"\[INFO\] 127\.0\.0\.1 GET /hosting/heartbeats\.ashx 200 \d+ ms",
                                             logged[0]) is not None,
-          "and that probe is in the log, like every request that is not told OK %s" % logged)
+          "and that probe is in the log, like every request that is not told true %s" % logged)
     lines, data = start("nolo-nosb", WOPI_LO_DIR="/nonexistent/program", WOPI_SANDBOX_SIDS="0",
                         WOPI_SANDBOX_MITIGATIONS="0", WOPI_SANDBOX_LOWIL="0")
     check(len(lines) == 1 and lines[0].endswith(". No sandbox restriction is switched on, so none is the cause."),
@@ -2200,7 +2263,7 @@ def diag_checks(tmp):
     check(len(lines) == 1 and re.fullmatch(r"\[INFO\] self-test passed: .* presentation in \d+ ms\." + TRIAL +
                                            r"LibreOffice does not convert the test document under them: " +
                                            re.escape(DLL) + r"\.", lines[0]) is not None and
-          beats["trial"][:3] == (200, b"OK", b"OK\n") and os.listdir(os.path.join(data, "jobs")) == [],
+          beats["trial"][:3] == (200, b"true", b"true") and os.listdir(os.path.join(data, "jobs")) == [],
           "a LibreOffice that does not run under the two mitigations not yet in use: the test still passes, and "
           "says why they cannot be switched on %s" % [l[-150:] for l in lines])
     diagnosis("one", "sids",
@@ -2270,8 +2333,8 @@ def diag_checks(tmp):
     check(time.time() - t0 < 30 and os.listdir(os.path.join(data, "jobs")) == [],
           "three tries, each ended at the time limit and not when the worker gives up; nothing left behind "
           "(%.1f s)" % (time.time() - t0))
-    check(beats["sheet"][0] == 503 and beats["sheet"][1] == b"UNHEALTHY: the self-test failed\n",
-          "and the heartbeat is not OK %s" % (beats["sheet"][:2],))
+    check(beats["sheet"][0] == 200 and beats["sheet"][1] == b"false",
+          "and the heartbeat says false %s" % (beats["sheet"][:2],))
     # What happened on Windows Server 2025 (1.0.1430): the spreadsheet hung
     # once, right after the start, and converted when tried again with the
     # same restrictions. A worker that hangs on the first spreadsheet only.
@@ -2303,7 +2366,7 @@ def diag_checks(tmp):
               r"\. No sandbox restriction is switched on, so none is the cause\.", lines[0]) is not None,
           "a workbook that hangs after a text and a spreadsheet that converted: all three are in the report, and "
           "with the sandbox off it is one try and the sandbox is not asked %s" % lines)
-    check(beats["book"][0] == 503, "the heartbeat is not OK then either %s" % (beats["book"][:2],))
+    check(beats["book"][:2] == (200, b"false"), "the heartbeat says false then as well %s" % (beats["book"][:2],))
     # The last of the four, and a worker that had much to say - two looks
     # at its threads fill thousands of bytes. The service takes 4500 of
     # them, and the report still ends with what it concluded: the line is
@@ -3881,7 +3944,7 @@ def gate_checks(tmp):
             hst, _, hbody = req("GET", "/hosting/health", port=SWITCH_PORT)
             dst, _, _ = req("GET", "/hosting/discovery", port=SWITCH_PORT)
             dt = time.time() - t0
-            check(hst == 200 and hbody == b"OK\n" and dst == 200 and dt < 1.5,
+            check(hst == 200 and hbody == b"true" and dst == 200 and dt < 1.5,
                   "three documents on their way: health probe and discovery are answered at once (%.2f s)" % dt)
             check(st == 200 and h.get("Refresh") == "5" and h.get("Content-Type", "").startswith("text/html") and
                   b"tries again by itself" in body and h.get("Cache-Control") == "no-store",

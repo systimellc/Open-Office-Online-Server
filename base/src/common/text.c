@@ -1089,8 +1089,8 @@ int utf8_valid_dx64(const struct dsc64$descriptor *s)
  * WideCharToMultiByte, a call into the operating system for every file
  * name, registry value and header, and with text that often comes from the
  * network. They are made here instead: it is arithmetic on bytes, and what
- * the program can do itself it does not ask the system for (README, "Calls
- * into the operating system").
+ * the program can do itself it does not ask the system for (the WOPI
+ * server's README, coding standard 18).
  *
  * Both are strict, as the calls were with MB_ERR_INVALID_CHARS and
  * WC_ERR_INVALID_CHARS. UTF-8 that is not well-formed (utf8_seq: an

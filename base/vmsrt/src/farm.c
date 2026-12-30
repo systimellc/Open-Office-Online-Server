@@ -3137,6 +3137,7 @@ vrt$$farm *vrt$$farm_default(void)
 *
 *   Date        Designer    Coder        What was changed
 *   2026-12-10  Bruli       Claude       New (the farm)
+*   2026-12-30  Bruli       Claude       Becomes a node of a farm under its lock (VRT$FARM_STATE asks)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -3166,8 +3167,13 @@ unsigned int vrt$$farm_run(vrt$$farm *f, const char *self_name, const char *cfg,
     vrt$$zfree(f->zone, c, sizeof *c);
     vrt$$fill(pwd, 0, sizeof pwd);
     if (!VRT$OK(st)) return st;
+    /* with the node's lock, though no thread of the node runs yet: the
+     * program may ask for the state from another thread of its own while
+     * this one starts the node (VRT$FARM_STATE) */
+    vrt$$mutex_lock(&f->m);
     f->networked = 1;
     f->state = F_FORMING;
+    vrt$$mutex_unlock(&f->m);
     st = vrt$$lock_start_dispatch(f);
     if (VRT$OK(st)) {
         vrt$$mutex_lock(&f->m);
@@ -3960,6 +3966,50 @@ unsigned int vrt$farm_watch(vrt$ast_rtn astadr, vms_arg_t astprm)
     return SS$_NORMAL;
 }
 
+/*
+* Function: vrt$farm_state
+*
+* Description: The state of this process's node as a number (VRT$FARM_STATE):
+*              one of VRT$K_FARM_xxx, the state VRT$FARM_SHOW names in its
+*              first line. 0 for a process that was not started as a node of a
+*              farm (VRT$FARM_START) - asking does not make it one, as
+*              VRT$FARM_SHOW would. For a program that acts on the state: a
+*              server asks with every probe of its load balancer whether its
+*              node is without quorum, and text is nothing to decide by.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: Changes g_dm.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-30  Bruli       Claude       New: the node's state without text, for a server's health check
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+unsigned int vrt$farm_state(void)
+{
+    vrt$$farm *f;
+    unsigned int state = 0;
+    /* g_dm is kept until the state is read: a node whose start failed is
+     * freed only after g_farm no longer names it (VRT$FARM_START), which
+     * takes g_dm - so the node read here cannot go away under the read.
+     * Nothing takes g_dm with a node's lock held; the order is this one. */
+    vrt$$mutex_lock(&g_dm);
+    f = g_farm;
+    if (f) {
+        vrt$$mutex_lock(&f->m);
+        if (f->networked) state = (unsigned int) f->state;
+        vrt$$mutex_unlock(&f->m);
+    }
+    vrt$$mutex_unlock(&g_dm);
+    return state;
+}
+
 VRT$UPPER(vrt$farm_create, VRT$FARM_CREATE);
 VRT$UPPER(vrt$farm_join, VRT$FARM_JOIN);
 VRT$UPPER(vrt$farm_leave, VRT$FARM_LEAVE);
@@ -3968,3 +4018,4 @@ VRT$UPPER(vrt$farm_stop, VRT$FARM_STOP);
 VRT$UPPER(vrt$farm_show, VRT$FARM_SHOW);
 VRT$UPPER(vrt$farm_query, VRT$FARM_QUERY);
 VRT$UPPER(vrt$farm_watch, VRT$FARM_WATCH);
+VRT$UPPER(vrt$farm_state, VRT$FARM_STATE);

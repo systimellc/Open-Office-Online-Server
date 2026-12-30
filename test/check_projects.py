@@ -72,14 +72,15 @@
 #   6b. the settings of an installation, in every place that names them.
 #      A setting travels: wizard field -> property of the package ->
 #      option of "wopisvc install" -> registry value. Five files spell out
-#      that chain (wopisetup.c, Product.wxs, Options.wxs, setup.c, README),
+#      that chain (wopisetup.c, Product.wxs, Options.wxs, setup.c, and the
+#      installation guide, docs/INSTALL.md),
 #      none of them is compiled against another, and a name that differs in
 #      one of them is not an error anywhere: the setting is dropped, and the
 #      server is installed with a default nobody chose. So: the package's
 #      command line has each option once; its options are exactly those
 #      setup.c reads; its properties are exactly the wizard's fields, and
 #      the package declares each; a checkbox of the wizard starts as the
-#      default setup.c writes; README lists every property. And a property
+#      default setup.c writes; the guide lists every property. And a property
 #      named after a placeholder of Visual Studio's dialog templates
 #      (EDITA1 ...), whose value was "1", stays out.
 #   6c. every XML file Windows tools read is well-formed, read by a strict
@@ -589,7 +590,7 @@ def main():
 
     # --- 6b. the settings, in every place that names them
     setup_c, wincfg_c = read("src", "win", "setup.c"), read("src", "win", "wincfg.c")
-    wizard_c, readme = read("installer", "wrapper", "wopisetup.c"), read("README.md")
+    wizard_c, guide = read("installer", "wrapper", "wopisetup.c"), read("docs", "INSTALL.md")
     # wopisvc install: the option names parse_opts compares with
     body = re.search(r"\nstatic int parse_opts\(.*?\n}\n", setup_c, re.S)
     known = sorted(re.findall(r'static const \$DESCRIPTOR\(o_\w+, "([a-z0-9-]+)"\);', body.group(0))) if body else []
@@ -791,9 +792,9 @@ def main():
           entd_written == {"pv_credit": 4, "pv_rdseed": 1, "pv_every": 1, "pv_logreq": 0},
           "a checkbox of the wizard starts as the default \"wopisvc install\" writes: the sandbox restrictions on, "
           "the optional features off%s" % ((off or stray) and " - NOT " + "; ".join(off + stray) or ""))
-    undocumented = sorted(q for q in props if "| `%s` |" % q not in readme)
+    undocumented = sorted(q for q in props if "| `%s` |" % q not in guide)
     check(props and not undocumented,
-          "README lists every property in its table of the installation's settings%s"
+          "docs/INSTALL.md lists every property in the tables of the wizard's pages%s"
           % (undocumented and " - NOT " + ", ".join(undocumented) or ""))
 
     # --- 6. the package's own settings pages (Options.wxs)

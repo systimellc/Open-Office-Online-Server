@@ -21,12 +21,15 @@
  *
  *   GET  /                        start page (also /op/generate.aspx)
  *   GET  /hosting/discovery       discovery document (hosts fetch it)
- *   GET  /hosting/health          "OK" while the service answers: is it
- *                                 there? (a load balancer's or a
+ *   GET  /hosting/health          "true" while the service answers: is
+ *                                 it there? (a load balancer's or a
  *                                 monitor's probe)
- *   GET  /hosting/heartbeats.ashx "OK" while it is healthy as well: is
- *                                 it there, and does LibreOffice convert?
- *                                 503 after a self-test that failed
+ *   GET  /hosting/heartbeats.ashx "true" while it is healthy as well:
+ *                                 is it there, does LibreOffice convert,
+ *                                 has its node of the farm quorum?
+ *                                 "false" after a self-test that failed,
+ *                                 without quorum, and while the service
+ *                                 stops - with 200, as "true"
  *   POST /oo/view?WOPISrc=...     the frame a host opens, with the access
  *                                 token in the form body
  *   POST /oo/edit?WOPISrc=...     the same for editing (EnableEditing);
@@ -2563,9 +2566,9 @@ static void launch(rq *r, int mode)
     }
     /* The reading view (from 0.30.600): a text that is viewed is shown as
      * the editor shows it - pages on grey, the ribbon, the status bar - by
-     * a LibreOffice of the service's, and Print makes the PDF (README,
-     * "The reading view"). Every format of Word's that is viewed, the
-     * ones that are not edited too. Not where the view is part of another
+     * a LibreOffice of the service's, and Print makes the PDF. Every
+     * format of Word's that is viewed, the ones that are not edited
+     * too. Not where the view is part of another
      * page (embed: a preview, which stays the PDF), not for workbooks and
      * presentations, and not where ReadingViewDocuments is 0. Where the
      * document cannot be opened that way when the page asks for it, the
@@ -3539,12 +3542,15 @@ static const $DESCRIPTOR(k_note_alias, ".alias");
 * Function: worker_note
 *
 * Description: Appends lead and the text of the note prof + suffix that the
-*              worker left to detail, and removes the note. At most `most`
-*              bytes (and NOTE_MAX) are read. A character cut by that limit is
-*              dropped; text that is not UTF-8 anyway is kept with every byte
-*              that is not ASCII shown as '?' (the Windows Event Log takes the
-*              line as UTF-16 and would lose all of it). See the comment at
-*              NOTE_MAX for why the text is treated as untrusted.
+*              worker left to detail, and removes the note - unless keep: the
+*              note of a worker that lives is read and left, because the worker
+*              goes on writing it (the warm worker a document takes,
+*              doc_start). At most `most` bytes (and NOTE_MAX) are read. A
+*              character cut by that limit is dropped; text that is not UTF-8
+*              anyway is kept with every byte that is not ASCII shown as '?'
+*              (the Windows Event Log takes the line as UTF-16 and would lose
+*              all of it). See the comment at NOTE_MAX for why the text is
+*              treated as untrusted.
 *
 * Parameters:
 *
@@ -3553,6 +3559,7 @@ static const $DESCRIPTOR(k_note_alias, ".alias");
 *       suffix     dsc$descriptor *  const           IN
 *       lead       dsc$descriptor *  const           IN
 *       most       size_t            -               IN
+*       keep       int               -               IN
 *       detail     dsc$descriptor *  -               IN/OUT
 *
 * Side effects: Stops the process with a stack dump (dsc_fatal) if prof,
@@ -3566,12 +3573,13 @@ static const $DESCRIPTOR(k_note_alias, ".alias");
 *   Date        Designer    Coder        What was changed
 *   2026-12-05  Bruli       Claude       Header added; descriptor parameters checked
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-30  Bruli       Claude       keep: the note of a worker that lives is read and left
 *
 * Copyright: (C) Bruli, 2026
 *
 */
 static void worker_note(const struct dsc$descriptor *prof, const struct dsc$descriptor *suffix,
-                        const struct dsc$descriptor *lead, size_t most, struct dsc$descriptor *detail)
+                        const struct dsc$descriptor *lead, size_t most, int keep, struct dsc$descriptor *detail)
 {
     DSC_IN(prof);
     DSC_IN(suffix);
@@ -3609,7 +3617,7 @@ static void worker_note(const struct dsc$descriptor *prof, const struct dsc$desc
         }
         if (n) str$concat(detail, detail, lead, &text, DSC_END);
     }
-    plat_remove_tree(&path);
+    if (!keep) plat_remove_tree(&path);
     str$free1_dx(&path);
 }
 
@@ -3642,7 +3650,7 @@ static void worker_says(const struct dsc$descriptor *prof, struct dsc$descriptor
     DSC_IN(prof);
     DSC_IN(detail);
     static const $DESCRIPTOR(k_says, "; the worker says: ");
-    worker_note(prof, &k_note_err, &k_says, NOTE_MAX, detail);
+    worker_note(prof, &k_note_err, &k_says, NOTE_MAX, 0, detail);
 }
 
 /* "; fonts LibreOffice did not find: ..." for a document that was drawn
@@ -3681,7 +3689,7 @@ static void worker_fonts(const struct dsc$descriptor *prof, struct dsc$descripto
     DSC_IN(prof);
     DSC_IN(line);
     static const $DESCRIPTOR(k_fonts, "; fonts LibreOffice did not find: ");
-    worker_note(prof, &k_note_fonts, &k_fonts, FONTS_NOTE_MAX, line);
+    worker_note(prof, &k_note_fonts, &k_fonts, FONTS_NOTE_MAX, 0, line);
 }
 
 /*
@@ -15870,6 +15878,10 @@ static unsigned   g_warm_coming_[2];        /* being started now, outside the lo
 static const $ARRAY(g_warm_coming, g_warm_coming_);
 static int        g_warm_failing_[2];       /* the last start failed: said once      */
 static const $ARRAY(g_warm_failing, g_warm_failing_);
+static int        g_warm_dying_[2];         /* one ended while it waited, and none
+                                             * has been taken alive since: the
+                                             * warning was given (warm_died)        */
+static const $ARRAY(g_warm_dying, g_warm_dying_);
 static int        g_warm_closed;            /* app_stop: no warm worker any more     */
 static int        g_warm_ready;             /* g_warm_mtx made (app_start)           */
 static plat_mutex g_warm_mtx;
@@ -15879,6 +15891,16 @@ static plat_mutex g_warm_mtx;
  * table, then document). Atomic both ways. */
 static int        g_docs_lo_[2];
 static const $ARRAY(g_docs_lo, g_docs_lo_);   /* each by its place: docs_lo */
+
+/* What warm_take found, for the line of the log that says how a document
+ * was opened (doc_start). No descriptor in it: a record, not a control
+ * block. */
+typedef struct warm_found {
+    uint64_t waited_ms;     /* the worker taken: since it was started        */
+    unsigned died;          /* passed by: they had ended while they waited   */
+    unsigned left;          /* still in the pool after this one              */
+    unsigned kept;          /* how many the pool keeps now; 0: none are kept */
+} warm_found;
 
 /*
 * Function: warm_at
@@ -16100,6 +16122,73 @@ static void warm_end(warm_one *one)
 }
 
 /*
+* Function: warm_died
+*
+* Description: Says in the log that the warm worker one, of LibreOffice lo, has
+*              ended while it waited - by itself, or because something ended
+*              it: how long after its start it was found, and the note it left
+*              (worker_says) - the step it was at, or its reason. To be called
+*              before warm_end, which removes the note with the job directory.
+*              Up to 1.0.2020 such a worker was put away without a word, and a
+*              server on which no warm worker lives until a document takes it
+*              opened every document with a worker started for it: it looked
+*              like a server whose warm workers do not help, and nothing told
+*              the two apart. A warning the first time, and again once a warm
+*              worker has been taken alive; information in between - where
+*              every one dies the pool is filled again each minute, and that
+*              would be three warnings a minute in the Event Log.
+*
+* Parameters:
+*
+*       Parameter  Datatype    const/volatile  Input/Output/Both
+*       lo         int         -               IN
+*       one        warm_one *  const           IN
+*
+* Side effects: Stops the process with a stack dump (blk_fatal) if one is not a
+*               valid warm_one.
+*               Changes g_warm_dying_ and g_warm_mtx.
+*               Through plat_log, worker_says: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               writes the Event Log.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-30  Bruli       Claude       New: a warm worker that ended while it waited is in the log
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+static void warm_died(int lo, const warm_one *one)
+{
+    BLK_IN(one, warm_one);
+    static const $DESCRIPTOR(l_died, "a warm worker ended while it waited, found ");
+    static const $DESCRIPTOR(k_after, " s after its start");
+    static const $DESCRIPTOR(k_book, ", of the LibreOffice of WorkbookLibreOfficeProgramDir");
+    static const $DESCRIPTOR(k_profile, "profile");
+    $DESCRIPTOR_D(line);
+    $DESCRIPTOR_D(prof);
+    uint64_t now = plat_mono_ms();
+    int first;
+    plat_lock(&g_warm_mtx);
+    first = !arr_int(&g_warm_dying, (size_t) lo);
+    arr_set_int(&g_warm_dying, (size_t) lo, 1);
+    plat_unlock(&g_warm_mtx);
+    /* a log line: STR$ statuses are not checked (see dsc.h) */
+    str$copy_dx(&line, &l_died);
+    dsc_append_u64(&line, (now > one->born_ms ? now - one->born_ms : 0) / 1000u);
+    str$append(&line, &k_after);
+    if (lo) str$append(&line, &k_book);
+    if (one->jobdir.dsc$w_length &&
+        $VMS_STATUS_SUCCESS(str$concat(&prof, &one->jobdir, &k_path_sep, &k_profile, DSC_END)))
+        worker_says(&prof, &line);
+    plat_log(first ? LOG_WARN : LOG_INFO, &line);
+    str$free1_dx(&prof);
+    str$free1_dx(&line);
+}
+
+/*
 * Function: warm_spawn
 *
 * Description: Starts a warm worker of LibreOffice lo: a job directory into
@@ -16254,19 +16343,24 @@ static void warm_fill(int lo, unsigned most)
 * Description: A warm worker of LibreOffice lo for a document, the oldest - the
 *              one most likely to have LibreOffice started already -, with its
 *              job directory into jobdir (class D, empty before); NULL if there
-*              is none. One that has ended while it waited is passed by and
-*              ended.
+*              is none. One that has ended while it waited is passed by, said
+*              in the log (warm_died) and ended. found: how long the worker
+*              taken had waited, how many were passed by, how many are left and
+*              how many the pool keeps - for the caller's line in the log.
 *
 * Parameters:
 *
 *       Parameter  Datatype          const/volatile  Input/Output/Both
 *       lo         int               -               IN
 *       jobdir     dsc$descriptor *  -               OUT
+*       found      warm_found *      -               OUT
 *
-* Side effects: Changes g_nwarm_, g_warm_ and g_warm_mtx.
-*               Through warm_end: changes w_nul; creates, moves or deletes
-*               files and directories; starts, ends or controls processes and
-*               jobs.
+* Side effects: Changes g_nwarm_, g_warm_, g_warm_dying_ and g_warm_mtx.
+*               Through warm_died, warm_end: changes g_evsrc, g_logdate,
+*               g_logfile and w_nul; writes files, pipes or devices; creates,
+*               moves or deletes files and directories; opens or creates files;
+*               starts, ends or controls processes and jobs; writes the Event
+*               Log.
 *
 * Change history:
 *
@@ -16274,17 +16368,22 @@ static void warm_fill(int lo, unsigned most)
 *   2026-12-11  Bruli       Claude       New: a document takes a warm worker
 *   2026-12-13  Bruli       Claude       No pool is "no worker", reached at the end, not a return at the top
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-30  Bruli       Claude       found: what the pool had; a dead one is said in the log
 *
 * Copyright: (C) Bruli, 2026
 *
 */
-static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
+static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir, warm_found *found)
 {
     warm_one dead_[APP_WARM_MAX], one;
     struct dsc$descriptor_a dead;       /* the dead ones taken out, by place */
     unsigned ndead = 0, i, n;
     edit_worker *w = NULL;
+    uint64_t now = plat_mono_ms();
     ARR_OF(dead, dead_);
+    found->waited_ms = 0;
+    found->left = 0;
+    found->kept = 0;
     /* no pool: no worker to take */
     if (g_warm_ready) {
         plat_lock(&g_warm_mtx);
@@ -16297,14 +16396,25 @@ static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
             if (plat_edit_alive(one.worker)) {
                 w = one.worker;
                 dsc_move(jobdir, &one.jobdir);
+                found->waited_ms = now > one.born_ms ? now - one.born_ms : 0;
+                /* one lived to be taken: the next that is found dead is
+                 * a warning again (warm_died) */
+                arr_set_int(&g_warm_dying, (size_t) lo, 0);
             } else {
                 arr_put(&dead, ndead++, &one, sizeof one);
             }
         }
         arr_set_u32(&g_nwarm, (size_t) lo, n);
+        found->left = n;
+        found->kept = warm_target(lo);
         plat_unlock(&g_warm_mtx);
     }
-    for (i = 0; i < ndead; i++) warm_end((warm_one *) arr_ref(&dead, i, sizeof(warm_one)));
+    found->died = ndead;
+    for (i = 0; i < ndead; i++) {
+        warm_one *gone = (warm_one *) arr_ref(&dead, i, sizeof(warm_one));
+        warm_died(lo, gone);
+        warm_end(gone);
+    }
     return w;
 }
 
@@ -16323,11 +16433,11 @@ static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
 *       lo         int       -               IN
 *
 * Side effects: Changes g_nwarm_, g_warm_ and g_warm_mtx.
-*               Through warm_end, warm_fill: changes dsc_nul, g_evsrc,
-*               g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from, g_rnd_mtx,
-*               g_rnd_stood_in and 4 more; writes files, pipes or devices;
-*               creates, moves or deletes files and directories; opens or
-*               creates files; starts, ends or controls processes and jobs;
+*               Through warm_died, warm_end, warm_fill: changes dsc_nul,
+*               g_evsrc, g_logdate, g_logfile, g_rnd_ask_at, g_rnd_from,
+*               g_rnd_mtx, g_rnd_stood_in and 5 more; writes files, pipes or
+*               devices; creates, moves or deletes files and directories; opens
+*               or creates files; starts, ends or controls processes and jobs;
 *               changes security settings of objects; writes the Event Log; may
 *               end the process.
 *
@@ -16337,6 +16447,7 @@ static edit_worker *warm_take(int lo, struct dsc$descriptor *jobdir)
 *   2026-12-11  Bruli       Claude       New: the pool follows the documents, and nothing in it grows old
 *   2026-12-13  Bruli       Claude       No pool is "nothing to do", reached at the end, not a return at the top
 *   2026-12-18  Bruli       Claude       Every access through its descriptor (dscacc.h, rule 21)
+*   2026-12-30  Bruli       Claude       A warm worker that ended by itself is said in the log (warm_died)
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -16363,7 +16474,13 @@ static void warm_trim(int lo)
         while (kept > target) arr_put(&gone, ngone++, warm_at(lo, --kept), sizeof(warm_one));
         arr_set_u32(&g_nwarm, (size_t) lo, kept);
         plat_unlock(&g_warm_mtx);
-        for (i = 0; i < ngone; i++) warm_end((warm_one *) arr_ref(&gone, i, sizeof(warm_one)));
+        for (i = 0; i < ngone; i++) {
+            warm_one *o = (warm_one *) arr_ref(&gone, i, sizeof(warm_one));
+            /* one that has ended by itself is said in the log; one that
+             * was too old, or one too many, is ended here and is not */
+            if (!plat_edit_alive(o->worker)) warm_died(lo, o);
+            warm_end(o);
+        }
         warm_fill(lo, APP_WARM_MAX);
     }
 }
@@ -16477,8 +16594,8 @@ static int warm_name_doc(edit_worker *w, const struct dsc$descriptor *in, unsign
 * Side effects: Stops the process with a stack dump (blk_fatal) if d is not a
 *               valid editdoc or s is not a valid session.
 *               Through fetch, fonts_give, lo_profile_write, log_ref, log_wopi,
-*               magic_ok and 8 more: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile, g_nwarm_, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 7
+*               magic_ok and 9 more: changes dsc_nul, g_evsrc, g_logdate,
+*               g_logfile, g_nwarm_, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 8
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; sends on the network; changes
@@ -16493,6 +16610,7 @@ static int warm_name_doc(edit_worker *w, const struct dsc$descriptor *in, unsign
 *   2026-12-11  Bruli       Claude       Taking the lock is a branch of its own; no jump over it for a reading view
 *   2026-12-11  Bruli       Claude       A warm worker where there is one (warm_take, WF_OPEN); the pool refilled
 *   2026-12-12  Bruli       Claude       Its control block parameters checked (BLK_IN)
+*   2026-12-30  Bruli       Claude       The log says how the document was opened: warm or not, and the times
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -16511,6 +16629,13 @@ static int doc_start(rq *r, editdoc *d, session *s, int *why)
     static const $DESCRIPTOR(m_magic, "the file's content does not match its extension");
     struct dsc$descriptor *in = rq_dsc(r), *prof = rq_dsc(r), *err = rq_dsc(r), *cur = rq_dsc(r);
     struct dsc$descriptor *lockid = rq_dsc(r);
+    /* for the line that says how the document was opened (at the end):
+     * what the warm worker taken had written of its own start, the line,
+     * what the pool had, and the times the open spent */
+    struct dsc$descriptor *steps = rq_dsc(r), *line = rq_dsc(r);
+    warm_found found;
+    uint64_t t0, from = 0, fetch_ms = 0, made_ms = 0, next_ms = 0, load_ms = 0;
+    int warm = 0;
     /* the words for a failure in the log: an editor's page has its own
      * sentence for each (editor.js, WHY_NOT), a reading view's page says
      * nothing and turns into the PDF view */
@@ -16567,19 +16692,32 @@ static int doc_start(rq *r, editdoc *d, session *s, int *why)
     if (!$VMS_STATUS_SUCCESS(str$copy_dx(&d->ext, &s->ext))) { r->oom = 1; goto out; }
     /* A warm worker if there is one: LibreOffice started already, with a
      * job directory and a profile of its own, waiting to be named the
-     * document (README, "Warm workers"). The document goes into its job
+     * document ("warm workers", above). The document goes into its job
      * directory; otherwise a job directory is made for a worker started
      * below. */
-    d->worker = warm_take(d->lo, &d->jobdir);
+    d->worker = warm_take(d->lo, &d->jobdir, &found);
+    warm = d->worker != NULL;
     if ((!d->worker && !plat_mkdir_job(g_cfg, &d->jobdir)) ||
         !$VMS_STATUS_SUCCESS(str$concat(in, &d->jobdir, &k_path_sep, &k_in, &d->ext, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(prof, &d->jobdir, &k_path_sep, &k_profile, DSC_END)) ||
         !$VMS_STATUS_SUCCESS(str$concat(&d->savefile, &d->jobdir, &k_path_sep, &k_out, &d->ext, DSC_END))) {
         str$copy_dx(&s->edit_error, m_prep); goto out;
     }
+    if (warm) {
+        /* What the warm worker has behind it, in its own words: the note
+         * it keeps of its steps says how long LibreOffice's library and
+         * LibreOffice's start took in it - the time a warm worker is
+         * there to save, which the service cannot measure from outside.
+         * Read now, while the worker waits and writes nothing, and kept:
+         * it goes on writing it. */
+        static const $DESCRIPTOR(k_steps, " [the worker: ");
+        worker_note(prof, &k_note_err, &k_steps, NOTE_MAX, 1, steps);
+    }
     /* an editor's reason goes to the log, in English; the page names its
      * own (editor.js, WHY_NOT) */
+    t0 = plat_mono_ms();
     if (!fetch(r, s, in, 0, &s->edit_error)) goto out;     /* fetch sets s->edit_error */
+    fetch_ms = plat_mono_ms() - t0;
     if (!magic_ok(&d->ext, in)) {
         log_ref(r, LOG_WARN, d->reading ? &l_read_open : &l_open, &m_magic);
         str$copy_dx(&s->edit_error, m_prep);
@@ -16590,13 +16728,17 @@ static int doc_start(rq *r, editdoc *d, session *s, int *why)
          * (warm_spawn); now it is named the document, which it loads at
          * once - and another warm worker is started while it does: one,
          * the one this document used (warm_fill says why no more) */
+        from = plat_mono_ms();
         if (!warm_name_doc(d->worker, in, r->zone, err)) {
             log_ref(r, LOG_ERROR, &l_worker, err);
             str$copy_dx(&s->edit_error, m_prep);
             goto out;
         }
+        t0 = plat_mono_ms();
         warm_fill(d->lo, 1);
+        next_ms = plat_mono_ms() - t0;
     }
+    if (!warm) from = plat_mono_ms();
     if (!d->worker && !lo_profile_write(prof, &g_cfg->font_aliases)) { str$copy_dx(&s->edit_error, m_prep); goto out; }
     if (!d->worker) fonts_give(g_cfg, prof);
     /* A workbook is edited by the LibreOffice of WorkbookLibreOfficeProgramDir
@@ -16615,13 +16757,17 @@ static int doc_start(rq *r, editdoc *d, session *s, int *why)
     if (!d->worker) {
         d->worker = plat_edit_start(g_cfg, lo_dir(d->lo), prof, in, err);
         if (!d->worker) { log_ref(r, LOG_ERROR, &l_worker, err); str$copy_dx(&s->edit_error, m_prep); goto out; }
+        made_ms = plat_mono_ms() - from;
         /* none was warm: one is started for the next document, while
          * this one's LibreOffice starts */
+        t0 = plat_mono_ms();
         warm_fill(d->lo, 1);
+        next_ms = plat_mono_ms() - t0;
     }
     if (!worker_rpc(r, d, WF_LOAD, &k_no_payload, &rt, &body, RPC_LOAD) || rt != WF_LOADED) {
         str$copy_dx(&s->edit_error, m_prep); goto out;
     }
+    load_ms = plat_mono_ms() - from;
     {
         /* The size, and - from a worker of 0.30.580 on - what the
          * document is, how many parts it has and the first one's name.
@@ -16740,6 +16886,65 @@ static int doc_start(rq *r, editdoc *d, session *s, int *why)
      * round. */
     str$copy_dx(&d->version, &s->version);
     d->refresh_due_ms = plat_mono_ms() + (uint64_t) g_cfg->lock_refresh_s * 1000u;
+    {
+        /* How the document was opened, in one line - from 1.0.2030. Warm
+         * workers are kept so that a document opens sooner, and on the
+         * owner's server it did not; the log could not say why, because
+         * it said nothing of an open that went well: not whether a warm
+         * worker was taken, nor what the open spent its time on. Now it
+         * says both. With a warm worker: how long it had waited and what
+         * its own note says of its start, then the download, the start of
+         * the warm worker that takes its place - which this request does
+         * while the document loads (warm_fill) - and the time from the
+         * document's name to the loaded document. Without one: why there
+         * was none, the download, the start of the worker (profile,
+         * fonts, process), the next warm worker's, and the time from the
+         * beginning of that start to the loaded document, LibreOffice's
+         * own start in it. The type of the document and no name, as in
+         * "document ready". A log line: STR$ statuses are not checked
+         * (see dsc.h). */
+        static const $DESCRIPTOR(l_edit, "document opened for editing: ");
+        static const $DESCRIPTOR(l_read, "document opened for reading: ");
+        static const $DESCRIPTOR(k_book, " (the LibreOffice of WorkbookLibreOfficeProgramDir)");
+        static const $DESCRIPTOR(k_warm, ", by a warm worker that had waited ");
+        static const $DESCRIPTOR(k_s, " s, ");
+        static const $DESCRIPTOR(k_left, " more waiting");
+        static const $DESCRIPTOR(k_steps_end, "]");
+        static const $DESCRIPTOR(k_cold, ", by a worker started for it: ");
+        static const $DESCRIPTOR(k_off, "no warm workers are kept");
+        static const $DESCRIPTOR(k_none, "no warm worker was waiting");
+        static const $DESCRIPTOR(k_comma, ", ");
+        static const $DESCRIPTOR(k_died, " had ended while they waited");
+        static const $DESCRIPTOR(k_dl, "; download ");
+        static const $DESCRIPTOR(k_made, ", worker started in ");
+        static const $DESCRIPTOR(k_next, ", next warm worker started in ");
+        static const $DESCRIPTOR(k_loaded, ", document loaded ");
+        static const $DESCRIPTOR(k_named, " after it was named");
+        static const $DESCRIPTOR(k_begun, " after its worker's start began");
+        str$concat(line, d->reading ? &l_read : &l_edit, &d->ext, DSC_END);
+        if (d->lo) str$append(line, &k_book);
+        if (warm) {
+            str$append(line, &k_warm);
+            dsc_append_u64(line, found.waited_ms / 1000u);
+            str$append(line, &k_s);
+            dsc_append_u64(line, found.left);
+            str$append(line, &k_left);
+        } else {
+            str$concat(line, line, &k_cold, found.kept ? &k_none : &k_off, DSC_END);
+        }
+        if (found.died) {
+            str$append(line, &k_comma);
+            dsc_append_u64(line, found.died);
+            str$append(line, &k_died);
+        }
+        if (steps->dsc$w_length) str$concat(line, line, steps, &k_steps_end, DSC_END);
+        line_ms(line, &k_dl, fetch_ms);
+        if (!warm) line_ms(line, &k_made, made_ms);
+        line_ms(line, &k_next, next_ms);
+        line_ms(line, &k_loaded, load_ms);
+        str$append(line, warm ? &k_named : &k_begun);
+        log_ref(r, LOG_INFO, line, NULL);
+    }
     ok = 1;
 out:
     wopi_trace_free(&tr);
@@ -17504,7 +17709,7 @@ static int doc_key(const session *s, struct dsc$descriptor *key)
 *               Changes g_docs_lo_ and g_docs_mtx.
 *               Through doc_drop, doc_fail, doc_new_view, doc_start,
 *               log_detail, plat_log: changes dsc_nul, g_evsrc, g_logdate,
-*               g_logfile, g_nwarm_, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 7
+*               g_logfile, g_nwarm_, g_rnd_ask_at, g_rnd_from, g_rnd_mtx and 8
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; sends on the network; changes
@@ -17743,7 +17948,7 @@ static int doc_attach_once(rq *r, session *s, int *why, const struct dsc$descrip
 *               valid session.
 *               Through doc_attach_once: changes dsc_nul, g_docs_lo_,
 *               g_docs_mtx, g_evsrc, g_logdate, g_logfile, g_nwarm_,
-*               g_rnd_ask_at and 9 more; writes files, pipes or devices;
+*               g_rnd_ask_at and 10 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -18582,7 +18787,7 @@ static int edit_check_dead(rq *r, session *s, editdoc *d, int dead)
 *               valid session.
 *               Through doc_attach, doc_drop, edit_doc_get: changes dsc_nul,
 *               g_docs_lo_, g_docs_mtx, g_edit_busy, g_evsrc, g_logdate,
-*               g_logfile, g_nwarm_ and 10 more; writes files, pipes or
+*               g_logfile, g_nwarm_ and 11 more; writes files, pipes or
 *               devices; creates, moves or deletes files and directories; opens
 *               or creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -21738,7 +21943,7 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *               Through edit_call, h_attend, h_discovery, h_document, h_edit,
 *               h_edit_close and 18 more: changes dsc_nul, g_disc_mtx,
 *               g_docs_lo_, g_docs_mtx, g_edit_busy, g_evicted, g_evsrc,
-*               g_gate_mtx and 19 more; writes files, pipes or devices;
+*               g_gate_mtx and 20 more; writes files, pipes or devices;
 *               creates, moves or deletes files and directories; opens or
 *               creates files; starts, ends or controls processes and jobs;
 *               sends on the network; changes security settings of objects;
@@ -21758,6 +21963,8 @@ static int path_is_ci(const struct dsc$descriptor *p, const struct dsc$descripto
 *   2026-12-22  Bruli       Claude       Serves the drawings of the note tags (onetags.css)
 *   2026-12-22  Bruli       Claude       POST onecopy: a page copied to a section (h_onenote_copy)
 *   2026-12-23  Bruli       Claude       onefonts.css and f<n>.woff2 of a OneNote view (web fonts)
+*   2026-12-30  Bruli       Claude       The health addresses answer true or false, not OK and UNHEALTHY
+*   2026-12-30  Bruli       Claude       heartbeats: false with 200, and for a node without quorum too
 *
 * Copyright: (C) Bruli, 2026
 *
@@ -21821,44 +22028,54 @@ void app_handle(rq *r)
     static const $DESCRIPTOR(r_r_pdfview, "/pdfview");
     static const $DESCRIPTOR(r_b_slide, "/slide");
     static const $DESCRIPTOR(r_b_state, "/state");
-    static const $DESCRIPTOR(b_ok, "OK\n");
-    /* what a monitor compares with: the two letters and nothing after
-     * them. The answers of a server that is not healthy do not contain
-     * them, also not inside a word - some monitors only look for "OK". */
-    static const $DESCRIPTOR(b_healthy, "OK");
-    static const $DESCRIPTOR(b_failed, "UNHEALTHY: the self-test failed\n");
-    static const $DESCRIPTOR(b_stopping, "UNHEALTHY: the service is stopping\n");
+    /* What a probe is answered: a truth value, the word and nothing
+     * after it. /hosting/heartbeats.ashx is the address a load balancer's
+     * health check made for Microsoft's Office Online Server asks, and
+     * that server answers it with true or false as plain text (the owner,
+     * from his own farm): a check that looks for "true" has to find it
+     * here as well. Up to 1.0.1970 the answers were "OK" and "UNHEALTHY: "
+     * with the reason. Why a server is not healthy is no longer in the
+     * answer: it is in the log, in the line of the self-test that failed
+     * or in the connection manager's "Quorum lost, blocking activity",
+     * and a service that stops says so there. */
+    static const $DESCRIPTOR(b_true, "true");
+    static const $DESCRIPTOR(b_false, "false");
     static const $DESCRIPTOR(b_internal, "Internal error\n");
     static const $DESCRIPTOR(hv_methods, "GET, HEAD, POST");
     const struct dsc$descriptor *p = &r->path;
     int get = r->method == M_GET || r->method == M_HEAD;
-    int probe_ok = 0;                   /* a probe that was told "OK" */
+    int probe_true = 0;                 /* a probe that was told "true"   */
     int routine = 0;                    /* an editor's request, counted   */
 
     if (path_is(p, &r_discovery) && get) {
         h_discovery(r);
     } else if (path_is(p, &r_health) && get) {
-        plain(r, 200, &ct_plain, &b_ok);
-        probe_ok = 1;
+        plain(r, 200, &ct_plain, &b_true);
+        probe_true = 1;
     } else if (path_is_ci(p, &r_heartbeat) && get) {
-        /* Healthy: the service is not on its way down, and the last
+        /* Healthy: the service is not on its way down, the last
          * self-test did not fail - LibreOffice converted the test's
          * documents in its sandbox when it was last asked to
-         * (app_selftest; the service asks at every start). Until the
-         * first test has finished the answer is OK: nothing is known to
-         * be wrong, and a server that has just been started is not taken
-         * out of service for the time its test takes. The address is the
-         * one the monitoring of the first installation asks for; like the
-         * .aspx addresses it is taken in any spelling of upper and lower
-         * case. */
-        if (plat_stopping()) {
-            plain(r, 503, &ct_plain, &b_stopping);
-        } else if (__atomic_load_n(&g_selftest_failed, __ATOMIC_RELAXED)) {
-            plain(r, 503, &ct_plain, &b_failed);
-        } else {
-            plain(r, 200, &ct_plain, &b_healthy);
-            probe_ok = 1;
-        }
+         * (app_selftest; the service asks at every start) -, and the
+         * server's node of the farm is not without quorum: a node that
+         * blocks activity is not one to send users to, and the load
+         * balancer has the servers that still form the farm. Until the
+         * first test has finished the answer is true: nothing is known
+         * to be wrong, and a server that has just been started is not
+         * taken out of service for the time its test takes. The address
+         * is the one the monitoring of the first installation asks for;
+         * like the .aspx addresses it is taken in any spelling of upper
+         * and lower case.
+         * False comes with 200, as true does (the owner, 2026-12-30:
+         * as Microsoft's server answers; up to 1.0.1990 it came with
+         * 503). The status says that the question was answered, the
+         * word is the answer. What follows from it: a check that goes
+         * by the status alone takes every answer for "healthy", so a
+         * check has to look for "true" (README, "Is it healthy?"). */
+        int healthy = !plat_stopping() && !__atomic_load_n(&g_selftest_failed, __ATOMIC_RELAXED) &&
+                      !plat_quorum_lost();
+        plain(r, 200, &ct_plain, healthy ? &b_true : &b_false);
+        probe_true = healthy;
     } else if (path_is(p, &r_view)) {
         h_view(r);
     } else if (path_is(p, &r_edit)) {
@@ -22040,12 +22257,14 @@ void app_handle(rq *r)
     }
     common_headers(r);
     /* Every request has its line in the log - except a probe that was
-     * answered "OK". A monitor asks every few seconds, and thousands of
+     * answered "true". A monitor asks every few seconds, and thousands of
      * identical lines a day bury the ones that say something. A probe that
-     * is told anything else is logged like every other request. The same
-     * holds for an editor's routine requests: counted, and summed up in
-     * one line when the editor leaves (edit_summary). */
-    if (!(probe_ok && r->status == 200) && !routine) log_request(r);
+     * is told anything else is logged like every other request: "false"
+     * comes with 200 too, so that the line of a probe is there at all is
+     * what says which answer it got. The same holds for an editor's
+     * routine requests: counted, and summed up in one line when the
+     * editor leaves (edit_summary). */
+    if (!(probe_true && r->status == 200) && !routine) log_request(r);
 }
 
 /* ======================================================================== */
@@ -22200,8 +22419,8 @@ int app_start(config *c, struct dsc$descriptor *err)
     }
     /* the warm workers: their lock made while the service is single-
      * threaded, and the first ones started - their LibreOffices start
-     * while the service takes its first requests (README, "Warm
-     * workers") */
+     * while the service takes its first requests ("warm workers",
+     * above) */
     plat_mutex_init(&g_warm_mtx);
     g_warm_ready = 1;
     warm_fill(0, APP_WARM_MAX);
@@ -22223,7 +22442,7 @@ int app_start(config *c, struct dsc$descriptor *err)
 * Side effects: Changes g_gate_mtx, g_one_lost and g_turned_away.
 *               Through plat_log, sess_sweep, sess_take_evicted, warm_trim:
 *               changes dsc_nul, g_evicted, g_evsrc, g_logdate, g_logfile,
-*               g_nwarm_, g_rnd_ask_at, g_rnd_from and 9 more; writes files,
+*               g_nwarm_, g_rnd_ask_at, g_rnd_from and 10 more; writes files,
 *               pipes or devices; creates, moves or deletes files and
 *               directories; opens or creates files; starts, ends or controls
 *               processes and jobs; changes security settings of objects;

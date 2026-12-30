@@ -35,7 +35,7 @@
  * LibreOffice starts a Java VM is decided by a file of its own
  * (javasettings_<os>_<cpu>.xml) and, before that, by whether the machine
  * has a Java runtime at all. Conversions need none - do not install one on
- * the server (README).
+ * the server.
  */
 #include "lo_profile.h"
 #include "font.h"

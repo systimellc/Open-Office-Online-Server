@@ -8,7 +8,7 @@
   (winplat.c, plat_ui_load: LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE and
   LOAD_LIBRARY_AS_IMAGE_RESOURCE - its entry point never runs, nothing it
   imports is loaded), and answers each browser in the first of its
-  languages it has (README, "Languages"). A DLL rather than a file of our
+  languages it has (tools\mk_lang.py). A DLL rather than a file of our
   own format: a string table is what Windows' own programs keep their
   texts in, the file carries a version and a signature like every other
   file of the package, and it is read by the loader of Windows, not by a

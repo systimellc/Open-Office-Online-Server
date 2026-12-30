@@ -65,8 +65,8 @@ version lists `view`, `embedview`, `interactivepreview` (the preview in
 search results and in the details pane) and `mobileView`, so documents open
 read-only in the browser ("Open in browser" / clicking the document). From
 0.30.600 on, a Word document opened that way is shown in the reading view
-- as the editor shows it, read-only, with Print making a PDF (README, *The
-reading view*); the previews (`embedview`, `interactivepreview`) and the
+- as the editor shows it, read-only, with Print making a PDF; the
+previews (`embedview`, `interactivepreview`) and the
 other formats stay PDFs. Nothing has to be bound again for it: the actions
 are the same. With
 `EnableEditing` set, discovery also lists `edit` - for `.docx`, `.docm` and `.odt`,
@@ -100,7 +100,7 @@ leads to SharePoint's edit page (`HostEditUrl`), and the document
 library's menu offers editing in the browser as well. Without the binding
 SharePoint does not send `HostEditUrl`, and the view has no such button.
 
-The editor (README, *Editing in the browser*) runs inside the frame the
+The editor runs inside the frame the
 library opens for it, on a desk, a tablet and a phone alike. One thing
 there is the library's to decide, not this server's: whether a page in
 that frame may use the clipboard by itself. Copying, cutting and pasting
@@ -161,8 +161,7 @@ With `EnableOneNoteEditing` set as well (`wopisvc install
 --onenote-editing=1`, the wizard's checkbox, or the registry value
 `EnableOneNoteEditing` = 1 under `HKLM\SOFTWARE\Systime\Open Office
 Online Server` and the service restarted) and `EnableEditing` on, the edit
-action lets the text of paragraphs and titles be changed (README, *Editing
-a section (a test)*). Discovery does not change, so the binding stays as
+action lets the text of paragraphs and titles be changed. Discovery does not change, so the binding stays as
 it is. Try it on a copy of a notebook: a notebook library of its own, or a
 notebook copied into a test library.
 
@@ -297,7 +296,8 @@ it would show the page as Internet Explorer 7 did. It is a read-only view
 of the slides, not PowerPoint itself: no animations or transitions, no
 notes, no videos. Where the server cannot show the presentation that way
 (`ReadingViewDocuments` is 0 or reached, or LibreOffice draws its slides
-black - see README, "Presentations"), the page shows the PDF in a frame,
+black - see README, "Workbooks on Windows"), the page shows the PDF in a
+frame,
 as up to 0.30.630; the browser of the Skype for Business client leaves
 that empty, so watch the log for `reading view not opened` when a meeting
 shows nothing.

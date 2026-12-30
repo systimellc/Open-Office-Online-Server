@@ -37,7 +37,7 @@ VMSRT_REST = ../vmsrt/src/vm_zone.c ../vmsrt/src/fatal.c ../vmsrt/src/descrip.c 
 
 # All library code is compiled with -fno-builtin: without it, compilers
 # turn byte loops into calls to the very functions the code avoids (the
-# WOPI server's README, "Strings and memory"). The Visual Studio projects do
+# WOPI server's README, coding standard 11). The Visual Studio projects do
 # the same with clang-cl.
 NOBUILTIN = -fno-builtin $(shell $(CC) -Werror -fno-tree-loop-distribute-patterns -E -x c - </dev/null >/dev/null 2>&1 && echo -fno-tree-loop-distribute-patterns)
 # Uninitialised locals filled with a pattern in the test builds, so that a

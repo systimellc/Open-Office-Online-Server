@@ -1,14 +1,14 @@
 # Open Office Online Server – Release Notes
 
-What each release brings, on a page; the newest first. Details:
-[README](../README.md) and [SECURITY.md](SECURITY.md).
+What each release brings, the newest first. More:
+[README](../README.md), [INSTALL.md](INSTALL.md), [SECURITY.md](SECURITY.md).
 
-**Newest build: 1.0.1970 of 30 December 2026** – the programs of
-release 1, built another way: a key on a USB token is asked for its PIN
-three times in a build, not 49 times - one `signtool` call signs all the
-package packs, one the package, one the wizard
-([Code signing](../README.md#code-signing)). VMSRT's limit of an array's
-dimensions is named `VRT$K_MAX_DIMCT`: OpenVMS has no such constant.
+**Newest build: 1.0.2030 of 30 December 2026.** One answer of release
+1's programs has changed: **`/hosting/heartbeats.ashx` says `true` or
+`false`, both with HTTP 200** (before: `OK` or `UNHEALTHY`), `false`
+also on a farm's node without quorum; a load balancer's check looks
+for `true` ([INSTALL.md](INSTALL.md#6-a-farm-of-several-servers)). The log says
+how a document was opened: by a warm worker or not.
 
 ## 1.0.1940 – 28 December 2026 – release 1
 
@@ -19,8 +19,7 @@ with SharePoint Server Subscription Edition and 2019 on premises.
 Viewing, editing, co-authoring and OneNote pass, a farm of several
 servers ran, entropyd gives the server its random numbers, and the
 editor passed on a phone and against PowerPoint. On Linux the tests pass
-(daemon 94, unit 550, end-to-end 1054 checks). Reports from other farms:
-GitHub issues ([what a report needs](../README.md#release-1)).
+(daemon 94, unit 550, end-to-end 1054 checks). Reports from other farms: GitHub issues.
 
 **Connecting SharePoint**, in its Management Shell (`-ServerName`: the
 name in the server's certificate; [HOSTS.md](HOSTS.md)):

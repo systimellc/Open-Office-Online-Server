@@ -20,7 +20,7 @@ for nothing Internet Explorer 11 does not have
 onenote.js says of itself that it is one like the other. slides.js is the
 script of a presentation's page, and in a meeting of
 Skype for Business that page is shown by the browser built into the Skype
-for Business client: Internet Explorer's engine (README, "Presentations").
+for Business client: Internet Explorer's engine (web/slides.js).
 A let, an arrow function or a fetch would be a page that shows nothing
 there - and no browser of the tests is that browser. So:
 

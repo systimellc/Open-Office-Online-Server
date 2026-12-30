@@ -900,7 +900,7 @@ static void receive_failed(unsigned thread, ULONG rc, ULONG *last, unsigned *rep
 *
 * Side effects: Through app_handle, receive_failed, send_response,
 *               simple_error: changes dsc_nul, g_disc_mtx, g_docs_lo_,
-*               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx and 20
+*               g_docs_mtx, g_edit_busy, g_evicted, g_evsrc, g_gate_mtx and 21
 *               more; writes files, pipes or devices; creates, moves or deletes
 *               files and directories; opens or creates files; starts, ends or
 *               controls processes and jobs; sends on the network; changes
@@ -987,7 +987,7 @@ static DWORD WINAPI worker(LPVOID arg)
             continue;
         }
         /* The count of bytes HTTP.sys says it wrote is its claim, and is
-         * not believed either (README, "What comes back is not believed"):
+         * not believed either (README, coding standard 18):
          * it is what every address of the request is checked against (rb,
          * below), so a count past the buffer it was given would let those
          * checks pass for bytes that are not ours, and one short of the

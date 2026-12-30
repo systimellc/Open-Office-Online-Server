@@ -20,8 +20,8 @@
   The package of the Visual Studio setup project that came before it, up
   to 0.50, could not do that: its dialogs came from Visual Studio's
   templates, twelve text fields at most, and a template's placeholder
-  properties once installed every field left empty as 1 (README, "Why the
-  settings reach the install"). It has been retired. This package has
+  properties once installed every field left empty as 1. It has been
+  retired. This package has
   dialogs of its own and no placeholder: a property holds what the command
   line gave it, what a page set, or nothing.
 

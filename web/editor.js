@@ -6171,7 +6171,7 @@
    * the screen, in tiles of at most 512 pixels, and shown when all are
    * there, the slide before fading out. The transitions and animations
    * of the slides are not played here: they are LibreOffice's to play, in
-   * the presentation PowerPoint or LibreOffice shows (README). Keys as
+   * the presentation PowerPoint or LibreOffice shows. Keys as
    * PowerPoint's: on with Space, Enter, the arrows right and down, Page
    * Down and N, or a click; back with Backspace, the arrows left and up,
    * Page Up and P; Esc ends it. */

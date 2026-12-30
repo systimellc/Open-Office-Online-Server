@@ -143,7 +143,7 @@ void config_init(config *c)
      * opens of a busy hour need, so that a user waits for the document and
      * not for LibreOffice. Each holds the memory of a LibreOffice that has
      * no document yet - 90 MB on the Linux test machine (e2e.py,
-     * warm_checks) - until it is taken (README, "Warm workers"). */
+     * warm_checks) - until it is taken (app.c, "warm workers"). */
     c->warm_min = 3;
     c->warm_pct = 10;
     c->edit_timeout_s = 60;

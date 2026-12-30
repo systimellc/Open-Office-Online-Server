@@ -35,7 +35,7 @@
 #   2c. the calls into the operating system: every function outside the tree
 #      that the release objects (-O2) refer to is in os_calls.txt, with the
 #      objects that call it, and nothing is in the list that is not called
-#      (check_oscalls.py; README, "Calls into the operating system");
+#      (check_oscalls.py; README, coding standard 18);
 #   3. link check: with those objects, each program is put together the way
 #      its Visual Studio project would do it - its own sources, and from
 #      the libraries it references what a symbol asks for
@@ -151,7 +151,7 @@ echo "wincheck: no C library memory/string functions in the Windows objects (-O2
 # The release objects against the list of what may be called outside the
 # tree. The functions the worker looks up by name leave no symbol; they are
 # read from its source.
-python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokworker.c" --readme "$ROOT/README.md" \
+python3 -I "$HERE/check_oscalls.py" --nm "$NM" --by-name "$ROOT/src/worker/lokworker.c" \
     --list "$HERE/os_calls.txt" "$T"/obj/O2/*.o > "$T/oscalls.txt" || { cat "$T/oscalls.txt"; exit 1; }
 sed 's/^check_oscalls: /wincheck: /' "$T/oscalls.txt"
 python3 -I "$HERE/check_projects.py" --objects "$T/obj/O2" --wizard-object "$T/wizard/wopisetup.o" --nm "$NM" \

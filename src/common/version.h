@@ -98,10 +98,10 @@
 #ifndef WOPI_VERSION_H
 #define WOPI_VERSION_H
 
-#define WOPI_VERSION_STR  "1.0.1970"
-#define WOPI_VERSION_RC   1,0,1970,0
-#define WOPI_BUILD_COMMIT "abebd4494787"
-#define WOPI_PRODUCT_CODE "{E6087DBF-2AEF-5CCC-967B-83306315B7F4}"
+#define WOPI_VERSION_STR  "1.0.2030"
+#define WOPI_VERSION_RC   1,0,2030,0
+#define WOPI_BUILD_COMMIT "6ab848404011"
+#define WOPI_PRODUCT_CODE "{74FAA8F1-EDA2-53A9-B648-17DA602D737C}"
 
 /* the release these builds belong to: release 1, the release itself - no
  * label (its candidate had "-rc1") */

@@ -83,7 +83,8 @@ for the process that holds the keys.
 addresses, rewritten from what was parsed. It decides nothing: no rule of
 this server looks at it. `/hosting/health` and `/hosting/heartbeats.ashx`
 tell anybody who can reach the server whether the service runs and
-whether its last self-test failed, not why.
+whether it is healthy - its last self-test passed, and its node of a
+farm has quorum -, not which of the two is wrong, nor why.
 
 ## Requests to WOPI hosts (SSRF)
 

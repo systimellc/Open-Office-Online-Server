@@ -2484,7 +2484,7 @@ static void net_port_put(USHORT *field, unsigned port)
 {
     /* written as the bytes they are, whatever the byte order of the
      * machine: a byte order is arithmetic, and no reason for a call into
-     * the system (README, "Calls into the operating system") */
+     * the system (README, coding standard 18) */
     struct dsc64$descriptor b;         /* the field's two bytes */
     dsc64_view(&b, field, sizeof *field);
     wr_be16(&b, 0, port & 0xFFFFu);
@@ -4955,9 +4955,9 @@ int setup_install(const struct dsc$descriptor_a *args)
     /* a month of rotated logs by default; 0 would mean keep forever */
     dflt_dw(k, &rv_log_keep_days, 30);
     /* written so that it can be found and changed: the reading view of
-     * texts, 0 for the PDF view of earlier versions (README) */
+     * texts, 0 for the PDF view of earlier versions */
     dflt_dw(k, &rv_reading, 16);
-    /* the warm workers (app.c, README "Warm workers"): written with their
+    /* the warm workers (app.c, "warm workers"): written with their
      * defaults for the same reason - the memory of the LibreOffices that
      * wait is the administrator's to give back, and he has to find where */
     dflt_dw(k, &rv_warm, 3);

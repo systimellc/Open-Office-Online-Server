@@ -92,7 +92,7 @@
 #include "lib$routines.h"      /* LIB$MOVC5_64, LIB$GET_VM, LIB$FREE_VM, the 64-bit descriptor */
 #include "stsdef.h"            /* $VMS_STATUS_SUCCESS */
 
-/* the vendor's colours (README: Pantone 321 C and a darker shade) */
+/* the vendor's colours: Pantone 321 C and a darker shade */
 #define BRAND_RGB       RGB(0x00, 0x8c, 0x95)
 #define BRAND_DARK_RGB  RGB(0x00, 0x6d, 0x75)
 #define TEXT_RGB        RGB(0x20, 0x20, 0x20)

@@ -3,7 +3,7 @@
 # Made from lang/en-US.lang, the source of every catalog: the same keys,
 # in the same order, with the same comments. Translated by machine and
 # not yet reviewed by a native speaker - a correction is a change of the
-# text after the key, nothing else (README, "Languages"). {1} ... {9}
+# text after the key, nothing else (tools/mk_lang.py). {1} ... {9}
 # are filled in by the program; a key that ends in .html keeps the markup
 # of its English text.
 

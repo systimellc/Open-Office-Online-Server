@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 # Checks the rule on how strings are passed (src/common/dsc.h, "a string's
-# bytes, without handing out its pointer"; README, "Strings and memory"):
+# bytes, without handing out its pointer"; README, coding standards 4, 5):
 #
 #   a string goes from one function to another as a descriptor, by
 #   reference; dsc$a_pointer is taken out of a descriptor only by the

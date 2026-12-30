@@ -91,6 +91,17 @@ int plat_stopping(void)
     return 0;
 }
 
+/* The farm is the Windows service's (winfarm.c): the test server is no
+ * node. WOPI_TEST_QUORUM_LOST names a file, and while that file exists
+ * this platform says what a node without quorum says - so the end-to-end
+ * test can take the quorum away and give it back while the server runs,
+ * as a farm does. */
+int plat_quorum_lost(void)
+{
+    const char *flag = getenv("WOPI_TEST_QUORUM_LOST");
+    return flag && access(flag, F_OK) == 0;
+}
+
 uint64_t plat_mono_ms(void)
 {
     struct timespec t;

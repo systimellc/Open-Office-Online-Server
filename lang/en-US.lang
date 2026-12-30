@@ -2,7 +2,7 @@
 #
 # The source of every other catalog in lang/: each has these keys, in its
 # language. tools/mk_lang.py makes the program's table and the language
-# DLLs from them (README, "Languages"). One text per line: key = text.
+# DLLs from them. One text per line: key = text.
 # {1} ... {9} are filled in by the program; a key that ends in .html has
 # markup of its own (<b>, <code>, <a href="{1}">), which a translation
 # keeps as it is.

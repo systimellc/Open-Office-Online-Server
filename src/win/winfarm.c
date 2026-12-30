@@ -56,6 +56,11 @@
  * farm's connection manager goes into the log file as it is, "%CNXMAN, ..."
  * (the farm's own wording, VMS's): the loss of quorum as a warning, CLUEXIT
  * as an error, the rest as information.
+ *
+ * And the health address's part (app.c, /hosting/heartbeats.ashx):
+ * plat_quorum_lost says whether the node is without quorum at this
+ * moment, so that the server answers "false" for as long and its load
+ * balancer sends the users to the servers that still form the farm.
  */
 #include "winutil.h"
 #include <wincrypt.h>
@@ -530,6 +535,37 @@ static void farm_message(const struct dsc$descriptor *text, vms_arg_t prm)
     if (str$position(text, &k_quorum, NULL) > 0) level = LOG_WARN;
     else if (str$position(text, &k_cluexit, NULL) > 0) level = LOG_ERROR;
     plat_log(level, text);
+}
+
+/*
+* Function: plat_quorum_lost
+*
+* Description: 1 while this server's node of the farm is without quorum - the
+*              state the connection manager enters with "%CNXMAN, Quorum lost,
+*              blocking activity" -, 0 in every other state and for a server
+*              that is not in a farm (plat.h). The node's state as VMSRT has it
+*              at this moment (VRT$FARM_STATE), a number: not the messages
+*              farm_message sees, because a node also leaves that state by a
+*              state transition, when the farm forms anew around it, and no
+*              message says then that quorum is back.
+*
+* Parameters:
+*
+*       None
+*
+* Side effects: None.
+*
+* Change history:
+*
+*   Date        Designer    Coder        What was changed
+*   2026-12-30  Bruli       Claude       New: /hosting/heartbeats.ashx answers false without quorum
+*
+* Copyright: (C) Bruli, 2026
+*
+*/
+int plat_quorum_lost(void)
+{
+    return vrt$farm_state() == VRT$K_FARM_QUORUM_LOST;
 }
 
 /*

@@ -6,8 +6,7 @@
 # programs can do with; each one is here, under what it is for; and none is
 # added unseen: test/check_oscalls.py, which wincheck.sh runs, compares this
 # list with the objects - function by function, object by object - and fails
-# on a difference in either direction (README, "Calls into the operating
-# system").
+# on a difference in either direction (README, coding standard 18).
 #
 # The objects are the service's (src/win, src/common), the worker's
 # (src/worker, src/one, and what it takes of src/common) and vmsrt's (its

@@ -743,7 +743,7 @@ static int edit_format(const struct dsc$descriptor *ext)
 *              (word/vbaProjectSignature.bin): a document edited here has
 *              unsigned macros, as one edited anywhere does whose editor cannot
 *              sign them. That is the expected outcome (the owner's decision
-*              for 0.30); the README says so.
+*              for 0.30).
 *
 *              wf_editable: is editing offered for the extension? Not for
 *              everything the worker can save: offered are the text formats,

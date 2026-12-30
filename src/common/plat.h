@@ -150,6 +150,16 @@ void plat_log_set_keep_days(int days);
  * nobody will wait for. */
 int plat_stopping(void);
 
+/* 1 while this server is a node of a farm that is without quorum: its
+ * connection manager has said "%CNXMAN, Quorum lost, blocking activity"
+ * and the node waits for the farm to come back (README, "The farm").
+ * 0 otherwise - always for a server that is in no farm. The health
+ * address asks with every probe (app.c, /hosting/heartbeats.ashx), so
+ * the answer is the node's state as it is then, not a note of what the
+ * connection manager said last: a node also leaves that state by a
+ * state transition, with no message that quorum is back. */
+int plat_quorum_lost(void);
+
 /* ---- files (paths are UTF-8 descriptors) ------------------------------ */
 /* A new directory with a random name under <data_dir>/jobs; path (class D)
  * receives it. The service, SYSTEM and administrators have it through the

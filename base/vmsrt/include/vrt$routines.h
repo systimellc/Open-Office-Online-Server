@@ -191,6 +191,21 @@ unsigned int vrt$farm_query(const struct dsc$descriptor *node, const struct dsc$
                             const struct dsc$descriptor *password, struct dsc$descriptor *text);
 /* An AST at every change of this node's state (member, quorum lost ...) */
 unsigned int vrt$farm_watch(vrt$ast_rtn astadr, vms_arg_t astprm);
+/* This node's state, as a number: what VRT$FARM_SHOW names in its first
+ * line, for a program that acts on the state and must not read text to
+ * learn it - a server that tells its load balancer that it has lost
+ * quorum. 0: the process was not started as a node of a farm; asking
+ * does not make it one.                                                */
+#define VRT$K_FARM_FORMING      1   /* FORMING: not a member yet           */
+#define VRT$K_FARM_TRANSITION   2   /* STATE TRANSITION: took a proposal   */
+#define VRT$K_FARM_REBUILD      3   /* LOCK REBUILD: member, the lock
+                                       database is being rebuilt           */
+#define VRT$K_FARM_MEMBER       4   /* MEMBER: with quorum                 */
+#define VRT$K_FARM_QUORUM_LOST  5   /* QUORUM LOST: member without quorum,
+                                       "%CNXMAN, Quorum lost, blocking
+                                       activity" - nothing is granted      */
+#define VRT$K_FARM_STOPPED      6   /* STOPPED: it left the circuits       */
+unsigned int vrt$farm_state(void);
 
 #ifdef __cplusplus
 }
@@ -225,6 +240,7 @@ unsigned int vrt$farm_watch(vrt$ast_rtn astadr, vms_arg_t astprm);
 #define VRT$FARM_SHOW      vrt$farm_show
 #define VRT$FARM_QUERY     vrt$farm_query
 #define VRT$FARM_WATCH     vrt$farm_watch
+#define VRT$FARM_STATE     vrt$farm_state
 #endif
 
 #endif

@@ -1661,8 +1661,7 @@ static int lo_do(void *p)
          * makes its frame the active one. On Linux the commands arrived
          * without it (LibreOffice 24.2, every test); on the Windows server
          * no command did anything - Bold, Italic, the font - while typing
-         * worked, and the dispatcher's save was never answered (README,
-         * "Where LibreOffice does not say that a save is done"): a command
+         * worked, and the dispatcher's save was never answered: a command
          * that went to the desktop is what that looks like. */
         if (c->other >= 0 && c->doc->pClass->getView(c->doc) == c->view)
             c->doc->pClass->setView(c->doc, c->other);
@@ -3983,8 +3982,8 @@ static int sheet_new_name(unsigned had, struct dsc$descriptor *out)
 */
 static int sheet_drawn(lok_office *office, lok_doc *doc, int view)
 {
-    /* static: no initialised array on the stack (README, "Strings and
-     * memory"); one probe a worker */
+    /* static: no initialised array on the stack (README, coding
+     * standard 11); one probe a worker */
     static unsigned char px[PROBE_PX * PROBE_PX * 4];
     struct dsc64$descriptor px_d;      /* the block above, as LO_TILE takes it */
     lo_call c;

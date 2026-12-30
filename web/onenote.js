@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  *
  * onenote.js - the script of the OneNote view's section pages where the
- * view edits (app.c, onenote_document; README, "The OneNote view"). The
+ * view edits (app.c, onenote_document). The
  * text of the paragraphs and titles the page marks can be changed, and a
  * change is saved when the paragraph is left - into the section on the
  * host (POST onesave: app.c, h_onenote_save, which hands it to the

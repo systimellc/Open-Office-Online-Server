@@ -698,7 +698,7 @@ check-tsan: entropyd
 	WOPI_TEST_BUILD=$(CURDIR)/$(TSAN_B) python3 -I e2e.py
 
 # The end-to-end tests with warm workers in every server, as a service has
-# them by default (README, "Warm workers"): every document of the run is
+# them by default (app.c, "warm workers"): every document of the run is
 # opened by a LibreOffice that was started before it was asked for. The
 # ordinary run has them in warm_checks only. About as long as e2e.py.
 check-warm:

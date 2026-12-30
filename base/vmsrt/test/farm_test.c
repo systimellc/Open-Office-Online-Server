@@ -24,7 +24,8 @@
  * published test vectors, forming, locks across nodes, value blocks,
  * blocking ASTs, a node that crashes, the quorum hang, a partition and
  * CLUEXIT, joining and leaving with the votes balanced, a wrong password,
- * and the remastering of a resource to the node that uses it.
+ * the remastering of a resource to the node that uses it, and the state
+ * of the process's own node as a program asks for it (VRT$FARM_STATE).
  * The farm's times are shortened (TIMVCFAIL 2 s, RECNXINTERVAL 1 s).
  */
 #include <stdio.h>
@@ -603,6 +604,62 @@ static int cfg_as_snprintf(const char *cfg)
  * to each other and read it again, and a program reads the listing, so
  * each has to be what it was, byte for byte: the oracle is the C library's
  * snprintf with the formats farm.c had. */
+/* ---- the process's own node --------------------------------------------- */
+static int g_own_lost;              /* its connection manager said "Quorum lost" */
+
+static void on_own_msg(const struct dsc$descriptor *d, vms_arg_t prm)
+{
+    static const char lost[] = "%CNXMAN, Quorum lost, blocking activity";
+    (void) prm;
+    if (d->dsc$w_length == sizeof lost - 1 && memcmp(d->dsc$a_pointer, lost, sizeof lost - 1) == 0)
+        __atomic_store_n(&g_own_lost, 1, __ATOMIC_RELEASE);
+    if (g_verbose) printf("     [own] %.*s\n", (int) d->dsc$w_length, d->dsc$a_pointer);
+}
+
+static int wait_own(unsigned int state, int ms)
+{
+    uint64_t end = now_ms() + (uint64_t) ms;
+    while (vrt$farm_state() != state && now_ms() < end) sleep_ms(50);
+    return vrt$farm_state() == state;
+}
+
+/* The node a program has: started with VRT$FARM_START, the one of the
+ * process. It is N1 of three, and the other two are nodes of this test:
+ * the state a program is told, step by step - alone without quorum,
+ * member, both others gone, one back, stopped. A process has one such
+ * node and starts it once, so this is the only test that does. */
+static void test_state(void)
+{
+    struct dsc$descriptor dn, dc, dp;
+    char cfg[2048];
+    unsigned int st;
+    printf("== VRT$FARM_STATE: the state of the process's own node, as a number\n");
+    g_pwd = PWD;
+    CHECK(vrt$farm_state() == 0 && vrt$farm_state() == 0,
+          "a process that is no node of a farm: 0 - and asking does not make it one");
+    make_cfg(cfg, 3, 78);
+    dsc_text(&dn, "N1");
+    dsc_text(&dc, cfg);
+    dsc_text(&dp, PWD);
+    st = vrt$farm_start(&dn, &dc, &dp, NULL, on_own_msg, 0);
+    if (!VRT$OK(st)) printf("     start status 0x%x\n", st);
+    CHECK(VRT$OK(st) && vrt$farm_state() == VRT$K_FARM_FORMING,
+          "VRT$FARM_START, alone of three: FORMING - it waits to form or join the farm");
+    start(2, cfg);
+    start(3, cfg);
+    CHECK(wait_own(VRT$K_FARM_MEMBER, 15000), "N2 and N3 up: MEMBER");
+    CHECK(!__atomic_load_n(&g_own_lost, __ATOMIC_ACQUIRE), "... and no quorum was lost on the way");
+    stop(2, 1);
+    stop(3, 1);
+    CHECK(wait_own(VRT$K_FARM_QUORUM_LOST, 15000), "both gone: QUORUM LOST");
+    CHECK(t_wait(&g_own_lost, 5000), "... the state of \"%CNXMAN, Quorum lost, blocking activity\"");
+    start(2, cfg);
+    CHECK(wait_own(VRT$K_FARM_MEMBER, 15000), "N2 back: MEMBER again - quorum regained");
+    st = vrt$farm_stop();
+    CHECK(VRT$OK(st) && vrt$farm_state() == VRT$K_FARM_STOPPED, "VRT$FARM_STOP: STOPPED");
+    stop(2, 0);
+}
+
 static void test_text(void)
 {
     /* a node that is configured and not there: an id of two digits, a
@@ -860,6 +917,7 @@ int main(int argc, char **argv)
         test_quorum_hang();
         test_partition();
     }
+    RUN("state", test_state);
     RUN("text", test_text);
     RUN("join", test_join_leave);
     printf("\n%d checks, %d failed\n", g_checks, g_fails);

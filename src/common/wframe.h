@@ -99,7 +99,7 @@ enum {
  * a worker's start - before any document is known, and then waits. Its
  * first frame is WF_OPEN, the path of the document; it loads that, and
  * from then on it is an edit worker like one started with its document:
- * WF_LOAD comes next and is answered with WF_LOADED (README, "Warm
+ * WF_LOAD comes next and is answered with WF_LOADED (app.c, "warm
  * workers"). The path is taken only if it names a file of the worker's job
  * directory - the directory its profile is in: that directory, one path
  * separator and a name without one, neither "." nor "..". At most
@@ -352,8 +352,8 @@ enum {
      * at that place still has that name. Not a command: the worker sets
      * the view's part (setPart), and wf_arg_command makes none. */
     WF_ARG_SLIDE = 13,
-    /* a presentation's ribbon, from 0.54.0 (README, "Presentations that
-     * are edited"). With a command of LibreOffice's, built here: */
+    /* a presentation's ribbon, from 0.54.0. With a command of
+     * LibreOffice's, built here: */
     WF_ARG_INSERT = 14,     /* a text box or a shape on the view's slide: a
                                name of wf_insert_name ("textbox",
                                "rectangle", "right-arrow", ...)             */
@@ -690,7 +690,7 @@ int      wf_read_arg_ok(unsigned kind, uint64_t what);
  * signature on the macros (word/vbaProjectSignature.bin): a document
  * edited here has unsigned macros, as one edited anywhere does whose
  * editor cannot sign them. That is the expected outcome (the owner's
- * decision for 0.30); the README says so.
+ * decision for 0.30).
  *
  * wf_editable: is editing offered for the extension? Not for everything
  * the worker can save: offered are the text formats, from 0.30.580 the
